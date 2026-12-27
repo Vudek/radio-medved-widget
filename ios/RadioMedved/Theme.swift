@@ -43,7 +43,7 @@ private func rmDynamicColor(
     let lightHighColor = lightHigh.map(rmHexUIColor) ?? lightColor
     let darkHighColor = darkHigh.map(rmHexUIColor) ?? darkColor
     let provider = UIColor(dynamicProvider: { traits in
-        let increased = traits.accessibilityContrast == .increased
+        let increased = traits.accessibilityContrast == .high
         if traits.userInterfaceStyle == .dark {
             if increased {
                 return darkHighColor
