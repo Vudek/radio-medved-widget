@@ -12,7 +12,7 @@ mod model;
 mod platform;
 mod ui;
 
-pub const APP_USER_AGENT: &str = "RadioMedvedWidget/0.1";
+pub const APP_USER_AGENT: &str = concat!("RadioMedvedWidget/", env!("CARGO_PKG_VERSION"));
 
 fn print_help() {
     println!(
