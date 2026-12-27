@@ -6,10 +6,12 @@
 ## Вариант 1 — автоматически через GitHub Actions
 
 Workflow `.github/workflows/release.yml` запускается при пуше тега `v*`,
-собирает Linux, Windows и Android сборки, считает `SHA256SUMS` и создаёт Release.
-Отдельный workflow `.github/workflows/android.yml` (**Android APK**) можно
-запустить вручную через **Actions → Android APK → Run workflow** — он соберёт
-`radio-medved-android.apk` как artifact без создания релиза.
+собирает Linux, Windows, Android и iOS сборки, считает `SHA256SUMS` и создаёт
+Release. Отдельные workflow `.github/workflows/android.yml` (**Android APK**) и
+`.github/workflows/ios.yml` (**iOS IPA**) можно запустить вручную через
+**Actions → нужный workflow → Run workflow** — они соберут
+`radio-medved-android.apk` и `radio-medved-ios.ipa` как artifacts без создания
+релиза.
 
 1. Проверьте версию в `Cargo.toml` и обновите `Cargo.lock` (если менялись
    зависимости):
@@ -37,6 +39,7 @@ Workflow `.github/workflows/release.yml` запускается при пуше 
    - `radio-medved-widget-linux-x86_64`
    - `radio-medved-widget-windows-x86_64.exe`
    - `radio-medved-android.apk`
+   - `radio-medved-ios.ipa`
    - `SHA256SUMS`
 
 Проверка через GitHub CLI:
@@ -68,10 +71,29 @@ Android APK собирается отдельно из каталога `android
 cd android && ./gradlew assembleRelease
 cp app/build/outputs/apk/release/app-release.apk ../dist/radio-medved-android.apk
 cd ..
+```
+
+iOS IPA собирается на macOS с Xcode/XcodeGen (в CI — `macos-latest`):
+
+```sh
+cd ios && xcodegen generate
+xcodebuild -project RadioMedved.xcodeproj -scheme RadioMedved \
+  -configuration Release -sdk iphoneos -derivedDataPath build/DerivedData \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+  DEVELOPMENT_TEAM="" build
+mkdir -p Payload && cp -R build/DerivedData/Build/Products/Release-iphoneos/RadioMedved.app Payload/
+mkdir -p ../dist && zip -qr ../dist/radio-medved-ios.ipa Payload
+cd ..
+```
+
+Пересчитайте контрольные суммы:
+
+```sh
 (cd dist && sha256sum \
   radio-medved-widget-linux-x86_64 \
   radio-medved-widget-windows-x86_64.exe \
-  radio-medved-android.apk > SHA256SUMS)
+  radio-medved-android.apk \
+  radio-medved-ios.ipa > SHA256SUMS)
 ```
 
 Создайте релиз и приложите файлы (нужен установленный и авторизованный
@@ -82,6 +104,7 @@ gh release create v0.1.0 \
   dist/radio-medved-widget-linux-x86_64 \
   dist/radio-medved-widget-windows-x86_64.exe \
   dist/radio-medved-android.apk \
+  dist/radio-medved-ios.ipa \
   dist/SHA256SUMS \
   --title "Radio Medved Widget v0.1.0" \
   --generate-notes
@@ -101,3 +124,7 @@ gh release create v0.1.0 \
   устанавливаются автоматически). Release APK подписывается ключом из
   переменных `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, а без них — debug-ключом.
+- iOS: macOS с Xcode и XcodeGen. В CI собирается unsigned IPA (подпись
+  сертификатом Apple не требуется); для установки его нужно переподписать
+  через AltStore/SideStore/Sideloadly/TrollStore или собрать в Xcode со своей
+  командой разработчика. Bundle ID — `ru.radiomedved.app`.

@@ -1,0 +1,6 @@
+build/
+RadioMedved.xcodeproj/
+Payload/
+*.xcuserstate
+xcuserdata/
+.DS_Store
