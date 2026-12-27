@@ -4,12 +4,13 @@
 use crossbeam_channel::Sender;
 
 use crate::audio::AudioEngine;
+use crate::equalizer::{EqualizerSettings, EQ_PRESETS};
 use crate::metadata::{
     new_shared_station, set_shared_station, spawn_metadata_worker, SharedStation,
 };
 use crate::model::{
-    AppState, Config, MediaKey, Playback, Shortcut, TrayState, UiEvent, UiHit, OFFICIAL_SITE,
-    STATIONS, VOLUME_MAX,
+    AppState, Config, EqDrag, MediaKey, Playback, Shortcut, TrayState, UiEvent, UiHit,
+    OFFICIAL_SITE, STATIONS, VOLUME_MAX,
 };
 use crate::platform;
 use crate::ui;
@@ -25,12 +26,14 @@ impl Controller {
     pub fn new(tx: Sender<UiEvent>) -> Self {
         let config = Config::load();
         let initial_volume = if config.muted { 0 } else { config.volume };
-        let audio = AudioEngine::new(initial_volume);
+        let mut audio = AudioEngine::new(initial_volume);
         let shared_station = new_shared_station();
         spawn_metadata_worker(tx.clone(), shared_station.clone());
         let mut state = AppState::new(config.volume, config.quality);
         state.muted = config.muted;
+        state.equalizer = config.equalizer.clone();
         state.error = audio.init_error();
+        audio.set_equalizer(&state.equalizer);
         Self {
             state,
             audio,
@@ -44,6 +47,7 @@ impl Controller {
             volume: self.state.volume,
             muted: self.state.muted,
             quality: self.state.quality_id.clone(),
+            equalizer: self.state.equalizer.clone(),
         }
         .save();
     }
@@ -56,6 +60,7 @@ impl Controller {
         self.state.last_station = index;
         self.state.paused = false;
         self.state.quality_menu_open = false;
+        self.state.preset_menu_open = false;
         self.state.error = self.audio.init_error();
         if clear_media {
             self.state.track = None;
@@ -90,6 +95,7 @@ impl Controller {
                 self.audio.pause();
                 self.state.paused = true;
                 self.state.quality_menu_open = false;
+                self.state.preset_menu_open = false;
             }
             None => self.play_station(self.state.last_station),
         }
@@ -133,6 +139,8 @@ impl Controller {
         self.state.selected = None;
         self.state.paused = false;
         self.state.quality_menu_open = false;
+        self.state.preset_menu_open = false;
+        self.state.eq_drag = None;
         self.state.dragging_volume = false;
         self.state.volume_open = false;
         self.state.clear_media();
@@ -165,6 +173,7 @@ impl Controller {
     }
 
     pub fn toggle_quality_menu(&mut self) {
+        self.state.preset_menu_open = false;
         if self.state.active_qualities().len() > 1 {
             self.state.quality_menu_open = !self.state.quality_menu_open;
         } else {
@@ -172,8 +181,94 @@ impl Controller {
         }
     }
 
-    pub fn close_quality_menu(&mut self) {
+    pub fn close_menus(&mut self) {
         self.state.quality_menu_open = false;
+        self.state.preset_menu_open = false;
+    }
+
+    pub fn show_stations_tab(&mut self) {
+        self.state.equalizer_open = false;
+        self.close_menus();
+        self.state.eq_drag = None;
+    }
+
+    pub fn show_equalizer_tab(&mut self) {
+        self.state.equalizer_open = true;
+        self.close_menus();
+    }
+
+    pub fn toggle_equalizer_power(&mut self) {
+        self.state.equalizer.enabled = !self.state.equalizer.enabled;
+        self.equalizer_changed(true);
+    }
+
+    pub fn reset_equalizer(&mut self) {
+        self.state.equalizer = EqualizerSettings::default();
+        self.state.preset_menu_open = false;
+        self.state.eq_drag = None;
+        self.equalizer_changed(true);
+    }
+
+    pub fn toggle_preset_menu(&mut self) {
+        if self.state.equalizer_open && !EQ_PRESETS.is_empty() {
+            self.state.preset_menu_open = !self.state.preset_menu_open;
+            self.state.quality_menu_open = false;
+        }
+    }
+
+    pub fn apply_equalizer_preset(&mut self, index: usize) {
+        let Some(preset) = EQ_PRESETS.get(index) else {
+            return;
+        };
+        self.state.equalizer.apply_preset(preset);
+        self.state.preset_menu_open = false;
+        self.equalizer_changed(true);
+    }
+
+    pub fn begin_eq_band_drag(&mut self, index: usize, y: f32) {
+        if index >= crate::equalizer::EQ_BANDS.len() {
+            return;
+        }
+        self.state.eq_drag = Some(EqDrag::Band(index));
+        self.set_eq_band_from_y(index, y, false);
+    }
+
+    pub fn begin_eq_preamp_drag(&mut self, x: f32) {
+        self.state.eq_drag = Some(EqDrag::Preamp);
+        self.set_eq_preamp_from_x(x, false);
+    }
+
+    pub fn drag_equalizer(&mut self, x: f32, y: f32) {
+        match self.state.eq_drag {
+            Some(EqDrag::Band(index)) => self.set_eq_band_from_y(index, y, false),
+            Some(EqDrag::Preamp) => self.set_eq_preamp_from_x(x, false),
+            None => {}
+        }
+    }
+
+    pub fn end_equalizer_drag(&mut self) {
+        if self.state.eq_drag.take().is_some() {
+            self.equalizer_changed(true);
+        }
+    }
+
+    fn set_eq_band_from_y(&mut self, index: usize, y: f32, persist: bool) {
+        let value = ui::eq_band_db_from_y(y);
+        self.state.equalizer.set_band(index, value);
+        self.equalizer_changed(persist);
+    }
+
+    fn set_eq_preamp_from_x(&mut self, x: f32, persist: bool) {
+        let value = ui::eq_preamp_from_x(x);
+        self.state.equalizer.set_preamp(value);
+        self.equalizer_changed(persist);
+    }
+
+    fn equalizer_changed(&mut self, persist: bool) {
+        self.audio.set_equalizer(&self.state.equalizer);
+        if persist {
+            self.save_config();
+        }
     }
 
     pub fn set_hover(&mut self, hover: Option<UiHit>) -> bool {

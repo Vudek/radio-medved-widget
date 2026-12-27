@@ -331,7 +331,7 @@ impl App {
     }
 
     fn hide_window(&mut self) {
-        self.controller.close_quality_menu();
+        self.controller.close_menus();
         if let Some(window) = &self.window {
             window.set_visible(false);
         }
@@ -495,8 +495,40 @@ impl App {
                 self.controller.select_quality_index(index);
                 self.request_redraw();
             }
+            Some(UiHit::PresetMenu) => {
+                self.controller.toggle_preset_menu();
+                self.request_redraw();
+            }
+            Some(UiHit::PresetOption(index)) => {
+                self.controller.apply_equalizer_preset(index);
+                self.request_redraw();
+            }
+            Some(UiHit::StationsTab) => {
+                self.controller.show_stations_tab();
+                self.request_redraw();
+            }
+            Some(UiHit::EqualizerTab) => {
+                self.controller.show_equalizer_tab();
+                self.request_redraw();
+            }
+            Some(UiHit::EqualizerPower) => {
+                self.controller.toggle_equalizer_power();
+                self.request_redraw();
+            }
+            Some(UiHit::EqualizerReset) => {
+                self.controller.reset_equalizer();
+                self.request_redraw();
+            }
+            Some(UiHit::EqBand(index)) => {
+                self.controller.begin_eq_band_drag(index, y as f32);
+                self.request_redraw();
+            }
+            Some(UiHit::EqPreamp) => {
+                self.controller.begin_eq_preamp_drag(x as f32);
+                self.request_redraw();
+            }
             Some(UiHit::DismissMenu) => {
-                self.controller.close_quality_menu();
+                self.controller.close_menus();
                 self.request_redraw();
             }
             Some(UiHit::PrevStation) => {
@@ -622,6 +654,10 @@ impl ApplicationHandler for App {
                     self.controller.drag_volume(x);
                     dirty = true;
                 }
+                if self.controller.state.eq_drag.is_some() {
+                    self.controller.drag_equalizer(x, y);
+                    dirty = true;
+                }
                 if dirty {
                     self.request_redraw();
                 }
@@ -639,6 +675,7 @@ impl ApplicationHandler for App {
                         }
                         ElementState::Released => {
                             self.controller.end_volume_drag();
+                            self.controller.end_equalizer_drag();
                             self.request_redraw();
                         }
                     }
@@ -649,8 +686,13 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if event.logical_key == Key::Named(NamedKey::Escape) {
-                    if self.controller.state.quality_menu_open {
-                        self.controller.close_quality_menu();
+                    if self.controller.state.quality_menu_open
+                        || self.controller.state.preset_menu_open
+                    {
+                        self.controller.close_menus();
+                        self.request_redraw();
+                    } else if self.controller.state.equalizer_open {
+                        self.controller.show_stations_tab();
                         self.request_redraw();
                     } else {
                         self.hide_window();
@@ -665,6 +707,7 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(true) => self.had_focus = true,
             WindowEvent::Focused(false) => {
                 self.controller.end_volume_drag();
+                self.controller.end_equalizer_drag();
                 let hover_cleared = self.controller.state.hover.is_some();
                 if hover_cleared {
                     self.controller.set_hover(None);

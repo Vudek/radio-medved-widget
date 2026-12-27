@@ -101,7 +101,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
             };
             match hit {
                 Some(UiHit::Close) => {
-                    controller.borrow_mut().close_quality_menu();
+                    controller.borrow_mut().close_menus();
                     window_press.hide();
                 }
                 Some(UiHit::Station(index)) => {
@@ -120,8 +120,40 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                     controller.borrow_mut().select_quality_index(index);
                     area_press.queue_draw();
                 }
+                Some(UiHit::PresetMenu) => {
+                    controller.borrow_mut().toggle_preset_menu();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::PresetOption(index)) => {
+                    controller.borrow_mut().apply_equalizer_preset(index);
+                    area_press.queue_draw();
+                }
+                Some(UiHit::StationsTab) => {
+                    controller.borrow_mut().show_stations_tab();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::EqualizerTab) => {
+                    controller.borrow_mut().show_equalizer_tab();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::EqualizerPower) => {
+                    controller.borrow_mut().toggle_equalizer_power();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::EqualizerReset) => {
+                    controller.borrow_mut().reset_equalizer();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::EqBand(index)) => {
+                    controller.borrow_mut().begin_eq_band_drag(index, y as f32);
+                    area_press.queue_draw();
+                }
+                Some(UiHit::EqPreamp) => {
+                    controller.borrow_mut().begin_eq_preamp_drag(x as f32);
+                    area_press.queue_draw();
+                }
                 Some(UiHit::DismissMenu) => {
-                    controller.borrow_mut().close_quality_menu();
+                    controller.borrow_mut().close_menus();
                     area_press.queue_draw();
                 }
                 Some(UiHit::PrevStation) => {
@@ -160,6 +192,10 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                 ctrl.drag_volume(xf);
                 dirty = true;
             }
+            if ctrl.state.eq_drag.is_some() {
+                ctrl.drag_equalizer(xf, yf);
+                dirty = true;
+            }
             drop(ctrl);
             if dirty {
                 area_motion.queue_draw();
@@ -173,7 +209,10 @@ pub fn run(show_initially: bool) -> Result<(), String> {
         let area_release = area.clone();
         area.connect_button_release_event(move |_, event| {
             if event.button() == 1 {
-                controller.borrow_mut().end_volume_drag();
+                let mut ctrl = controller.borrow_mut();
+                ctrl.end_volume_drag();
+                ctrl.end_equalizer_drag();
+                drop(ctrl);
                 area_release.queue_draw();
             }
             glib::Propagation::Proceed
@@ -199,10 +238,17 @@ pub fn run(show_initially: bool) -> Result<(), String> {
         area.connect_key_press_event(move |_, event| {
             let key = event.keyval();
             if key == gdk::keys::constants::Escape {
-                if controller.borrow().state.quality_menu_open {
-                    controller.borrow_mut().close_quality_menu();
+                let mut ctrl = controller.borrow_mut();
+                if ctrl.state.quality_menu_open || ctrl.state.preset_menu_open {
+                    ctrl.close_menus();
+                    drop(ctrl);
+                    area_key.queue_draw();
+                } else if ctrl.state.equalizer_open {
+                    ctrl.show_stations_tab();
+                    drop(ctrl);
                     area_key.queue_draw();
                 } else {
+                    drop(ctrl);
                     window_key.hide();
                 }
                 return glib::Propagation::Stop;
@@ -214,9 +260,8 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                 gtk::main_quit();
                 return glib::Propagation::Stop;
             }
-            let modifier =
-                event.state().contains(gdk::ModifierType::CONTROL_MASK)
-                    || event.state().contains(gdk::ModifierType::MOD1_MASK);
+            let modifier = event.state().contains(gdk::ModifierType::CONTROL_MASK)
+                || event.state().contains(gdk::ModifierType::MOD1_MASK);
             let shortcut = if modifier {
                 None
             } else {
@@ -360,7 +405,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                 },
                 UiEvent::TrayClick => {
                     if window_for_poll.get_visible() {
-                        controller_for_poll.borrow_mut().close_quality_menu();
+                        controller_for_poll.borrow_mut().close_menus();
                         window_for_poll.hide();
                     } else {
                         show_window(&window_for_poll);

@@ -20,6 +20,7 @@ use symphonia::core::packet::PacketRef;
 use symphonia::core::units::{Duration as SymDuration, Timestamp};
 use symphonia::default::codecs::AacDecoder;
 
+use crate::equalizer::{EqualizerRuntime, EqualizerSettings, SharedEqualizer};
 use crate::metadata::make_agent;
 use crate::model::{Quality, Station, UiEvent};
 use crate::APP_USER_AGENT;
@@ -30,14 +31,19 @@ const MAX_QUEUE_SAMPLES: usize = (STREAM_SAMPLE_RATE as usize) * (STREAM_CHANNEL
 
 struct QueueSource {
     queue: Arc<Mutex<VecDeque<f32>>>,
+    equalizer: SharedEqualizer,
 }
 
 impl Iterator for QueueSource {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        Some(queue.pop_front().unwrap_or(0.0))
+        let sample = {
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+            queue.pop_front().unwrap_or(0.0)
+        };
+        let mut equalizer = self.equalizer.lock().unwrap_or_else(|e| e.into_inner());
+        Some(equalizer.process(sample))
     }
 }
 
@@ -63,6 +69,7 @@ pub struct AudioEngine {
     _sink: Option<MixerDeviceSink>,
     player: Option<Player>,
     queue: Arc<Mutex<VecDeque<f32>>>,
+    equalizer: SharedEqualizer,
     generation: Arc<AtomicU64>,
     init_error: Option<String>,
     volume: f32,
@@ -74,6 +81,7 @@ impl AudioEngine {
             _sink: None,
             player: None,
             queue: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_QUEUE_SAMPLES))),
+            equalizer: Arc::new(Mutex::new(EqualizerRuntime::default())),
             generation: Arc::new(AtomicU64::new(0)),
             init_error: None,
             volume: 1.0,
@@ -86,6 +94,7 @@ impl AudioEngine {
                 player.set_volume(engine.volume);
                 player.append(QueueSource {
                     queue: engine.queue.clone(),
+                    equalizer: engine.equalizer.clone(),
                 });
                 engine._sink = Some(sink);
                 engine.player = Some(player);
@@ -99,6 +108,11 @@ impl AudioEngine {
 
     pub fn init_error(&self) -> Option<String> {
         self.init_error.clone()
+    }
+
+    pub fn set_equalizer(&mut self, settings: &EqualizerSettings) {
+        let mut equalizer = self.equalizer.lock().unwrap_or_else(|e| e.into_inner());
+        equalizer.update_settings(settings.clone());
     }
 
     pub fn set_volume(&mut self, volume: u32) {
@@ -139,6 +153,10 @@ impl AudioEngine {
         self.generation.fetch_add(1, Ordering::SeqCst);
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         queue.clear();
+        self.equalizer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reset_state();
         if let Some(player) = &self.player {
             player.pause();
         }
@@ -148,6 +166,10 @@ impl AudioEngine {
         self.generation.fetch_add(1, Ordering::SeqCst);
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         queue.clear();
+        self.equalizer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reset_state();
     }
 }
 
