@@ -26,15 +26,81 @@ fn print_help() {
          radio-medved-widget --metadata-test [medved|zoomer]\n  \
          radio-medved-widget --audio-test   проверить открытие системного аудиовыхода\n  \
          radio-medved-widget --play-test [medved|zoomer] [секунды]\n  \
+         radio-medved-widget --render-preview <каталог>  сохранить PNG-превью\n  \
          radio-medved-widget --version\n  \
          radio-medved-widget --help\n\n\
          Управление: клик по названию станции сверху — переключить Medved/Zoomer,\n\
          круг — плей/пауза, AAC 320/128 — качество вещания, radiomedved.ru —\n\
          официальный сайт, крестик/Esc — скрыть в трей; иконка в трее:\n\
          ЛКМ (Windows) — показать/скрыть, ПКМ — меню (включая качество),\n\
-         ЛКМ (Linux AppIndicator) — меню трея.",
+         ЛКМ (Linux AppIndicator) — меню трея.\n\n\
+         Клавиши окна: Пробел — плей/пауза, M — mute, ↑/↓ — громкость,\n\
+         1/2 — станция, Q — качество, Esc — скрыть окно (Linux: Ctrl+Q — выход).",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+fn render_previews(dir: &str) -> Result<(), String> {
+    let target = std::path::Path::new(dir);
+    std::fs::create_dir_all(target).map_err(|err| format!("каталог {dir}: {err}"))?;
+
+    let agent = metadata::make_agent();
+    let (track, cover) = match metadata::fetch_track(&agent, "medved") {
+        Ok(track) => {
+            let cover = if track.cover_url.is_empty() {
+                None
+            } else {
+                metadata::fetch_cover_png(&agent, &track.cover_url).ok()
+            };
+            (track, cover)
+        }
+        Err(_) => (
+            model::Track {
+                title: "Love Out Loud".to_string(),
+                artist: "DASH BERLIN".to_string(),
+                cover_url: String::new(),
+            },
+            None,
+        ),
+    };
+
+    let playing = |paused: bool| {
+        let mut state = model::AppState::new(80, "320".to_string());
+        state.selected = Some(0);
+        state.last_station = 0;
+        state.paused = paused;
+        state.track = Some(track.clone());
+        state.cover_png = cover.clone();
+        state.cover_version = 1;
+        state
+    };
+
+    let idle = model::AppState::new(80, "320".to_string());
+    let main = playing(false);
+    let paused = playing(true);
+    let mut volume = playing(false);
+    volume.volume_open = true;
+    volume.volume_anim = 1.0;
+    volume.hover = Some(model::UiHit::VolumeSlider);
+    let mut quality = playing(false);
+    quality.quality_menu_open = true;
+    quality.hover = Some(model::UiHit::QualityOption(1));
+
+    let mut renderer = ui::Renderer::new()?;
+    let previews = [
+        ("desktop-idle.png", &idle),
+        ("desktop-main.png", &main),
+        ("desktop-paused.png", &paused),
+        ("desktop-volume.png", &volume),
+        ("desktop-quality.png", &quality),
+    ];
+    for (name, state) in previews {
+        let png = renderer.render_png(state)?;
+        let path = target.join(name);
+        std::fs::write(&path, png).map_err(|err| format!("{}: {err}", path.display()))?;
+        println!("preview {}", path.display());
+    }
+    Ok(())
 }
 
 fn main() {
@@ -125,6 +191,17 @@ fn main() {
                     eprintln!("metadata-test: {err}");
                     std::process::exit(1);
                 }
+            }
+            return;
+        }
+        Some("--render-preview") => {
+            let Some(dir) = args.get(2) else {
+                eprintln!("использование: radio-medved-widget --render-preview <каталог>");
+                std::process::exit(2);
+            };
+            if let Err(err) = render_previews(dir) {
+                eprintln!("render-preview: {err}");
+                std::process::exit(1);
             }
             return;
         }

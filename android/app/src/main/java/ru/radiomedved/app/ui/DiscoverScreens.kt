@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,16 +25,17 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.NewReleases
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,7 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,9 +59,13 @@ import ru.radiomedved.app.data.Podcast
 import ru.radiomedved.app.playback.PlaybackKind
 import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
-import ru.radiomedved.app.ui.theme.RmLive
+import ru.radiomedved.app.ui.theme.RmFillSubtle
+import ru.radiomedved.app.ui.theme.RmGreen
+import ru.radiomedved.app.ui.theme.RmOnOrange
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextLive
+import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
 
 @Composable
@@ -73,8 +77,9 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
     var chart by remember { mutableStateOf(ChartData(null, emptyList())) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(channelId) {
+    LaunchedEffect(channelId, reloadKey) {
         loading = true
         error = null
         runCatching { container.api.chart(channelId) }
@@ -110,9 +115,11 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
         item {
             Spacer(Modifier.height(12.dp))
             if (error != null) {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorBanner(error) }
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    ErrorBanner(error, onRetry = { reloadKey += 1 })
+                }
             }
-            if (loading) LoadingState("Загружаем чарт...")
+            if (loading) LoadingState("Загружаем чарт…")
             if (!loading && chart.items.isEmpty() && error == null) {
                 EmptyState(title = "Чарт пока пуст", subtitle = "Он обновится после следующего голосования на сайте.", icon = Icons.Rounded.NewReleases)
             }
@@ -123,7 +130,7 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
                     .padding(horizontal = 12.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { navController.navigate("track/${item.trackId}") }
+                    .clickable(role = Role.Button) { navController.navigate("track/${item.trackId}") }
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -143,8 +150,8 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
                         else -> Icons.Rounded.Remove
                     }
                     val arrowTint = when (item.arrow) {
-                        "up" -> Color(0xFF00D97A)
-                        "down" -> RmLive
+                        "up" -> RmGreen
+                        "down" -> RmTextLive
                         else -> RmTextSub
                     }
                     Icon(arrowIcon, contentDescription = null, tint = arrowTint, modifier = Modifier.size(12.dp))
@@ -157,12 +164,12 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
                     Text(item.artist, color = RmTextSub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.FavoriteBorder, contentDescription = null, tint = RmTextSub, modifier = Modifier.size(11.dp))
+                        Icon(Icons.Rounded.FavoriteBorder, contentDescription = null, tint = RmTextSub, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("${item.likeCount}", color = RmTextSub, fontSize = 10.sp)
+                        Text("${item.likeCount}", color = RmTextSub, fontSize = 11.sp)
                         if (item.prevPosition != null && item.prevPosition != item.position) {
                             Spacer(Modifier.width(8.dp))
-                            Text("было #${item.prevPosition}", color = RmTextSub.copy(alpha = 0.6f), fontSize = 10.sp)
+                            Text("было #${item.prevPosition}", color = RmTextMuted, fontSize = 11.sp)
                         }
                     }
                 }
@@ -182,7 +189,7 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
                         }
                     },
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Превью", tint = RmOrange, modifier = Modifier.size(25.dp))
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Прослушать превью: ${item.title}", tint = RmOrange, modifier = Modifier.size(25.dp))
                 }
             }
         }
@@ -190,8 +197,8 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
             if (!chart.updatedAt.isNullOrBlank()) {
                 Text(
                     text = "Чарт обновлён: ${formatDateTime(chart.updatedAt)}",
-                    color = RmTextSub.copy(alpha = 0.6f),
-                    fontSize = 10.sp,
+                    color = RmTextMuted,
+                    fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                 )
             }
@@ -206,8 +213,9 @@ fun NewScreen(container: AppContainer, navController: NavController) {
     var slots by remember { mutableStateOf<List<NewSlotItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(channelId) {
+    LaunchedEffect(channelId, reloadKey) {
         loading = true
         error = null
         runCatching { container.api.newSlots(channelId) }
@@ -242,8 +250,12 @@ fun NewScreen(container: AppContainer, navController: NavController) {
         }
         item {
             Spacer(Modifier.height(12.dp))
-            if (error != null) Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorBanner(error) }
-            if (loading) LoadingState("Загружаем новинки...")
+            if (error != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    ErrorBanner(error, onRetry = { reloadKey += 1 })
+                }
+            }
+            if (loading) LoadingState("Загружаем новинки…")
             if (!loading && slots.isEmpty() && error == null) {
                 EmptyState(title = "Новинок пока нет", subtitle = "Совсем скоро здесь появятся свежие треки.", icon = Icons.Rounded.NewReleases)
             }
@@ -257,7 +269,7 @@ fun NewScreen(container: AppContainer, navController: NavController) {
                     .clip(RoundedCornerShape(18.dp))
                     .background(RmBgElev)
                     .border(1.dp, RmBorder, RoundedCornerShape(18.dp))
-                    .clickable { navController.navigate("track/${track.id}") }
+                    .clickable(role = Role.Button) { navController.navigate("track/${track.id}") }
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -271,7 +283,7 @@ fun NewScreen(container: AppContainer, navController: NavController) {
                             .background(RmOrange)
                             .padding(horizontal = 5.dp, vertical = 2.dp),
                     ) {
-                        Text("#${slot.sortOrder}", color = Color.Black, fontWeight = FontWeight.Black, fontSize = 8.sp)
+                        Text("#${slot.sortOrder}", color = RmOnOrange, fontWeight = FontWeight.Black, fontSize = 11.sp)
                     }
                 }
                 Spacer(Modifier.width(12.dp))
@@ -280,10 +292,10 @@ fun NewScreen(container: AppContainer, navController: NavController) {
                     Spacer(Modifier.height(3.dp))
                     Text(track.artist, color = RmTextSub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(5.dp))
-                    Text("♥ ${track.likeCount} · ▶ ${formatCount(track.playCount)}", color = RmTextSub.copy(alpha = 0.7f), fontSize = 10.sp)
+                    Text("♥ ${track.likeCount} · ▶ ${formatCount(track.playCount)}", color = RmTextMuted, fontSize = 11.sp)
                 }
                 IconButton(onClick = { container.playback.playTrack(track) }) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать", tint = RmOrange, modifier = Modifier.size(26.dp))
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать ${track.title}", tint = RmOrange, modifier = Modifier.size(26.dp))
                 }
             }
         }
@@ -296,9 +308,11 @@ fun PodcastsScreen(container: AppContainer, navController: NavController) {
     var podcasts by remember { mutableStateOf<List<Podcast>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reloadKey) {
         loading = true
+        error = null
         runCatching { container.api.podcasts() }
             .onSuccess { podcasts = it.filterNot { p -> p.isHidden }; loading = false }
             .onFailure { error = it.message; loading = false }
@@ -316,8 +330,8 @@ fun PodcastsScreen(container: AppContainer, navController: NavController) {
         }
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                if (error != null) ErrorBanner(error)
-                if (loading) LoadingState("Загружаем подкасты...")
+                if (error != null) ErrorBanner(error, onRetry = { reloadKey += 1 })
+                if (loading) LoadingState("Загружаем подкасты…")
                 if (!loading && podcasts.isEmpty() && error == null) {
                     EmptyState(title = "Подкастов пока нет", icon = Icons.Rounded.Podcasts)
                 }
@@ -331,7 +345,7 @@ fun PodcastsScreen(container: AppContainer, navController: NavController) {
                     .clip(RoundedCornerShape(20.dp))
                     .background(RmBgElev)
                     .border(1.dp, RmBorder, RoundedCornerShape(20.dp))
-                    .clickable { navController.navigate("podcast/${podcast.id}") }
+                    .clickable(role = Role.Button) { navController.navigate("podcast/${podcast.id}") }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -357,20 +371,24 @@ fun PodcastsScreen(container: AppContainer, navController: NavController) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = if (podcast.isComingSoon) "СКОРО" else "${podcast.episodes.size} вып.",
+                            text = if (podcast.isComingSoon) {
+                                "СКОРО"
+                            } else {
+                                pluralRu(podcast.episodes.size, "выпуск", "выпуска", "выпусков")
+                            },
                             color = if (podcast.isComingSoon) RmOrange else RmTextSub,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.06f))
+                                .background(RmFillSubtle)
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                         if (podcast.episodes.isNotEmpty()) {
                             Text(
                                 text = podcast.episodes.first().date,
                                 color = RmTextSub,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 modifier = Modifier.padding(vertical = 4.dp),
                             )
                         }
@@ -380,7 +398,7 @@ fun PodcastsScreen(container: AppContainer, navController: NavController) {
         }
         item {
             Spacer(Modifier.height(8.dp))
-            GlassCard(
+            RmCard(
                 modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                 onClick = { openUrl(context, container.site.settings.value.infoTg) },
                 contentPadding = 14.dp,
@@ -398,9 +416,11 @@ fun PodcastDetailScreen(container: AppContainer, navController: NavController, p
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var expandedEpisodeId by remember { mutableStateOf<Int?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(podcastId) {
+    LaunchedEffect(podcastId, reloadKey) {
         loading = true
+        error = null
         runCatching { container.api.podcasts().firstOrNull { it.id == podcastId } }
             .onSuccess { podcast = it; loading = false; if (it == null) error = "Подкаст не найден" }
             .onFailure { error = it.message; loading = false }
@@ -463,31 +483,24 @@ fun PodcastDetailScreen(container: AppContainer, navController: NavController, p
                         .padding(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(RmOrange)
-                                .clickable {
-                                    if (isCurrentEpisode) {
-                                        container.playback.togglePlayPause()
-                                    } else {
-                                        container.playback.playEpisode(current, episode)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isCurrentEpisode && playback.isBuffering) {
-                                Text("...", color = Color.Black, fontWeight = FontWeight.Black)
+                        CirclePlayButton(
+                            isPlaying = isCurrentEpisode && playback.isPlaying,
+                            isBuffering = isCurrentEpisode && playback.isBuffering,
+                            label = if (isCurrentEpisode && playback.isPlaying) {
+                                "Пауза"
                             } else {
-                                Icon(
-                                    imageVector = if (isCurrentEpisode && playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Слушать выпуск",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(25.dp),
-                                )
-                            }
-                        }
+                                "Слушать выпуск #${episode.num}"
+                            },
+                            onClick = {
+                                if (isCurrentEpisode) {
+                                    container.playback.togglePlayPause()
+                                } else {
+                                    container.playback.playEpisode(current, episode)
+                                }
+                            },
+                            visualSize = 44.dp,
+                            iconSize = 24.dp,
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -499,20 +512,21 @@ fun PodcastDetailScreen(container: AppContainer, navController: NavController, p
                             Text(
                                 text = "${episode.date} · ${episode.duration}",
                                 color = RmTextSub,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                             )
                         }
                         if (episode.description.isNotBlank()) {
-                            Text(
-                                text = if (expanded) "Свернуть" else "Треклист",
-                                color = RmOrange,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { expandedEpisodeId = if (expanded) null else episode.id }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
+                            TextButton(
+                                onClick = { expandedEpisodeId = if (expanded) null else episode.id },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    text = if (expanded) "Свернуть" else "Треклист",
+                                    color = RmOrange,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                            }
                         }
                     }
                     if (expanded && episode.description.isNotBlank()) {
@@ -521,23 +535,21 @@ fun PodcastDetailScreen(container: AppContainer, navController: NavController, p
                     }
                     if (isCurrentEpisode && playback.durationMs > 0L) {
                         Spacer(Modifier.height(8.dp))
-                        val progress = (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.1f)),
-                        ) {
-                            Box(modifier = Modifier.fillMaxWidth(progress).height(2.dp).background(RmOrange))
-                        }
+                        RmProgressBar(
+                            progress = playback.positionMs.toFloat() / playback.durationMs.toFloat(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
         } else {
             item {
-                if (loading) LoadingState("Загружаем подкаст...")
-                if (error != null) Box(modifier = Modifier.padding(16.dp)) { ErrorBanner(error) }
+                if (loading) LoadingState("Загружаем подкаст…")
+                if (error != null) {
+                    Box(modifier = Modifier.padding(16.dp)) {
+                        ErrorBanner(error, onRetry = { reloadKey += 1 })
+                    }
+                }
             }
         }
     }

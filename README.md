@@ -20,7 +20,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshot-main.png" width="720" alt="Окно Radio Medved Widget">
+  <img src="docs/images/desktop-main.png" width="360" alt="Окно Radio Medved Widget">
+</p>
+
+<p align="center">
+  <a href="docs/GALLERY.md"><b>Галерея скриншотов всех приложений →</b></a>
 </p>
 
 <p align="center">
@@ -38,9 +42,11 @@
   - слева — обложка трека 82×82;
   - по центру — исполнитель и название трека из API;
   - справа — круглая кнопка **плей/пауза**;
-  - внизу справа — выбор качества **AAC 320 / AAC 128** с выпадающим меню и
+  - внизу справа — выбор качества **AAC 320 / AAC 128** с popover-меню и
     иконка **динамика**: клик включает/выключает mute, при наведении слева
-    плавно выезжает ползунок громкости радио.
+    плавно выезжает панель громкости;
+  - горячие клавиши: `Space` — плей/пауза, `M` — mute, `↑`/`↓` — громкость,
+    `1`/`2` — станция, `Q` — качество, `Esc` — скрыть окно.
 - **Системный трей**:
   - Windows — нативная иконка `Shell_NotifyIconW`, левый клик открывает/скрывает
     окно, правый — меню: «Открыть Radio Medved», текущий трек, станции,
@@ -60,13 +66,18 @@
   обложка уменьшается до 82×82 и кэшируется до смены трека.
 - **Настройки** сохраняются в JSON-конфиг: громкость, mute и качество
   вещания.
+- **Сезонный логотип:** с 25 декабря по 8 января заглушка обложки показывает
+  новогодний логотип Medved; в остальное время — нейтральную иконку.
 
 ## Android-приложение
 
 Отдельный нативный проект находится в каталоге [`android/`](android/) (Kotlin,
-Jetpack Compose, Media3/ExoPlayer). Оформление повторяет стилистику
-`radiomedved.ru`: тёмная тема `#121212`, акценты `#ff8a00`, стеклянные карточки,
-шрифт Figtree.
+Jetpack Compose, Media3/ExoPlayer). Интерфейс оформлен по принципам
+Material 3 и доступности: системная светлая/тёмная тема, контрастные
+адаптивные цвета, крупные зоны нажатия, TalkBack-семантика, Figtree в
+заголовках и акцентах. Дизайн-система и контраст — в
+[`android/DESIGN.md`](android/DESIGN.md), скриншоты — в
+[`docs/GALLERY.md`](docs/GALLERY.md).
 
 - **Прямой эфир**: Radio Medved (AAC 320 / 128) и Zoomer Radio (AAC 320),
   метаданные и обложки, плей/пауза, громкость, фоновое воспроизведение,
@@ -83,23 +94,33 @@ Jetpack Compose, Media3/ExoPlayer). Оформление повторяет ст
   пароля, подтверждение почты, избранное, мои оценки и комментарии.
 - **Тест треков**: оценка фрагментов от 1 до 5 с реакциями и отправкой
   результатов (если раздел включён в настройках сайта).
-- **О проекте**: тексты и контакты из `/api/settings`, сбор на сайте, ссылки на
-  соцсети.
+- **О проекте**: тексты и контакты из `/api/settings`, фирменные иконки VK и
+  Telegram, сбор на сайте, ссылки на соцсети и ненавязчивая строка «Связь с
+  разработчиком» — [@vudekosu](https://t.me/vudekosu).
+- **Сезонное и пасхалка**: с 25 декабря по 8 января показывается новогодний
+  логотип Medved; в каждом десятом экране загрузки вместо спиннера крутится
+  кот. Разделы, донат, гостевой баннер и тест учитывают настройки сайта.
+- **Доступность и адаптивность**: портрет и ландшафт, системный масштаб
+  шрифта, корректные пустые состояния/ошибки с повтором, единый формальный
+  русский текст.
 
 <p align="center">
-  <img src="docs/images/android-home.png" width="270" alt="Android: эфир">
+  <a href="docs/GALLERY.md"><img src="docs/images/android-home.png" width="180" alt="Android: главная (тёмная тема)"></a>
   &nbsp;&nbsp;
-  <img src="docs/images/android-equalizer.png" width="270" alt="Android: эквалайзер">
+  <a href="docs/GALLERY.md"><img src="docs/images/android-home-light.png" width="180" alt="Android: главная (светлая тема)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/android-equalizer.png" width="180" alt="Android: эквалайзер"></a>
 </p>
+<p align="center"><sub>Реальные скриншоты Android 15; все экраны — в <a href="docs/GALLERY.md">галерее</a>.</sub></p>
 
 ### Сборка Android
 
-Нужен JDK 17 и Android SDK (platform 35, build-tools 35.0.0) либо сборка в
-GitHub Actions (workflow **Android APK**):
+Нужен полный JDK 17 (с `jlink`, например Temurin) и Android SDK (platform 35,
+build-tools 35.0.0) либо сборка в GitHub Actions (workflow **Android APK**):
 
 ```sh
 cd android
-./gradlew assembleDebug
+./gradlew testDebugUnitTest lintDebug assembleDebug
 # или installable release APK (подписывается ключом из ANDROID_KEYSTORE_*,
 # иначе — debug-ключом):
 ./gradlew assembleRelease
@@ -122,7 +143,19 @@ iOS-версия повторяет Android-приложение на SwiftUI + 
 Apple Human Interface Guidelines (нативные вкладки, списки, формы и поиск,
 Dynamic Type, светлая/тёмная тема, доступность и контраст) с сохранением
 бренда Radio Medved; дизайн-система описана в
-[`ios/DESIGN.md`](ios/DESIGN.md).
+[`ios/DESIGN.md`](ios/DESIGN.md). Добавлены новогодний логотип (25.12–08.01),
+кот в каждом десятом экране загрузки, иконки VK/Telegram и строка связи с
+разработчиком [@vudekosu](https://t.me/vudekosu); исправлены гонки загрузки
+потока, повторное воспроизведение превью и учёт настроек сайта.
+
+<p align="center">
+  <a href="docs/GALLERY.md"><img src="docs/images/ios-home-dark.png" width="170" alt="iOS: главная, тёмная тема (макет)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/ios-home-light.png" width="170" alt="iOS: главная, светлая тема (макет)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/ios-equalizer.png" width="170" alt="iOS: эквалайзер (макет)"></a>
+</p>
+<p align="center"><sub>Дизайн-макеты по текущей вёрстке SwiftUI; честная пометка и все экраны — в <a href="docs/GALLERY.md">галерее</a>.</sub></p>
 
 Сборка требует macOS/Xcode и XcodeGen; в CI используется `macos-latest`:
 
@@ -140,15 +173,30 @@ Workflow `.github/workflows/ios.yml` (**iOS IPA**) собирает unsigned
 `.github/workflows/release.yml` прикладывает его к GitHub Release. Подробности
 — в [`ios/README.md`](ios/README.md).
 
-## Скриншоты
+## Галерея
 
-Скриншоты сделаны с реального приложения (Linux/GTK3) во время воспроизведения
-эфира: основной вид, выезжающий ползунок громкости при наведении на динамик и
-меню выбора качества вещания.
+Полная галерея всех приложений — [`docs/GALLERY.md`](docs/GALLERY.md):
+desktop-превью, 12 реальных скриншотов Android (тёмная и светлая тема, плеер,
+эквалайзер, история, подкасты, поиск, трек, профиль, вход, «О проекте»),
+дизайн-макеты iOS и праздничные материалы. Кратко о дизайне всех платформ —
+[`docs/DESIGN.md`](docs/DESIGN.md).
 
-| Громкость по наведению | Выбор качества вещания |
-|:---:|:---:|
-| <img src="docs/images/screenshot-volume.png" width="360" alt="Ползунок громкости"> | <img src="docs/images/screenshot-quality.png" width="360" alt="Выбор качества вещания"> |
+| Desktop (Windows/Linux) | Android | iOS (макет) |
+|:---:|:---:|:---:|
+| <a href="docs/images/desktop-main.png"><img src="docs/images/desktop-main.png" width="260" alt="Desktop-виджет"></a> | <a href="docs/images/android-home.png"><img src="docs/images/android-home.png" width="150" alt="Android: главная"></a> | <a href="docs/images/ios-home-dark.png"><img src="docs/images/ios-home-dark.png" width="150" alt="iOS: главная (макет)"></a> |
+
+## Сезонное и обратная связь
+
+- **Новогодний логотип** показывается с 25 декабря по 8 января включительно
+  (московское время) в Android, iOS и desktop-виджете. Исходник —
+  [`docs/images/newyear-logo.png`](docs/images/newyear-logo.png).
+- **Пасхалка:** в каждом десятом экране загрузки Android и iOS вместо спиннера
+  крутится кот ([`docs/images/loading-cat.png`](docs/images/loading-cat.png));
+  на iOS при включённом Reduce Motion он остаётся неподвижным.
+- **Связь с разработчиком:** в разделе «О проекте» обоих мобильных приложений
+  есть строка «Связь с разработчиком» с переходом в Telegram
+  [@vudekosu](https://t.me/vudekosu) — по вопросам обновлений и обратной
+  связи. Контакты VK и Telegram отмечены фирменными иконками.
 
 ## Качество вещания
 
@@ -172,6 +220,9 @@ Workflow `.github/workflows/ios.yml` (**iOS IPA**) собирает unsigned
 - **Медиа-кнопки**: Play/Pause — плей/пауза, Stop — остановить эфир,
   Next/Previous — другая станция (если эфир не остановлен).
 - **Официальный сайт**: клик по `radiomedved.ru` в окне или пункт меню трея.
+- **Клавиатура окна**: `Space` — плей/пауза, `M`/`Ь` — mute,
+  `↑`/`↓` — громкость ±5, `1`/`2` — станции, `Q`/`Й` — качество по кругу,
+  `Esc` — закрыть меню/скрыть окно.
 - **Скрыть в трей**: крестик `×`, `Esc` (на Windows также потеря фокуса).
 - **Выход**: пункт «Выход» в меню трея; на Linux также `Ctrl+Q` при фокусе окна.
 
@@ -246,6 +297,7 @@ radio-medved-widget --decode-test zoomer 3      # поток по умолчан
 radio-medved-widget --metadata-test zoomer      # проверить API + обложку
 radio-medved-widget --audio-test                # открыть системный аудиовыход
 radio-medved-widget --play-test medved 3        # прогнать поток через аудиовыход
+radio-medved-widget --render-preview docs/images # PNG-превью окна (desktop-*.png)
 radio-medved-widget --hidden                    # стартовать сразу в трей
 ```
 
@@ -267,19 +319,23 @@ src/
     smtc.rs           медиа-кнопки Windows (SMTC)
 assets/
   fonts/              Noto Sans (Medium/Regular/Bold), OFL 1.1
-  radio/              PNG/ICO логотипы станций и иконки трея
+  radio/              PNG/ICO логотипы станций, иконки трея, новогодний логотип
   app.rc              Windows-ресурсы иконок
 docs/
-  images/             логотип с сайта radiomedved.ru и скриншоты приложения
+  GALLERY.md          галерея скриншотов и превью всех приложений
+  DESIGN.md           обзор дизайн-системы desktop/Android/iOS
+  images/             логотипы, скриншоты Android, desktop-превью, макеты iOS
 android/              нативное Android-приложение (Kotlin, Compose, Media3)
   app/src/main/java/ru/radiomedved/app/
     data/             API сайта, cookie-сессия, настройки, авторизация
     audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor)
     playback/         MediaSessionService, ExoPlayer, уведомление и метаданные
-    ui/               Compose-экраны в стилистике сайта
+    ui/               Compose-экраны, тема, сезонный логотип и компоненты
+  DESIGN.md           дизайн-система и аудит Android
 ios/                  нативное iOS-приложение (SwiftUI, AVFoundation, MediaPlayer)
   project.yml         проект XcodeGen
   RadioMedved/        исходники, ресурсы, Info.plist, ассеты
+  DESIGN.md           дизайн-система и аудит iOS
 ```
 
 ## Ограничения
@@ -293,9 +349,14 @@ ios/                  нативное iOS-приложение (SwiftUI, AVFoun
 - Аудио идёт через системное устройство вывода по умолчанию; выбор
   конкретного устройства и запись эфира не предусмотрены.
 - Для работы нужен интернет к `radiomedved.ru` и `air.radiomedved.ru`.
-- Визуальная приёмка интерфейса выполняется вручную на целевой ОС;
-  автоматические проверки — unit-тесты, декодирование, метаданные,
-  аудиовыход и функциональные клики под Xvfb/Wine.
+- Android-приложение проверено сборкой, `lintDebug`, JVM-тестами и снято на
+  эмуляторе Android 15 (Pixel 6); TalkBack и устройство стоит проверить
+  вручную. iOS собирается только на macOS/Xcode: в Linux доступны парсинг
+  Swift, проверка ресурсов и дизайн-макеты; первый `xcodebuild` выполняется в
+  GitHub Actions. Desktop проверен `cargo test`, `cargo clippy` и
+  `--render-preview`; визуальная приёмка на Windows/Linux остаётся ручной.
+  Прочие проверки — unit-тесты, декодирование, метаданные, аудиовыход и
+  функциональные клики под Xvfb/Wine.
 
 ## AI-assisted
 

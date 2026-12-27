@@ -20,10 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -31,17 +32,13 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NewReleases
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -58,10 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,10 +85,13 @@ import ru.radiomedved.app.ui.theme.Figtree
 import ru.radiomedved.app.ui.theme.FigtreeItalic
 import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
+import ru.radiomedved.app.ui.theme.RmFillStrong
+import ru.radiomedved.app.ui.theme.RmFillSubtle
 import ru.radiomedved.app.ui.theme.RmLive
+import ru.radiomedved.app.ui.theme.RmOnOrange
 import ru.radiomedved.app.ui.theme.RmOrange
-import ru.radiomedved.app.ui.theme.RmOrangeLight
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextLive
 import ru.radiomedved.app.ui.theme.RmTextSub
 
 @Composable
@@ -171,7 +175,7 @@ fun HomeScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "RADIO MEDVED",
-                        color = Color.White,
+                        color = RmText,
                         fontFamily = FigtreeItalic,
                         fontWeight = FontWeight.Black,
                         fontSize = 20.sp,
@@ -180,7 +184,7 @@ fun HomeScreen(
                     Text(
                         text = "Прямой эфир · ${channel.name}",
                         color = RmTextSub,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                     )
                 }
                 IconButton(onClick = { navController.navigate("search") }) {
@@ -206,18 +210,19 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(RmLive.copy(alpha = 0.14f))
-                        .border(1.dp, RmLive.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .background(RmTextLive.copy(alpha = 0.10f))
+                        .border(1.dp, RmTextLive.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
-                    Text(settings.guestBannerText, color = RmLive, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(settings.guestBannerText, color = RmTextLive, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
         }
 
         item {
             Spacer(Modifier.height(6.dp))
-            GlassCard(
+            RmCard(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .fillMaxWidth(),
@@ -234,15 +239,20 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) RmOrange else Color.White.copy(alpha = 0.05f))
-                                    .clickable {
-                                        if (item.id != channel.id) {
-                                            selectedChannelId = item.id
-                                            if (playback.kind == PlaybackKind.LIVE && playback.mediaId != null) {
-                                                container.playback.playLive(item, if (item.id == "zoomer") "320" else selectedQuality)
+                                    .background(if (selected) RmOrange else RmFillSubtle)
+                                    .border(1.dp, if (selected) RmOrange else RmBorder, RoundedCornerShape(14.dp))
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            if (item.id != channel.id) {
+                                                selectedChannelId = item.id
+                                                if (playback.kind == PlaybackKind.LIVE && playback.mediaId != null) {
+                                                    container.playback.playLive(item, if (item.id == "zoomer") "320" else selectedQuality)
+                                                }
                                             }
-                                        }
-                                    }
+                                        },
+                                    )
                                     .padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -250,9 +260,9 @@ fun HomeScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = item.name,
-                                    color = if (selected) Color.Black else Color.White,
+                                    color = if (selected) RmOnOrange else RmText,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -268,7 +278,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(104.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .clickable(enabled = trackId != null) {
+                                .clickable(enabled = trackId != null, role = Role.Button) {
                                     if (trackId != null) navController.navigate("track/$trackId")
                                 },
                         ) {
@@ -281,7 +291,7 @@ fun HomeScreen(
                                     .background(RmLive)
                                     .padding(horizontal = 7.dp, vertical = 3.dp),
                             ) {
-                                Text("В ЭФИРЕ", color = Color.White, fontWeight = FontWeight.Black, fontSize = 8.sp, letterSpacing = 0.8.sp)
+                                Text("В ЭФИРЕ", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp, letterSpacing = 0.5.sp)
                             }
                         }
                         Spacer(Modifier.width(14.dp))
@@ -307,31 +317,18 @@ fun HomeScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .background(RmOrange)
-                                        .clickable {
-                                            if (liveMatchesSelection) {
-                                                container.playback.togglePlayPause()
-                                            } else {
-                                                container.playback.playLive(channel, quality)
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (liveMatchesSelection && playback.isBuffering) {
-                                        CircularProgressIndicator(color = Color.Black, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                                    } else {
-                                        Icon(
-                                            imageVector = if (liveActive && playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (liveActive && playback.isPlaying) "Пауза" else "Слушать эфир",
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(32.dp),
-                                        )
-                                    }
-                                }
+                                CirclePlayButton(
+                                    isPlaying = liveActive && playback.isPlaying,
+                                    isBuffering = liveMatchesSelection && playback.isBuffering,
+                                    label = if (liveActive && playback.isPlaying) "Пауза" else "Слушать эфир",
+                                    onClick = {
+                                        if (liveMatchesSelection) {
+                                            container.playback.togglePlayPause()
+                                        } else {
+                                            container.playback.playLive(channel, quality)
+                                        }
+                                    },
+                                )
                                 Spacer(Modifier.width(10.dp))
                                 if (liveMatchesSelection) {
                                     Text(
@@ -340,15 +337,15 @@ fun HomeScreen(
                                             playback.isPlaying -> "Играет"
                                             else -> "Пауза"
                                         },
-                                        color = if (playback.isPlaying) RmOrangeLight else RmTextSub,
-                                        fontSize = 11.sp,
+                                        color = if (playback.isPlaying) RmOrange else RmTextSub,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 } else {
                                     Text(
                                         text = "Слушать эфир",
                                         color = RmTextSub,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
@@ -358,7 +355,7 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Качество", color = RmTextSub, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Качество", color = RmTextSub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.width(10.dp))
                         val qualities = if (channel.id == "zoomer") listOf("320") else listOf("320", "128")
                         qualities.forEach { q ->
@@ -373,7 +370,7 @@ fun HomeScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.padding(end = 8.dp),
+                                modifier = Modifier.padding(end = 4.dp),
                             )
                         }
                         Spacer(Modifier.weight(1f))
@@ -387,13 +384,12 @@ fun HomeScreen(
                                         runCatching { container.auth.toggleFavorite(coverTrackId) }
                                     }
                                 },
-                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
                                     imageVector = if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = "В избранное",
-                                    tint = if (fav) RmLive else RmTextSub,
-                                    modifier = Modifier.size(19.dp),
+                                    contentDescription = if (fav) "Убрать из избранного" else "В избранное",
+                                    tint = if (fav) RmTextLive else RmTextSub,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                             IconButton(
@@ -407,9 +403,8 @@ fun HomeScreen(
                                         ),
                                     )
                                 },
-                                modifier = Modifier.size(34.dp),
                             ) {
-                                Icon(Icons.Rounded.Headphones, contentDescription = "Превью трека", tint = RmTextSub, modifier = Modifier.size(19.dp))
+                                Icon(Icons.Rounded.Headphones, contentDescription = "Превью трека", tint = RmTextSub, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -421,11 +416,10 @@ fun HomeScreen(
                             onClick = {
                                 container.playback.setVolume(if (vol > 0.01f) 0f else 0.8f)
                             },
-                            modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
-                                imageVector = if (vol <= 0.01f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                contentDescription = "Звук",
+                                imageVector = if (vol <= 0.01f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (vol <= 0.01f) "Включить звук" else "Выключить звук",
                                 tint = RmTextSub,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -433,21 +427,23 @@ fun HomeScreen(
                         Slider(
                             value = vol,
                             onValueChange = { container.playback.setVolume(it) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { contentDescription = "Громкость радио" },
                             colors = SliderDefaults.colors(
                                 thumbColor = RmOrange,
                                 activeTrackColor = RmOrange,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.12f),
+                                inactiveTrackColor = RmFillStrong,
                             ),
                         )
                         Text(
                             text = "${(vol * 100).toInt()}%",
                             color = RmTextSub,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.width(38.dp),
+                            modifier = Modifier.width(42.dp),
                         )
-                        IconButton(onClick = { navController.navigate("player") }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { navController.navigate("player") }) {
                             Icon(Icons.Rounded.Tune, contentDescription = "Плеер", tint = RmOrange, modifier = Modifier.size(20.dp))
                         }
                     }
@@ -458,7 +454,7 @@ fun HomeScreen(
         if (settings.showDonation) {
             item {
                 Spacer(Modifier.height(12.dp))
-                GlassCard(
+                RmCard(
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
                         .fillMaxWidth(),
@@ -480,7 +476,7 @@ fun HomeScreen(
                             Text("Поддержать радио", color = RmText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             Text("dalink.to/radiomedved", color = RmTextSub, fontSize = 11.sp)
                         }
-                        Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = RmTextSub, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = RmTextSub, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -491,16 +487,24 @@ fun HomeScreen(
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SectionTitle("Разделы")
                 Spacer(Modifier.height(10.dp))
-                val tiles = listOf(
-                    QuickTileData("История", Icons.Rounded.History) { navController.navigate("history") },
-                    QuickTileData("Чарт", Icons.Rounded.TrendingUp) { navController.navigate("chart") },
-                    QuickTileData("Новинки", Icons.Rounded.NewReleases) { navController.navigate("new") },
-                    QuickTileData("Подкасты", Icons.Rounded.Podcasts) { navController.navigate("podcasts") },
-                    QuickTileData("Избранное", Icons.Rounded.Favorite) { navController.navigate("favorites") },
-                    QuickTileData("Тест треков", Icons.Rounded.GraphicEq) { navController.navigate("test") },
-                    QuickTileData("Эквалайзер", Icons.Rounded.Tune) { navController.navigate("equalizer") },
-                    QuickTileData("О проекте", Icons.Rounded.Info) { navController.navigate("about") },
-                )
+                val tiles = buildList {
+                    if (settings.showHistory) {
+                        add(QuickTileData("История", Icons.Rounded.History) { navController.navigate("history") })
+                    }
+                    if (settings.showChart) {
+                        add(QuickTileData("Чарт", Icons.AutoMirrored.Rounded.TrendingUp) { navController.navigate("chart") })
+                    }
+                    if (settings.showNew) {
+                        add(QuickTileData("Новинки", Icons.Rounded.NewReleases) { navController.navigate("new") })
+                    }
+                    add(QuickTileData("Подкасты", Icons.Rounded.Podcasts) { navController.navigate("podcasts") })
+                    add(QuickTileData("Избранное", Icons.Rounded.Favorite) { navController.navigate("favorites") })
+                    if (settings.showTest) {
+                        add(QuickTileData("Тест треков", Icons.Rounded.GraphicEq) { navController.navigate("test") })
+                    }
+                    add(QuickTileData("Эквалайзер", Icons.Rounded.Tune) { navController.navigate("equalizer") })
+                    add(QuickTileData("О проекте", Icons.Rounded.Info) { navController.navigate("about") })
+                }
                 tiles.chunked(2).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -515,7 +519,7 @@ fun HomeScreen(
             }
         }
 
-        if (newSlots.isNotEmpty()) {
+        if (settings.showNew && newSlots.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(8.dp))
                 SectionTitle(
@@ -540,7 +544,7 @@ fun HomeScreen(
             }
         }
 
-        if (chart.isNotEmpty()) {
+        if (settings.showChart && chart.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(
@@ -571,7 +575,7 @@ fun HomeScreen(
             }
         }
 
-        if (history.isNotEmpty()) {
+        if (settings.showHistory && history.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(18.dp))
                 SectionTitle(
@@ -621,7 +625,7 @@ fun HomeScreen(
 
         item {
             Spacer(Modifier.height(22.dp))
-            GlassCard(
+            RmCard(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .fillMaxWidth(),
@@ -635,7 +639,7 @@ fun HomeScreen(
                         Text("radiomedved.ru", color = RmText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text("Официальный сайт радио", color = RmTextSub, fontSize = 12.sp)
                     }
-                    Icon(Icons.Rounded.ArrowForward, contentDescription = null, tint = RmOrange, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = RmOrange, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -655,7 +659,7 @@ private fun QuickTile(data: QuickTileData, modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(16.dp))
             .background(RmBgElev)
             .border(1.dp, RmBorder, RoundedCornerShape(16.dp))
-            .clickable(onClick = data.onClick)
+            .clickable(role = Role.Button, onClick = data.onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -669,7 +673,7 @@ private fun QuickTile(data: QuickTileData, modifier: Modifier = Modifier) {
             Icon(data.icon, contentDescription = null, tint = RmOrange, modifier = Modifier.size(17.dp))
         }
         Spacer(Modifier.width(10.dp))
-        Text(data.label, color = RmText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+        Text(data.label, color = RmText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
     }
 }
 
@@ -684,22 +688,21 @@ fun TrackCard(
         modifier = modifier
             .width(140.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
         Box(modifier = Modifier.width(140.dp).aspectRatio(1f)) {
             CoverArt(url = track.coverUrl, modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(16.dp))
-            Box(
+            CirclePlayButton(
+                isPlaying = false,
+                isBuffering = false,
+                label = "Слушать ${track.title}",
+                onClick = onPlay,
+                visualSize = 36.dp,
+                iconSize = 20.dp,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(RmOrange)
-                    .clickable(onClick = onPlay),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать", tint = Color.Black, modifier = Modifier.size(21.dp))
-            }
+                    .padding(2.dp),
+            )
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -726,7 +729,7 @@ fun PodcastCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassCard(
+    RmCard(
         modifier = modifier,
         onClick = onClick,
         contentPadding = 10.dp,
@@ -751,7 +754,11 @@ fun PodcastCard(
             )
             Spacer(Modifier.height(3.dp))
             Text(
-                text = if (podcast.isComingSoon) "Скоро" else "${podcast.episodes.size} вып.",
+                text = if (podcast.isComingSoon) {
+                    "Скоро"
+                } else {
+                    pluralRu(podcast.episodes.size, "выпуск", "выпуска", "выпусков")
+                },
                 color = if (podcast.isComingSoon) RmOrange else RmTextSub,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,

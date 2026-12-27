@@ -11,7 +11,9 @@ use gtk::{gdk, glib};
 use libappindicator::{AppIndicator, AppIndicatorStatus};
 
 use crate::controller::Controller;
-use crate::model::{TrayAction, TrayIconKind, TrayState, UiEvent, UiHit, WINDOW_H, WINDOW_W};
+use crate::model::{
+    Shortcut, TrayAction, TrayIconKind, TrayState, UiEvent, UiHit, WINDOW_H, WINDOW_W,
+};
 use crate::platform::mpris::MediaKeys;
 use crate::ui::{self, Renderer};
 
@@ -207,6 +209,19 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                 gtk::main_quit();
                 return glib::Propagation::Stop;
             }
+            let modifier =
+                event.state().contains(gdk::ModifierType::CONTROL_MASK)
+                    || event.state().contains(gdk::ModifierType::MOD1_MASK);
+            let shortcut = if modifier {
+                None
+            } else {
+                ui_shortcut_for_key(key)
+            };
+            if let Some(shortcut) = shortcut {
+                controller.borrow_mut().handle_shortcut(shortcut);
+                area_key.queue_draw();
+                return glib::Propagation::Stop;
+            }
             glib::Propagation::Proceed
         });
     }
@@ -385,6 +400,20 @@ pub fn run(show_initially: bool) -> Result<(), String> {
     gtk::main();
     controller.borrow_mut().shutdown();
     Ok(())
+}
+
+fn ui_shortcut_for_key(key: gdk::keys::Key) -> Option<Shortcut> {
+    use gdk::keys::constants as k;
+    match key {
+        k::space | k::KP_Space => Some(Shortcut::PlayPause),
+        k::m | k::M | k::Cyrillic_em | k::Cyrillic_EM => Some(Shortcut::Mute),
+        k::Up | k::KP_Up | k::plus | k::KP_Add => Some(Shortcut::VolumeUp),
+        k::Down | k::KP_Down | k::minus | k::KP_Subtract => Some(Shortcut::VolumeDown),
+        k::_1 | k::KP_1 => Some(Shortcut::SelectStation(0)),
+        k::_2 | k::KP_2 => Some(Shortcut::SelectStation(1)),
+        k::q | k::Q | k::Cyrillic_shorti | k::Cyrillic_SHORTI => Some(Shortcut::CycleQuality),
+        _ => None,
+    }
 }
 
 fn show_window(window: &gtk::Window) {

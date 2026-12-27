@@ -29,6 +29,7 @@ struct AuthView: View {
     @State private var passwordVisible = false
     @State private var vkEnabled = false
     @State private var showVK = false
+    @State private var vkVerifying = false
 
     var body: some View {
         NavigationStack {
@@ -77,11 +78,7 @@ struct AuthView: View {
             }
             .navigationDestination(isPresented: $showVK) {
                 VKLoginView(urlString: model.api.vkLoginURL, api: model.api) {
-                    Task { @MainActor in
-                        showVK = false
-                        model.importWebViewSession()
-                        dismiss()
-                    }
+                    finishVKLogin()
                 }
             }
             .task {
@@ -371,6 +368,25 @@ struct AuthView: View {
                 RmHaptics.error()
             }
             loading = false
+        }
+    }
+
+    private func finishVKLogin() {
+        guard !vkVerifying else { return }
+        vkVerifying = true
+        error = nil
+        Task { @MainActor in
+            await model.refreshSession()
+            vkVerifying = false
+            if model.user != nil {
+                showVK = false
+                RmHaptics.success()
+                dismiss()
+            } else {
+                showVK = false
+                error = "Не удалось войти через ВКонтакте. Попробуйте ещё раз."
+                RmHaptics.error()
+            }
         }
     }
 }

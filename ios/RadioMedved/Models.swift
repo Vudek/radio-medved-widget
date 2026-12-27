@@ -2,6 +2,30 @@ import Foundation
 
 let baseURL = "https://www.radiomedved.ru"
 
+enum AppInfo {
+    static let version: String = {
+        let raw = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "0.3.0" : trimmed
+    }()
+    static let userAgent = "RadioMedvedIOS/\(version)"
+}
+
+enum NewYearEvent {
+    private static let moscowCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Moscow") ?? TimeZone(secondsFromGMT: 3 * 3600) ?? .current
+        return calendar
+    }()
+
+    /// The festive logo runs from December 25 through January 8 inclusive (Moscow time).
+    static func isActive(on date: Date = Date()) -> Bool {
+        let parts = moscowCalendar.dateComponents([.month, .day], from: date)
+        guard let month = parts.month, let day = parts.day else { return false }
+        return (month == 12 && day >= 25) || (month == 1 && day <= 8)
+    }
+}
+
 typealias JSONDict = [String: Any]
 
 extension Dictionary where Key == String, Value == Any {

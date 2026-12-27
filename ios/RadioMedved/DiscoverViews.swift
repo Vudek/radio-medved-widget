@@ -139,6 +139,7 @@ struct ChartView: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Место \(item.position). \(item.title), \(item.artist)")
+            .accessibilityValue(chartAccessibilityValue(item))
 
             RmIconButton(
                 systemName: "play.fill",
@@ -151,18 +152,54 @@ struct ChartView: View {
         .padding(.vertical, 4)
     }
 
+    private func chartAccessibilityValue(_ item: ChartItem) -> String {
+        let movement: String
+        if let previous = item.prevPosition {
+            if previous == item.position {
+                movement = "позиция без изменений"
+            } else {
+                let delta = abs(previous - item.position)
+                let positions = rmPlural(delta, one: "позицию", few: "позиции", many: "позиций")
+                movement = previous > item.position
+                    ? "поднялся на \(delta) \(positions)"
+                    : "опустился на \(delta) \(positions)"
+            }
+        } else {
+            switch item.arrow {
+            case "up": movement = "поднялся в чарте"
+            case "down": movement = "опустился в чарте"
+            default: movement = "без изменений"
+            }
+        }
+        let likes = rmCount(item.likeCount, "отметка «Нравится»", "отметки «Нравится»", "отметок «Нравится»")
+        return "\(movement), \(likes)"
+    }
+
     private func playItem(_ item: ChartItem) {
         actionError = nil
         RmHaptics.impact(.light)
+        let mediaId = "preview:track:\(item.trackId)"
         if let url = item.previewURL {
-            player.playPreview(url: url, title: item.title, artist: item.artist, artworkURL: item.coverURL)
+            player.playPreview(
+                url: url,
+                title: item.title,
+                artist: item.artist,
+                artworkURL: item.coverURL,
+                mediaId: mediaId
+            )
             return
         }
         Task {
             do {
                 if let track = try await model.api.trackById(id: item.trackId),
                    let url = track.customClipURL ?? track.previewURL {
-                    player.playPreview(url: url, title: item.title, artist: item.artist, artworkURL: item.coverURL)
+                    player.playPreview(
+                        url: url,
+                        title: item.title,
+                        artist: item.artist,
+                        artworkURL: item.coverURL,
+                        mediaId: mediaId
+                    )
                 } else {
                     actionError = "Для этого трека пока нет превью."
                     RmHaptics.error()

@@ -29,3 +29,10 @@ reviews changes and is responsible for the repository and its releases.
   license in `LICENSE` covers the source code and documentation of this
   project and does not grant rights to third-party trademarks, logos or
   broadcast content.
+- The festive New Year Medved logo and the cat image used for the loading
+  easter egg were supplied for this project by its author; the Telegram and VK
+  icons are trademarks of their respective owners and are used only to link to
+  those services.
+- The iOS preview images `docs/images/ios-*.png` are design mockups based on
+  the SwiftUI views, not device screenshots; desktop previews
+  `docs/images/desktop-*.png` are rendered by the bundled widget renderer.

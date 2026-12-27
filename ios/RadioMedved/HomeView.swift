@@ -45,12 +45,19 @@ struct HomeView: View {
             get: { quality },
             set: { newValue in
                 if channel.id == "medved" { selectedQuality = newValue }
-                if player.current?.kind == .live, player.current?.channelId == channel.id, player.isPlaying {
+                guard player.current?.kind == .live, player.current?.channelId == channel.id else { return }
+                if player.isPlaying {
                     player.playLive(channel: channel, quality: newValue)
                     RmHaptics.impact(.light)
+                } else {
+                    player.updatePausedLiveQuality(channel: channel, quality: newValue)
                 }
             }
         )
+    }
+
+    private var sectionsTaskId: String {
+        "\(channel.id)-\(model.settings.showNew)-\(model.settings.showChart)-\(model.settings.showHistory)"
     }
 
     var body: some View {
@@ -69,13 +76,13 @@ struct HomeView: View {
                     }
                     sectionsGrid
                         .padding(.horizontal, 16)
-                    if !newSlots.isEmpty {
+                    if model.settings.showNew && !newSlots.isEmpty {
                         newSlotsSection
                     }
-                    if !chart.isEmpty {
+                    if model.settings.showChart && !chart.isEmpty {
                         chartSection
                     }
-                    if !history.isEmpty {
+                    if model.settings.showHistory && !history.isEmpty {
                         historySection
                     }
                     if !podcasts.isEmpty {
@@ -120,7 +127,7 @@ struct HomeView: View {
         .task(id: channel.id) {
             await pollNowPlaying()
         }
-        .task(id: channel.id) {
+        .task(id: sectionsTaskId) {
             await loadChannelSections()
         }
         .task {
@@ -375,25 +382,31 @@ struct HomeView: View {
                 columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 260 : 150), spacing: 10)],
                 spacing: 10
             ) {
-                Button {
-                    selectTab(.history)
-                } label: {
-                    HomeTileLabel(title: "История", systemImage: "clock.fill")
+                if model.settings.showHistory {
+                    Button {
+                        selectTab(.history)
+                    } label: {
+                        HomeTileLabel(title: "История", systemImage: "clock.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("История")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("История")
 
-                NavigationLink(value: AppRoute.chart) {
-                    HomeTileLabel(title: "Чарт", systemImage: "chart.line.uptrend.xyaxis")
+                if model.settings.showChart {
+                    NavigationLink(value: AppRoute.chart) {
+                        HomeTileLabel(title: "Чарт", systemImage: "chart.line.uptrend.xyaxis")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Чарт")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Чарт")
 
-                NavigationLink(value: AppRoute.new) {
-                    HomeTileLabel(title: "Новинки", systemImage: "sparkles")
+                if model.settings.showNew {
+                    NavigationLink(value: AppRoute.new) {
+                        HomeTileLabel(title: "Новинки", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Новинки")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Новинки")
 
                 Button {
                     selectTab(.podcasts)
@@ -409,11 +422,13 @@ struct HomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Избранное")
 
-                NavigationLink(value: AppRoute.test) {
-                    HomeTileLabel(title: "Тест треков", systemImage: "music.note.list")
+                if model.settings.showTest {
+                    NavigationLink(value: AppRoute.test) {
+                        HomeTileLabel(title: "Тест треков", systemImage: "music.note.list")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Тест треков")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Тест треков")
 
                 NavigationLink(value: AppRoute.equalizer) {
                     HomeTileLabel(title: "Эквалайзер", systemImage: "waveform")
@@ -615,16 +630,20 @@ struct HomeView: View {
     }
 
     private func loadChannelSections() async {
+        let settings = model.settings
         newSlots = []
         chart = []
         history = []
-        if let slots = try? await model.api.newSlots(channel: channel.id), !Task.isCancelled {
+        if settings.showNew, !Task.isCancelled,
+           let slots = try? await model.api.newSlots(channel: channel.id), !Task.isCancelled {
             newSlots = slots
         }
-        if let loadedChart = try? await model.api.chart(channel: channel.id), !Task.isCancelled {
+        if settings.showChart, !Task.isCancelled,
+           let loadedChart = try? await model.api.chart(channel: channel.id), !Task.isCancelled {
             chart = loadedChart.items
         }
-        if let loadedHistory = try? await model.api.history(channel: channel.id, limit: 5), !Task.isCancelled {
+        if settings.showHistory, !Task.isCancelled,
+           let loadedHistory = try? await model.api.history(channel: channel.id, limit: 5), !Task.isCancelled {
             history = loadedHistory
         }
     }

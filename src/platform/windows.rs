@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::controller::Controller;
-use crate::model::{TrayAction, TrayState, UiEvent, UiHit, WINDOW_H, WINDOW_W};
+use crate::model::{Shortcut, TrayAction, TrayState, UiEvent, UiHit, WINDOW_H, WINDOW_W};
 use crate::platform::smtc::MediaKeys;
 use crate::ui::{self, Renderer};
 
@@ -638,15 +638,21 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed
-                    && event.logical_key == Key::Named(NamedKey::Escape)
-                {
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                if event.logical_key == Key::Named(NamedKey::Escape) {
                     if self.controller.state.quality_menu_open {
                         self.controller.close_quality_menu();
                         self.request_redraw();
                     } else {
                         self.hide_window();
                     }
+                    return;
+                }
+                if let Some(shortcut) = shortcut_for_key(&event.logical_key) {
+                    self.controller.handle_shortcut(shortcut);
+                    self.request_redraw();
                 }
             }
             WindowEvent::Focused(true) => self.had_focus = true,
@@ -683,6 +689,25 @@ impl ApplicationHandler for App {
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(50),
         ));
+    }
+}
+
+fn shortcut_for_key(key: &Key) -> Option<Shortcut> {
+    match key {
+        Key::Named(NamedKey::Space) => Some(Shortcut::PlayPause),
+        Key::Named(NamedKey::ArrowUp) => Some(Shortcut::VolumeUp),
+        Key::Named(NamedKey::ArrowDown) => Some(Shortcut::VolumeDown),
+        Key::Character(ch) => {
+            let lower = ch.to_lowercase();
+            match lower.as_str() {
+                "m" | "ь" => Some(Shortcut::Mute),
+                "q" | "й" => Some(Shortcut::CycleQuality),
+                "1" => Some(Shortcut::SelectStation(0)),
+                "2" => Some(Shortcut::SelectStation(1)),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

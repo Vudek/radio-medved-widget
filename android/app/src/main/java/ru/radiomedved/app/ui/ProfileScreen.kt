@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,12 +29,13 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,9 +67,13 @@ import ru.radiomedved.app.data.ProfileData
 import ru.radiomedved.app.data.TestHistoryItem
 import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
-import ru.radiomedved.app.ui.theme.RmLive
+import ru.radiomedved.app.ui.theme.RmFillStrong
+import ru.radiomedved.app.ui.theme.RmFillSubtle
+import ru.radiomedved.app.ui.theme.RmGreen
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextLive
+import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
 
 private enum class ProfileTab { PROFILE, SECURITY }
@@ -175,7 +182,7 @@ fun ProfileScreen(
                             fieldsLoadedFor = -1
                             showMessage("Вы вышли из аккаунта")
                         }) {
-                            Icon(Icons.Rounded.Logout, contentDescription = "Выйти", tint = RmTextSub)
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Выйти", tint = RmTextSub)
                         }
                     }
                 },
@@ -195,12 +202,12 @@ fun ProfileScreen(
                         PrimaryPillButton("Войти", onClick = onRequestAuth)
                     }
                     Spacer(Modifier.height(20.dp))
-                    GlassCard(
+                    RmCard(
                         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                         onClick = { navController.navigate("about") },
                         contentPadding = 16.dp,
                     ) {
-                        Text("О проекте, контакты и правообладателям", color = RmTextSub, fontSize = 12.sp)
+                        Text("О проекте, контакты и правообладателям", color = RmTextSub, fontSize = 13.sp)
                     }
                 }
             }
@@ -213,7 +220,7 @@ fun ProfileScreen(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                GlassCard(
+                RmCard(
                     modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                     contentPadding = 16.dp,
                 ) {
@@ -257,7 +264,7 @@ fun ProfileScreen(
                                     )
                                     if (displayUser.emailVerified) {
                                         Spacer(Modifier.width(5.dp))
-                                        Icon(Icons.Rounded.Verified, contentDescription = "Почта подтверждена", tint = Color(0xFF00D97A), modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Rounded.Verified, contentDescription = "Почта подтверждена", tint = RmGreen, modifier = Modifier.size(18.dp))
                                     }
                                 }
                                 Spacer(Modifier.height(3.dp))
@@ -265,7 +272,7 @@ fun ProfileScreen(
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SecondaryPillButton(
-                                        text = if (uploadingAvatar) "Загрузка..." else "Аватар",
+                                        text = if (uploadingAvatar) "Загрузка…" else "Аватар",
                                         icon = Icons.Rounded.CloudUpload,
                                         enabled = !uploadingAvatar,
                                         onClick = { avatarPicker.launch("image/*") },
@@ -283,9 +290,8 @@ fun ProfileScreen(
                                                         .onFailure { showMessage(it.message ?: "Не удалось удалить аватар", true) }
                                                 }
                                             },
-                                            modifier = Modifier.size(44.dp),
                                         ) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить аватар", tint = RmLive)
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить аватар", tint = RmTextLive)
                                         }
                                     }
                                 }
@@ -330,7 +336,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(12.dp))
             }
             item {
-                GlassCard(
+                RmCard(
                     modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
                     contentPadding = 16.dp,
                 ) {
@@ -341,7 +347,7 @@ fun ProfileScreen(
                             RmTextField(
                                 value = username,
                                 onValueChange = { username = it.take(50) },
-                                placeholder = "Как тебя подписывать",
+                                placeholder = "Как к вам обращаться",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(12.dp))
@@ -350,7 +356,7 @@ fun ProfileScreen(
                             RmTextField(
                                 value = bio,
                                 onValueChange = { bio = it.take(500) },
-                                placeholder = "Пару слов о себе...",
+                                placeholder = "Пара слов о себе…",
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = false,
                                 minLines = 3,
@@ -379,10 +385,10 @@ fun ProfileScreen(
                     } else {
                         Column {
                             Text(
-                                "Смена пароля нужна только если ты используешь вход по паролю. Вход по одноразовому коду на почту работает всегда.",
+                                "Смена пароля нужна, только если вы используете вход по паролю. Вход по одноразовому коду на почту работает всегда.",
                                 color = RmTextSub,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
                             )
                             Spacer(Modifier.height(12.dp))
                             RmTextField(
@@ -446,9 +452,9 @@ fun ProfileScreen(
                             Spacer(Modifier.height(16.dp))
                             if (displayUser.emailVerified) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Verified, contentDescription = null, tint = Color(0xFF00D97A), modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Verified, contentDescription = null, tint = RmGreen, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Почта подтверждена", color = Color(0xFF00D97A), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text("Почта подтверждена", color = RmGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 }
                             } else {
                                 Text("Подтверждение почты", color = RmText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -506,24 +512,25 @@ fun ProfileScreen(
                                             },
                                         )
                                         if (verifyEmailCooldown > 0) {
-                                            Text("Повторно через ${verifyEmailCooldown}s", color = RmTextSub, fontSize = 11.sp)
+                                            Text(formatCooldown(verifyEmailCooldown), color = RmTextSub, fontSize = 12.sp)
                                         } else {
-                                            Text(
-                                                "Отправить ещё",
-                                                color = RmOrange,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        scope.launch {
-                                                            runCatching { container.api.sendProfileVerificationCode() }
-                                                                .onSuccess { (cooldown, _) -> verifyEmailCooldown = cooldown; showMessage("Код отправлен") }
-                                                                .onFailure { showMessage(it.message ?: "Ошибка", true) }
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    runCatching { container.api.sendProfileVerificationCode() }
+                                                        .onSuccess { (cooldown, _) ->
+                                                            verifyEmailCooldown = cooldown
+                                                            showMessage("Код отправлен")
                                                         }
-                                                    }
-                                                    .padding(6.dp),
-                                            )
+                                                        .onFailure { showMessage(it.message ?: "Ошибка отправки кода", true) }
+                                                }
+                                            }) {
+                                                Text(
+                                                    text = "Отправить ещё",
+                                                    color = RmOrange,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -546,13 +553,18 @@ fun ProfileScreen(
                         onClick = { navController.navigate("track/${rating.trackId}") },
                         modifier = Modifier.padding(horizontal = 12.dp),
                         trailing = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Оценка ${rating.score} из 5"
+                                },
+                            ) {
                                 repeat(5) { index ->
                                     Box(
                                         modifier = Modifier
-                                            .size(6.dp)
+                                            .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(if (index < rating.score) RmOrange else Color.White.copy(alpha = 0.14f)),
+                                            .background(if (index < rating.score) RmOrange else RmFillStrong),
                                     )
                                 }
                             }
@@ -574,7 +586,7 @@ fun ProfileScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(RmBgElev)
                             .border(1.dp, RmBorder, RoundedCornerShape(16.dp))
-                            .clickable { navController.navigate("track/${comment.trackId}") }
+                            .clickable(role = Role.Button) { navController.navigate("track/${comment.trackId}") }
                             .padding(12.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -582,20 +594,20 @@ fun ProfileScreen(
                                 text = comment.title.ifBlank { "Трек" },
                                 color = RmText,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             if (comment.isHidden) {
                                 Spacer(Modifier.width(6.dp))
-                                Text("скрыт", color = RmLive, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("скрыт", color = RmTextLive, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text(formatDateTime(comment.createdAt), color = RmTextSub.copy(alpha = 0.7f), fontSize = 10.sp)
+                            Text(formatDateTime(comment.createdAt), color = RmTextMuted, fontSize = 11.sp)
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text(comment.body, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(2.dp))
+                        Text(comment.body, color = RmText, fontSize = 14.sp, lineHeight = 20.sp)
                     }
                 }
             }
@@ -604,7 +616,7 @@ fun ProfileScreen(
                 Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                     SecondaryPillButton(
                         text = "Выйти из аккаунта",
-                        icon = Icons.Rounded.Logout,
+                        icon = Icons.AutoMirrored.Rounded.Logout,
                         onClick = {
                             container.auth.logout()
                             profile = null
@@ -630,14 +642,15 @@ private fun StatCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.04f))
+            .background(RmFillSubtle)
             .border(1.dp, RmBorder, RoundedCornerShape(16.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .heightIn(min = 64.dp)
             .padding(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = RmTextSub, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Icon(icon, contentDescription = null, tint = RmOrange, modifier = Modifier.size(13.dp))
+            Text(label, color = RmTextSub, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(icon, contentDescription = null, tint = RmOrange, modifier = Modifier.size(14.dp))
         }
         Spacer(Modifier.height(6.dp))
         Text(value, color = RmText, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)

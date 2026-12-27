@@ -17,6 +17,11 @@ struct HistoryView: View {
 
     private var selectedDate: Date { parseDateKey(dateKeyString) }
     private var todayKey: String { dateKey(Date()) }
+    private var moscowCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Moscow") ?? TimeZone.current
+        return calendar
+    }
 
     var body: some View {
         List {
@@ -114,11 +119,9 @@ struct HistoryView: View {
         .navigationBarTitleDisplayMode(.large)
         .task(id: "\(channelId)-\(dateKeyString)") {
             selectedHour = nil
-            if let result = try? await model.api.historyHours(channel: channelId, date: dateKeyString) {
-                hours = result
-            } else {
-                hours = []
-            }
+            let result = try? await model.api.historyHours(channel: channelId, date: dateKeyString)
+            guard !Task.isCancelled else { return }
+            hours = result ?? []
         }
         .task(id: "\(channelId)-\(dateKeyString)-\(selectedHour ?? -1)-\(reloadToken)") {
             loading = true
@@ -175,7 +178,7 @@ struct HistoryView: View {
     }
 
     private func changeDay(_ offset: Int) {
-        if let date = Calendar.current.date(byAdding: .day, value: offset, to: selectedDate) {
+        if let date = moscowCalendar.date(byAdding: .day, value: offset, to: selectedDate) {
             dateKeyString = dateKey(date)
             selectedHour = nil
         }
@@ -196,7 +199,8 @@ struct HistoryView: View {
                     url: url,
                     title: item.title,
                     artist: item.artist,
-                    artworkURL: item.coverURL
+                    artworkURL: item.coverURL,
+                    mediaId: "preview:track:\(item.id)"
                 )
             } catch {
                 actionError = error.localizedDescription

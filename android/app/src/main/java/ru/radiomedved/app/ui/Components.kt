@@ -1,5 +1,14 @@
 package ru.radiomedved.app.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.Image
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -11,20 +20,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -35,13 +45,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +60,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -61,22 +79,28 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import ru.radiomedved.app.R
-import ru.radiomedved.app.data.BASE_URL
 import ru.radiomedved.app.playback.PlaybackController
-import ru.radiomedved.app.playback.PlayerUiState
 import ru.radiomedved.app.playback.PlaybackKind
+import ru.radiomedved.app.playback.PlayerUiState
 import ru.radiomedved.app.ui.theme.Figtree
-import ru.radiomedved.app.ui.theme.FigtreeItalic
 import ru.radiomedved.app.ui.theme.RmBg
 import ru.radiomedved.app.ui.theme.RmBgElev
-import ru.radiomedved.app.ui.theme.RmBgElev2
 import ru.radiomedved.app.ui.theme.RmBorder
+import ru.radiomedved.app.ui.theme.RmFillMedium
+import ru.radiomedved.app.ui.theme.RmFillStrong
+import ru.radiomedved.app.ui.theme.RmFillSubtle
+import ru.radiomedved.app.ui.theme.RmGlow
 import ru.radiomedved.app.ui.theme.RmLive
+import ru.radiomedved.app.ui.theme.RmLogoBg
+import ru.radiomedved.app.ui.theme.RmOnOrange
 import ru.radiomedved.app.ui.theme.RmOrange
-import ru.radiomedved.app.ui.theme.RmOrangeLight
+import ru.radiomedved.app.ui.theme.RmGreen
+import ru.radiomedved.app.ui.theme.RmInputBg
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextLive
 import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
+import ru.radiomedved.app.ui.theme.isNewYearEvent
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -103,7 +127,9 @@ fun formatTime(iso: String?): String {
     if (iso.isNullOrBlank()) return ""
     return runCatching {
         val instant = Instant.parse(iso)
-        DateTimeFormatter.ofPattern("HH:mm", Locale("ru")).withZone(ZoneId.systemDefault()).format(instant)
+        DateTimeFormatter.ofPattern("HH:mm", Locale("ru"))
+            .withZone(ZoneId.systemDefault())
+            .format(instant)
     }.getOrDefault("")
 }
 
@@ -130,6 +156,28 @@ fun formatCount(value: Int): String = when {
     else -> value.toString()
 }
 
+fun pluralRu(count: Int, one: String, few: String, many: String): String {
+    val mod10 = count % 10
+    val mod100 = count % 100
+    val word = when {
+        mod10 == 1 && mod100 != 11 -> one
+        mod10 in 2..4 && mod100 !in 12..14 -> few
+        else -> many
+    }
+    return "$count $word"
+}
+
+fun formatCooldown(totalSeconds: Int): String {
+    val seconds = totalSeconds.coerceAtLeast(0)
+    val minutes = seconds / 60
+    val rest = seconds % 60
+    return if (minutes > 0) {
+        "Повторно через %d:%02d".format(minutes, rest)
+    } else {
+        "Повторно через $rest сек."
+    }
+}
+
 @Composable
 fun RmRootBackground(content: @Composable () -> Unit) {
     Box(
@@ -138,7 +186,7 @@ fun RmRootBackground(content: @Composable () -> Unit) {
             .background(RmBg)
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0x26FF8A00), Color.Transparent),
+                    colors = listOf(RmGlow, Color.Transparent),
                     center = Offset(540f, -160f),
                     radius = 900f,
                 ),
@@ -149,7 +197,7 @@ fun RmRootBackground(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun GlassCard(
+fun RmCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     shape: RoundedCornerShape = RoundedCornerShape(20.dp),
@@ -161,7 +209,7 @@ fun GlassCard(
         .background(RmBgElev)
         .border(1.dp, RmBorder, shape)
     if (onClick != null) {
-        cardModifier = cardModifier.clickable(onClick = onClick)
+        cardModifier = cardModifier.clickable(role = Role.Button, onClick = onClick)
     }
     Box(modifier = cardModifier.padding(contentPadding)) {
         content()
@@ -184,15 +232,15 @@ fun PrimaryPillButton(
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = RmOrange,
-            contentColor = Color.Black,
-            disabledContainerColor = Color.White.copy(alpha = 0.08f),
-            disabledContentColor = Color.White.copy(alpha = 0.35f),
+            contentColor = RmOnOrange,
+            disabledContainerColor = RmFillSubtle,
+            disabledContentColor = RmTextMuted,
         ),
     ) {
         if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
-                color = Color.Black,
+                color = RmOnOrange,
                 strokeWidth = 2.dp,
             )
         } else if (icon != null) {
@@ -215,19 +263,19 @@ fun SecondaryPillButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.height(48.dp),
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.White.copy(alpha = 0.08f),
-            contentColor = Color.White,
-            disabledContainerColor = Color.White.copy(alpha = 0.04f),
-            disabledContentColor = Color.White.copy(alpha = 0.3f),
+            containerColor = RmFillMedium,
+            contentColor = RmText,
+            disabledContainerColor = RmFillSubtle,
+            disabledContentColor = RmTextMuted,
         ),
     ) {
         if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
-                color = Color.White,
+                color = RmText,
                 strokeWidth = 2.dp,
             )
             Spacer(Modifier.width(6.dp))
@@ -240,26 +288,82 @@ fun SecondaryPillButton(
 }
 
 @Composable
+fun CirclePlayButton(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    visualSize: Dp = 54.dp,
+    iconSize: Dp = 30.dp,
+    enabled: Boolean = true,
+) {
+    val touchSize = maxOf(visualSize, 48.dp)
+    Box(
+        modifier = modifier
+            .size(touchSize)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(visualSize)
+                .clip(CircleShape)
+                .background(RmOrange),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    color = RmOnOrange,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(iconSize * 0.75f),
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = RmOnOrange,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ChannelCover(
     logoUrl: String?,
     channelId: String,
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
+    contentDescription: String? = null,
 ) {
-    val fallback = if (channelId == "zoomer") R.drawable.channel_zoomer else R.drawable.channel_medved
+    val newYear = channelId == "medved" && isNewYearEvent()
+    val fallback = when {
+        newYear -> R.drawable.channel_medved_newyear
+        channelId == "zoomer" -> R.drawable.channel_zoomer
+        else -> R.drawable.channel_medved
+    }
+    val model = if (newYear) fallback else logoUrl?.takeIf { it.isNotBlank() } ?: fallback
     AsyncImage(
         model = ImageRequest.Builder(LocalContext.current)
-            .data(logoUrl?.takeIf { it.isNotBlank() } ?: fallback)
+            .data(model)
             .crossfade(true)
             .build(),
-        contentDescription = null,
+        contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         placeholder = painterResource(fallback),
         error = painterResource(fallback),
         fallback = painterResource(fallback),
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp)),
+            .clip(RoundedCornerShape(12.dp))
+            .background(RmLogoBg),
     )
 }
 
@@ -268,21 +372,43 @@ fun CoverArt(
     url: String?,
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = RoundedCornerShape(12.dp),
+    contentDescription: String? = null,
 ) {
     AsyncImage(
         model = ImageRequest.Builder(LocalContext.current)
             .data(url?.takeIf { it.isNotBlank() } ?: R.drawable.radio_logo)
             .crossfade(true)
             .build(),
-        contentDescription = null,
+        contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         placeholder = painterResource(R.drawable.radio_logo),
         error = painterResource(R.drawable.radio_logo),
         fallback = painterResource(R.drawable.radio_logo),
         modifier = modifier
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.04f)),
+            .background(RmFillSubtle),
     )
+}
+
+@Composable
+fun RmProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    val value = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .height(3.dp)
+            .clip(CircleShape)
+            .background(RmFillStrong)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(value)
+                .fillMaxHeight()
+                .background(RmOrange),
+        )
+    }
 }
 
 @Composable
@@ -300,8 +426,8 @@ fun ScreenHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = Color.White)
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад", tint = RmText)
             }
             Spacer(Modifier.width(4.dp))
         }
@@ -312,8 +438,8 @@ fun ScreenHeader(
                     color = RmOrange,
                     fontFamily = Figtree,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.2.sp,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.1.sp,
                 )
             }
             Text(
@@ -325,6 +451,7 @@ fun ScreenHeader(
                 lineHeight = 32.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
         }
         actions()
@@ -334,9 +461,9 @@ fun ScreenHeader(
 @Composable
 fun SectionTitle(
     title: String,
+    modifier: Modifier = Modifier,
     actionText: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
@@ -347,37 +474,92 @@ fun SectionTitle(
     ) {
         Text(
             text = title,
-            color = Color.White,
+            color = RmText,
             fontFamily = Figtree,
             fontWeight = FontWeight.ExtraBold,
             fontSize = 20.sp,
             letterSpacing = (-0.3).sp,
+            modifier = Modifier.semantics { heading() },
         )
         if (actionText != null && onAction != null) {
-            Text(
-                text = actionText,
-                color = RmOrange,
-                fontFamily = Figtree,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
+            Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+                    .clickable(role = Role.Button, onClick = onAction)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = actionText,
+                    color = RmOrange,
+                    fontFamily = Figtree,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                )
+            }
         }
+    }
+}
+
+/** Every tenth loading screen shows the spinning Radio Medved cat as a small easter egg. */
+object LoadingEasterEgg {
+    private var count = 0
+
+    fun shouldShowCat(): Boolean {
+        count += 1
+        return count % 10 == 0
+    }
+
+    internal fun resetForTest() {
+        count = 0
     }
 }
 
 @Composable
 fun LoadingState(text: String = "Загрузка...") {
+    val showCat = remember { LoadingEasterEgg.shouldShowCat() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 36.dp),
+            .padding(vertical = 36.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CircularProgressIndicator(color = RmOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+        if (showCat) {
+            val transition = rememberInfiniteTransition(label = "loading-cat")
+            val rotation by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1000, easing = LinearEasing),
+                ),
+                label = "loading-cat-rotation",
+            )
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .border(2.dp, RmOrange, CircleShape)
+                    .padding(2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .graphicsLayer { rotationZ = rotation },
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.loading_cat),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        } else {
+            CircularProgressIndicator(color = RmOrange, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+        }
         Spacer(Modifier.height(12.dp))
         Text(text, color = RmTextSub, fontSize = 13.sp)
     }
@@ -403,13 +585,13 @@ fun EmptyState(
                 .border(1.dp, RmBorder, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(28.dp))
+            Icon(icon, contentDescription = null, tint = RmTextMuted, modifier = Modifier.size(28.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text(title, color = RmText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(title, color = RmText, fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center)
         if (subtitle != null) {
             Spacer(Modifier.height(6.dp))
-            Text(subtitle, color = RmTextSub, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(subtitle, color = RmTextSub, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -425,21 +607,23 @@ fun ErrorBanner(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(RmLive.copy(alpha = 0.12f))
-            .border(1.dp, RmLive.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .background(RmTextLive.copy(alpha = 0.10f))
+            .border(1.dp, RmTextLive.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .padding(start = 14.dp, end = if (onRetry != null) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = message,
-            color = RmLive,
+            color = RmTextLive,
             fontSize = 12.sp,
+            lineHeight = 17.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
         if (onRetry != null) {
-            IconButton(onClick = onRetry, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Повторить", tint = RmLive, modifier = Modifier.size(18.dp))
+            IconButton(onClick = onRetry) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Повторить", tint = RmTextLive, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -450,15 +634,17 @@ fun SuccessBanner(message: String?, modifier: Modifier = Modifier) {
     if (message.isNullOrBlank()) return
     Text(
         text = message,
-        color = Color(0xFF00D97A),
+        color = RmGreen,
         fontSize = 12.sp,
+        lineHeight = 17.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF00D97A).copy(alpha = 0.10f))
-            .border(1.dp, Color(0xFF00D97A).copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .background(RmGreen.copy(alpha = 0.10f))
+            .border(1.dp, RmGreen.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
@@ -472,20 +658,27 @@ fun ChipButton(
     val shape = CircleShape
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(shape)
-            .background(if (selected) RmOrange else Color.White.copy(alpha = 0.06f))
-            .border(1.dp, if (selected) RmOrange else Color.White.copy(alpha = 0.08f), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = if (selected) Color.Black else RmTextSub,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(if (selected) RmOrange else RmFillSubtle)
+                .border(1.dp, if (selected) RmOrange else RmFillStrong, shape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                color = if (selected) RmOnOrange else RmTextSub,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -503,7 +696,7 @@ fun MediaRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -531,7 +724,7 @@ fun MediaRow(
             )
         }
         if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             trailing()
         }
     }
@@ -554,8 +747,8 @@ fun MiniPlayerBar(
             .fillMaxWidth()
             .background(RmBgElev)
             .border(1.dp, RmBorder)
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .clickable(onClickLabel = "Открыть плеер", role = Role.Button, onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (isLive && state.channelId != null) {
@@ -569,11 +762,11 @@ fun MiniPlayerBar(
                     if (isLive) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(RmLive),
                         )
-                        Spacer(Modifier.width(5.dp))
+                        Spacer(Modifier.width(6.dp))
                     }
                     Text(
                         text = state.title.ifBlank { if (isLive) "Прямой эфир" else "Сейчас играет" },
@@ -587,48 +780,39 @@ fun MiniPlayerBar(
                 Text(
                     text = state.artist.ifBlank { if (isLive) "Radio Medved" else "" },
                     color = RmTextSub,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             if (state.isBuffering) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = RmOrange,
-                    strokeWidth = 2.dp,
-                )
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = RmOrange,
+                        strokeWidth = 2.dp,
+                    )
+                }
             } else {
-                IconButton(onClick = { controller.togglePlayPause() }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { controller.togglePlayPause() }) {
                     Icon(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.isPlaying) "Пауза" else "Играть",
-                        tint = Color.White,
+                        contentDescription = if (state.isPlaying) "Пауза" else "Воспроизвести",
+                        tint = RmOrange,
                         modifier = Modifier.size(26.dp),
                     )
                 }
             }
-            IconButton(onClick = { controller.stop() }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { controller.stop() }) {
                 Icon(Icons.Rounded.Stop, contentDescription = "Остановить", tint = RmTextSub, modifier = Modifier.size(20.dp))
             }
         }
         if (!isLive && state.durationMs > 0L) {
-            Spacer(Modifier.height(6.dp))
-            val progress = (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.10f)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(2.dp)
-                        .background(RmOrange),
-                )
-            }
+            Spacer(Modifier.height(4.dp))
+            RmProgressBar(
+                progress = state.positionMs.toFloat() / state.durationMs.toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -650,18 +834,18 @@ fun RmTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        placeholder = { Text(placeholder, color = Color.White.copy(alpha = 0.3f), fontSize = 13.sp) },
+        placeholder = { Text(placeholder, color = RmTextMuted, fontSize = 14.sp) },
         modifier = modifier,
         singleLine = singleLine,
         minLines = minLines,
         shape = RoundedCornerShape(14.dp),
         textStyle = androidx.compose.ui.text.TextStyle(
-            color = Color.White,
+            color = RmText,
             fontFamily = Figtree,
-            fontSize = 14.sp,
+            fontSize = 15.sp,
         ),
         leadingIcon = leadingIcon?.let { icon ->
-            { Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(19.dp)) }
+            { Icon(icon, contentDescription = null, tint = RmTextSub, modifier = Modifier.size(19.dp)) }
         },
         trailingIcon = trailingIcon,
         visualTransformation = visualTransformation,
@@ -669,23 +853,10 @@ fun RmTextField(
         keyboardActions = keyboardActions,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = RmOrange,
-            unfocusedBorderColor = Color.White.copy(alpha = 0.1f),
-            focusedContainerColor = Color.Black.copy(alpha = 0.45f),
-            unfocusedContainerColor = Color.Black.copy(alpha = 0.35f),
+            unfocusedBorderColor = RmBorder,
+            focusedContainerColor = RmInputBg,
+            unfocusedContainerColor = RmInputBg,
             cursorColor = RmOrange,
         ),
     )
-}
-
-@Composable
-fun IconAction(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    tint: Color = RmTextSub,
-    modifier: Modifier = Modifier,
-) {
-    IconButton(onClick = onClick, modifier = modifier.size(40.dp)) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
-    }
 }

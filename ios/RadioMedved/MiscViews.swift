@@ -372,7 +372,7 @@ struct AboutView: View {
                     LinkRow(
                         title: "ВКонтакте",
                         subtitle: "Сообщество радио",
-                        systemImage: "person.2.fill",
+                        assetImage: "VK",
                         urlString: model.settings.infoVk
                     )
                 }
@@ -380,10 +380,16 @@ struct AboutView: View {
                     LinkRow(
                         title: "Telegram",
                         subtitle: "Новости и анонсы",
-                        systemImage: "paperplane.fill",
+                        assetImage: "Telegram",
                         urlString: model.settings.infoTg
                     )
                 }
+                LinkRow(
+                    title: "Связь с разработчиком",
+                    subtitle: "@vudekosu · обновления и обратная связь",
+                    assetImage: "Telegram",
+                    urlString: "https://t.me/vudekosu"
+                )
                 if !model.settings.infoEmail.isEmpty {
                     Button {
                         copyEmail()
@@ -438,7 +444,7 @@ struct AboutView: View {
             }
 
             Section {
-                Text("Radio Medved для iOS · версия 0.2.0")
+                Text("Radio Medved для iOS · версия \(AppInfo.version)")
                     .font(.footnote)
                     .foregroundColor(rmTextSub)
                 Text("Потоки, метаданные, обложки, каталог и аккаунт — с официального сайта radiomedved.ru. Названия, логотипы, контент и аудиопотоки принадлежат их правообладателям.")
@@ -461,22 +467,37 @@ struct AboutView: View {
     }
 }
 
+private enum LinkRowIcon {
+    case system(String)
+    case asset(String)
+}
+
 private struct LinkRow: View {
     let title: String
     let subtitle: String
-    let systemImage: String
+    let icon: LinkRowIcon
     let urlString: String
+
+    init(title: String, subtitle: String, systemImage: String, urlString: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = .system(systemImage)
+        self.urlString = urlString
+    }
+
+    init(title: String, subtitle: String, assetImage: String, urlString: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = .asset(assetImage)
+        self.urlString = urlString
+    }
 
     var body: some View {
         Button {
             openExternalURL(urlString)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.body.weight(.semibold))
-                    .foregroundColor(rmAccentText)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
+                iconView
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.body.weight(.semibold))
@@ -499,5 +520,23 @@ private struct LinkRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(subtitle)")
         .accessibilityHint("Открывает внешний сайт")
+    }
+
+    @ViewBuilder
+    private var iconView: some View {
+        switch icon {
+        case .system(let name):
+            Image(systemName: name)
+                .font(.body.weight(.semibold))
+                .foregroundColor(rmAccentText)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+        case .asset(let name):
+            Image(name)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+        }
     }
 }
