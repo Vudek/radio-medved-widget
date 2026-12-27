@@ -121,7 +121,7 @@ struct TestView: View {
             }
         }
         .onDisappear {
-            if player.current?.mediaId?.hasPrefix("preview:test:") == true {
+            if player.current?.mediaId.hasPrefix("preview:test:") == true {
                 player.stop()
             }
         }
@@ -527,13 +527,13 @@ struct TestView: View {
                 )
                 if currentIndex + 1 >= session.tracks.count {
                     _ = try? await model.api.testFinish(sessionId: session.sessionId)
-                    if player.current?.mediaId?.hasPrefix("preview:test:") == true {
+                    if player.current?.mediaId.hasPrefix("preview:test:") == true {
                         player.stop()
                     }
                     finished = true
                     RmHaptics.success()
                 } else {
-                    if player.current?.mediaId?.hasPrefix("preview:test:") == true {
+                    if player.current?.mediaId.hasPrefix("preview:test:") == true {
                         player.stop()
                     }
                     currentIndex += 1
