@@ -1,0 +1,47 @@
+[package]
+name = "radio-medved-widget"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Radio Medved / Zoomer Radio tray widget for Windows and Linux with built-in AAC decoding"
+authors = ["Radio Medved Widget contributors"]
+license = "MIT"
+build = "build.rs"
+
+[[bin]]
+name = "radio-medved-widget"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph = "=0.2.33"
+crossbeam-channel = "=0.5.17"
+dirs = "=6.0.0"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+symphonia = { version = "=0.6.1", default-features = false, features = ["aac"] }
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
+ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "=0.18.2"
+libappindicator = "=0.9.0"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+softbuffer = { version = "=0.4.8", default-features = false }
+windows-sys = { version = "=0.59.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
