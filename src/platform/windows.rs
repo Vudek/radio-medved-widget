@@ -14,6 +14,7 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
 use winit::keyboard::{Key, NamedKey};
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowLevel};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -33,6 +34,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::controller::Controller;
 use crate::model::{TrayAction, TrayState, UiEvent, UiHit, WINDOW_H, WINDOW_W};
+use crate::platform::smtc::MediaKeys;
 use crate::ui::{self, Renderer};
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -288,6 +290,7 @@ struct App {
     renderer: Renderer,
     tx: Sender<UiEvent>,
     rx: Receiver<UiEvent>,
+    media_keys: Option<MediaKeys>,
     window: Option<Rc<Window>>,
     _context: Option<SoftContext<OwnedDisplayHandle>>,
     surface: Option<SoftSurface<OwnedDisplayHandle, Rc<Window>>>,
@@ -308,6 +311,7 @@ impl App {
             renderer,
             tx,
             rx,
+            media_keys: None,
             window: None,
             _context: None,
             surface: None,
@@ -409,6 +413,17 @@ impl App {
             let _ = tray.set_state(&tray_state);
             self.last_tray = Some(tray_state);
         }
+    }
+
+    fn init_media_keys(&mut self, window: &Window) {
+        let hwnd = match window.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as *mut core::ffi::c_void,
+            _ => return,
+        };
+        // Optional: the widget works without media keys if SMTC is unavailable.
+        self.media_keys = MediaKeys::new(self.tx.clone(), hwnd)
+            .map_err(|err| eprintln!("radio-medved-widget: {err}"))
+            .ok();
     }
 
     fn redraw(&mut self) {
@@ -570,6 +585,7 @@ impl ApplicationHandler for App {
         self.window = Some(window.clone());
         self._context = Some(context);
         self.surface = Some(surface);
+        self.init_media_keys(&window);
         self.update_tray();
         if self.initial_show {
             window.focus_window();
@@ -661,6 +677,9 @@ impl ApplicationHandler for App {
         }
         self.drain_events();
         self.update_tray();
+        if let Some(media_keys) = self.media_keys.as_mut() {
+            media_keys.update(&self.controller.state);
+        }
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(50),
         ));

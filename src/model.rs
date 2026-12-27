@@ -146,6 +146,32 @@ pub enum TrayAction {
     Exit,
 }
 
+/// Multimedia key press delivered by the OS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKey {
+    Play,
+    Pause,
+    PlayPause,
+    Stop,
+    Next,
+    Previous,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Playback {
+    Stopped,
+    Paused,
+    Playing,
+}
+
+/// What the OS media controls show about the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub playback: Playback,
+    pub title: String,
+    pub artist: String,
+}
+
 #[derive(Clone, Debug)]
 pub enum UiEvent {
     Media {
@@ -165,6 +191,7 @@ pub enum UiEvent {
         station: String,
         error: Option<String>,
     },
+    MediaKey(MediaKey),
     #[allow(dead_code)]
     TrayAction(TrayAction),
     #[allow(dead_code)]
@@ -315,6 +342,27 @@ impl AppState {
             .collect()
     }
 
+    pub fn playback(&self) -> Playback {
+        match self.selected {
+            None => Playback::Stopped,
+            Some(_) if self.paused => Playback::Paused,
+            Some(_) => Playback::Playing,
+        }
+    }
+
+    pub fn now_playing(&self) -> NowPlaying {
+        let station_index = self.active_station_index();
+        let (title, artist) = match &self.track {
+            Some(track) => (track.title.clone(), track.display_artist(station_index)),
+            None => (STATIONS[station_index].name.to_string(), String::new()),
+        };
+        NowPlaying {
+            playback: self.playback(),
+            title,
+            artist,
+        }
+    }
+
     pub fn tray_state(&self) -> TrayState {
         let icon = self
             .selected
@@ -447,6 +495,27 @@ mod tests {
         assert_eq!(state.effective_volume(), 0);
         state.muted = false;
         assert_eq!(state.effective_volume(), 35);
+    }
+
+    #[test]
+    fn now_playing_follows_playback_and_track() {
+        let mut state = AppState::new(80, "320".into());
+        assert_eq!(state.now_playing().playback, Playback::Stopped);
+        state.selected = Some(1);
+        let connecting = state.now_playing();
+        assert_eq!(connecting.playback, Playback::Playing);
+        assert_eq!(connecting.title, STATIONS[1].name);
+        assert_eq!(connecting.artist, "");
+        state.track = Some(Track {
+            title: "Title".into(),
+            artist: " ".into(),
+            cover_url: String::new(),
+        });
+        state.paused = true;
+        let paused = state.now_playing();
+        assert_eq!(paused.playback, Playback::Paused);
+        assert_eq!(paused.title, "Title");
+        assert_eq!(paused.artist, STATIONS[1].name);
     }
 
     #[test]
