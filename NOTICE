@@ -11,6 +11,12 @@ reviews changes and is responsible for the repository and its releases.
 
 - **Noto Sans** fonts in `assets/fonts/` are licensed under the SIL Open Font
   License 1.1 (`OFL-1.1`).
+- **Figtree** font in `android/app/src/main/res/font/` is licensed under the
+  SIL Open Font License 1.1 (`OFL-1.1`); the license text is in
+  `android/Figtree-OFL.txt`.
+- Android dependencies (AndroidX/Compose, Media3/ExoPlayer, OkHttp, Coil,
+  kotlinx.serialization, coroutines) belong to their respective authors and are
+  distributed under Apache-2.0 / MIT-compatible licenses.
 - Rust dependencies are listed in `Cargo.lock`; their licenses and attribution
   belong to the respective crate authors.
 - The names, logos and icons of **Radio Medved** and **Zoomer Radio**, their

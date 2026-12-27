@@ -6,8 +6,10 @@
 
 <p align="center">
   Автономный виджет-плеер <b>Radio Medved / Zoomer Radio</b> для системного трея
-  Windows и Linux: минималистичное окно 360×130, встроенный AAC-декодер, выбор
-  качества вещания, пауза, mute и выезжающий ползунок громкости.
+  Windows и Linux (минималистичное окно 360×130, встроенный AAC-декодер, выбор
+  качества вещания, пауза, mute и выезжающий ползунок громкости) и
+  <b>Android-приложение</b> в стилистике официального сайта с 10-полосным
+  эквалайзером и полным клиентом сервиса.
 </p>
 
 <p align="center">
@@ -59,6 +61,56 @@
 - **Настройки** сохраняются в JSON-конфиг: громкость, mute и качество
   вещания.
 
+## Android-приложение
+
+Отдельный нативный проект находится в каталоге [`android/`](android/) (Kotlin,
+Jetpack Compose, Media3/ExoPlayer). Оформление повторяет стилистику
+`radiomedved.ru`: тёмная тема `#121212`, акценты `#ff8a00`, стеклянные карточки,
+шрифт Figtree.
+
+- **Прямой эфир**: Radio Medved (AAC 320 / 128) и Zoomer Radio (AAC 320),
+  метаданные и обложки, плей/пауза, громкость, фоновое воспроизведение,
+  медиа-уведомление и управление с гарнитуры/экрана блокировки,
+  автопереподключение при обрыве.
+- **Эквалайзер**: собственный 10-полосный DSP (`32 Гц … 16 кГц`, ±12 дБ),
+  предусилитель, пресеты (Flat, Bass Boost, Club, Electronic, Pop, Rock,
+  Vocal, Acoustic, Lo-fi), включение/выключение и сохранение настроек.
+- **Функции сайта**: история эфира по дням и часам, чарт, новинки, подкасты с
+  выпусками и проигрывателем, поиск треков, страница трека с превью, ссылками
+  на музыкальные сервисы, избранным и комментариями.
+- **Аккаунт**: вход по коду на почту и по паролю, VK OAuth через встроенный
+  WebView, регистрация при первом входе, профиль (ник, био, аватар), смена
+  пароля, подтверждение почты, избранное, мои оценки и комментарии.
+- **Тест треков**: оценка фрагментов от 1 до 5 с реакциями и отправкой
+  результатов (если раздел включён в настройках сайта).
+- **О проекте**: тексты и контакты из `/api/settings`, сбор на сайте, ссылки на
+  соцсети.
+
+<p align="center">
+  <img src="docs/images/android-home.png" width="270" alt="Android: эфир">
+  &nbsp;&nbsp;
+  <img src="docs/images/android-equalizer.png" width="270" alt="Android: эквалайзер">
+</p>
+
+### Сборка Android
+
+Нужен JDK 17 и Android SDK (platform 35, build-tools 35.0.0) либо сборка в
+GitHub Actions (workflow **Android APK**):
+
+```sh
+cd android
+./gradlew assembleDebug
+# или installable release APK (подписывается ключом из ANDROID_KEYSTORE_*,
+# иначе — debug-ключом):
+./gradlew assembleRelease
+```
+
+APK появится в `android/app/build/outputs/apk/release/app-release.apk`.
+Workflow `.github/workflows/android.yml` собирает его по `workflow_dispatch` и
+на пуши в `main`, а `.github/workflows/release.yml` прикладывает
+`radio-medved-android.apk` к GitHub Release. Подробности — в
+[`android/README.md`](android/README.md).
+
 ## Скриншоты
 
 Скриншоты сделаны с реального приложения (Linux/GTK3) во время воспроизведения
@@ -102,6 +154,8 @@
   зависит только от системных DLL Windows.
 - `radio-medved-widget-linux-x86_64` — Linux x86_64, динамически линкуется с
   GTK3, AppIndicator и звуковым стеком дистрибутива.
+- `radio-medved-android.apk` — Android 8.0+ (API 26+), интерфейс в стиле сайта
+  и 10-полосный эквалайзер.
 - `SHA256SUMS` — контрольные суммы SHA-256.
 
 Каталог `dist/` не коммитится в Git (см. `.gitignore`). Инструкция по
@@ -185,6 +239,12 @@ assets/
   app.rc              Windows-ресурсы иконок
 docs/
   images/             логотип с сайта radiomedved.ru и скриншоты приложения
+android/              нативное Android-приложение (Kotlin, Compose, Media3)
+  app/src/main/java/ru/radiomedved/app/
+    data/             API сайта, cookie-сессия, настройки, авторизация
+    audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor)
+    playback/         MediaSessionService, ExoPlayer, уведомление и метаданные
+    ui/               Compose-экраны в стилистике сайта
 ```
 
 ## Ограничения
