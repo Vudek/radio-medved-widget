@@ -60,7 +60,6 @@ impl Controller {
         self.state.last_station = index;
         self.state.paused = false;
         self.state.quality_menu_open = false;
-        self.state.preset_menu_open = false;
         self.state.error = self.audio.init_error();
         if clear_media {
             self.state.track = None;
@@ -95,7 +94,6 @@ impl Controller {
                 self.audio.pause();
                 self.state.paused = true;
                 self.state.quality_menu_open = false;
-                self.state.preset_menu_open = false;
             }
             None => self.play_station(self.state.last_station),
         }
@@ -139,7 +137,6 @@ impl Controller {
         self.state.selected = None;
         self.state.paused = false;
         self.state.quality_menu_open = false;
-        self.state.preset_menu_open = false;
         self.state.eq_drag = None;
         self.state.dragging_volume = false;
         self.state.volume_open = false;
@@ -173,7 +170,6 @@ impl Controller {
     }
 
     pub fn toggle_quality_menu(&mut self) {
-        self.state.preset_menu_open = false;
         if self.state.active_qualities().len() > 1 {
             self.state.quality_menu_open = !self.state.quality_menu_open;
         } else {
@@ -183,7 +179,6 @@ impl Controller {
 
     pub fn close_menus(&mut self) {
         self.state.quality_menu_open = false;
-        self.state.preset_menu_open = false;
     }
 
     pub fn show_stations_tab(&mut self) {
@@ -204,16 +199,8 @@ impl Controller {
 
     pub fn reset_equalizer(&mut self) {
         self.state.equalizer = EqualizerSettings::default();
-        self.state.preset_menu_open = false;
         self.state.eq_drag = None;
         self.equalizer_changed(true);
-    }
-
-    pub fn toggle_preset_menu(&mut self) {
-        if self.state.equalizer_open && !EQ_PRESETS.is_empty() {
-            self.state.preset_menu_open = !self.state.preset_menu_open;
-            self.state.quality_menu_open = false;
-        }
     }
 
     pub fn apply_equalizer_preset(&mut self, index: usize) {
@@ -221,7 +208,7 @@ impl Controller {
             return;
         };
         self.state.equalizer.apply_preset(preset);
-        self.state.preset_menu_open = false;
+        self.state.quality_menu_open = false;
         self.equalizer_changed(true);
     }
 

@@ -11,7 +11,7 @@ use crate::equalizer::EqualizerSettings;
 
 /// Compact vertical desktop window.
 pub const WINDOW_W: u16 = 360;
-pub const WINDOW_H: u16 = 384;
+pub const WINDOW_H: u16 = 432;
 pub const VOLUME_MAX: u32 = 100;
 pub const API_NOW_PLAYING: &str = "https://www.radiomedved.ru/api/now-playing?channel=";
 pub const WEB_BASE: &str = "https://www.radiomedved.ru";
@@ -38,13 +38,13 @@ pub struct Station {
 pub const MEDVED_QUALITIES: &[Quality] = &[
     Quality {
         id: "320",
-        label: "AAC 320",
+        label: "320 kbps • AAC",
         bitrate: 320,
         url: "https://air.radiomedved.ru/rm320_main",
     },
     Quality {
         id: "128",
-        label: "AAC 128",
+        label: "128 kbps • AAC",
         bitrate: 128,
         url: "https://air.radiomedved.ru/rm128_main",
     },
@@ -52,7 +52,7 @@ pub const MEDVED_QUALITIES: &[Quality] = &[
 
 pub const ZOOMER_QUALITIES: &[Quality] = &[Quality {
     id: "320",
-    label: "AAC 320",
+    label: "320 kbps • AAC",
     bitrate: 320,
     url: "https://air.radiomedved.ru/mzr320_main",
 }];
@@ -168,8 +168,7 @@ pub enum UiHit {
     NextStation,
     Quality,
     QualityOption(usize),
-    PresetMenu,
-    PresetOption(usize),
+    Preset(usize),
     StationsTab,
     EqualizerTab,
     EqualizerPower,
@@ -328,7 +327,6 @@ pub struct AppState {
     pub quality_menu_open: bool,
     pub equalizer: EqualizerSettings,
     pub equalizer_open: bool,
-    pub preset_menu_open: bool,
     pub eq_drag: Option<EqDrag>,
     pub hover: Option<UiHit>,
     pub error: Option<String>,
@@ -352,7 +350,6 @@ impl AppState {
             quality_menu_open: false,
             equalizer: EqualizerSettings::default(),
             equalizer_open: false,
-            preset_menu_open: false,
             eq_drag: None,
             hover: None,
             error: None,
@@ -650,7 +647,7 @@ mod tests {
         assert_eq!(zoomer.icon, TrayIconKind::Station(1));
         assert_eq!(zoomer.qualities.len(), 1);
         assert_eq!(zoomer.qualities[0].id, "320");
-        assert_eq!(state.active_quality().label, "AAC 320");
+        assert_eq!(state.active_quality().label, "320 kbps • AAC");
         state.track = Some(Track {
             title: "Title".into(),
             artist: "Artist".into(),

@@ -32,7 +32,6 @@ const META_SIZE: f32 = 12.0;
 const QUALITY_SIZE: f32 = 11.0;
 
 const CLOSE_HIT: (f32, f32, f32, f32) = (320.0, 8.0, 24.0, 24.0);
-const SEASONAL_LOGO_RECT: (f32, f32, f32, f32) = (288.0, 10.0, 24.0, 24.0);
 
 const CONTROLS_Y: f32 = 114.0;
 const BUTTON_SIZE: f32 = 34.0;
@@ -62,10 +61,12 @@ const VOLUME_SLIDER_HIT: (f32, f32, f32, f32) = (174.0, 110.0, 174.0, 42.0);
 
 const QUALITY_HIT: (f32, f32, f32, f32) = (196.0, 68.0, 148.0, 28.0);
 const QUALITY_RIGHT: f32 = WINDOW_W as f32 - MARGIN;
-const MENU_W: f32 = 124.0;
-const MENU_ROW_H: f32 = 26.0;
-const MENU_PAD: f32 = 4.0;
-const MENU_FONT: f32 = 12.0;
+const MENU_OPTION_W: f32 = 92.0;
+const MENU_OPTION_H: f32 = 20.0;
+const MENU_PAD: f32 = 2.0;
+const MENU_FONT: f32 = 11.0;
+const MENU_CONTROLS_GAP: f32 = 2.0;
+const MENU_Y: f32 = CONTROLS_Y - MENU_CONTROLS_GAP - (MENU_OPTION_H + MENU_PAD * 2.0);
 
 const DIVIDER_Y: f32 = 160.0;
 
@@ -77,8 +78,8 @@ const STATIONS_TAB_HIT: (f32, f32, f32, f32) = (10.0, TAB_HIT_Y, 72.0, TAB_HIT_H
 const EQUALIZER_TAB_HIT: (f32, f32, f32, f32) = (82.0, TAB_HIT_Y, 98.0, TAB_HIT_H);
 const PREV_CHEVRON_HIT: (f32, f32, f32, f32) = (290.0, TAB_HIT_Y, 26.0, TAB_HIT_H);
 const NEXT_CHEVRON_HIT: (f32, f32, f32, f32) = (318.0, TAB_HIT_Y, 26.0, TAB_HIT_H);
-const POWER_HIT: (f32, f32, f32, f32) = (236.0, TAB_HIT_Y, 64.0, TAB_HIT_H);
-const RESET_HIT: (f32, f32, f32, f32) = (304.0, TAB_HIT_Y, 40.0, TAB_HIT_H);
+const POWER_HIT: (f32, f32, f32, f32) = (236.0, TAB_HIT_Y, 68.0, TAB_HIT_H);
+const RESET_HIT: (f32, f32, f32, f32) = (306.0, TAB_HIT_Y, 38.0, TAB_HIT_H);
 
 const ROW_X: f32 = 8.0;
 const ROW_W: f32 = WINDOW_W as f32 - ROW_X * 2.0;
@@ -86,30 +87,34 @@ const ROW_H: f32 = 56.0;
 const ROW_GAP: f32 = 6.0;
 const ROW_TOP: f32 = 200.0;
 const STATION_LOGO_SIZE: f32 = 32.0;
-const HINT_Y: f32 = 360.0;
+const HINT_FONT: f32 = 11.0;
+const HINT_Y: f32 = WINDOW_H as f32 - 26.0;
 
-const PRESET_FIELD_RECT: (f32, f32, f32, f32) = (74.0, 199.0, 270.0, 28.0);
-const PRESET_HIT: (f32, f32, f32, f32) = (70.0, 197.0, 274.0, 32.0);
-const PRESET_MENU_RECT: (f32, f32, f32, f32) = (70.0, 231.0, 274.0, 138.0);
-const PRESET_MENU_PAD: f32 = 4.0;
-const PRESET_MENU_ROW_H: f32 = 26.0;
-const PRESET_MENU_COLS: usize = 2;
+const PRESET_GRID_X: f32 = 16.0;
+const PRESET_GRID_W: f32 = 328.0;
+const PRESET_GRID_TOP: f32 = 198.0;
+const PRESET_COLS: usize = 3;
+const PRESET_GAP: f32 = 4.0;
+const PRESET_BUTTON_H: f32 = 24.0;
+const PRESET_FONT: f32 = 11.0;
 
 const EQ_AREA_X: f32 = 16.0;
 const EQ_AREA_W: f32 = 328.0;
 const EQ_COL_W: f32 = EQ_AREA_W / EQ_BANDS.len() as f32;
-const EQ_DB_LABEL_Y: f32 = 238.0;
-const EQ_TRACK_TOP: f32 = 256.0;
-const EQ_TRACK_BOTTOM: f32 = 326.0;
-const EQ_BAND_LABEL_Y: f32 = 333.0;
-const EQ_BAND_HIT_Y: f32 = 234.0;
-const EQ_BAND_HIT_H: f32 = 108.0;
+const EQ_DB_LABEL_Y: f32 = 286.0;
+const EQ_VALUE_FONT: f32 = 10.5;
+const EQ_TRACK_TOP: f32 = 309.0;
+const EQ_TRACK_BOTTOM: f32 = 373.0;
+const EQ_BAND_LABEL_Y: f32 = 381.0;
+const EQ_BAND_HIT_Y: f32 = 282.0;
+const EQ_BAND_HIT_H: f32 = 114.0;
 const EQ_THUMB_SIZE: f32 = 10.0;
 
 const EQ_PREAMP_TRACK_LEFT: f32 = 126.0;
 const EQ_PREAMP_TRACK_RIGHT: f32 = 302.0;
-const EQ_PREAMP_TRACK_Y: f32 = 364.0;
-const EQ_PREAMP_HIT: (f32, f32, f32, f32) = (120.0, 348.0, 224.0, 34.0);
+const EQ_PREAMP_TRACK_Y: f32 = 415.0;
+const EQ_PREAMP_LABEL_Y: f32 = 407.0;
+const EQ_PREAMP_HIT: (f32, f32, f32, f32) = (120.0, 398.0, 224.0, 34.0);
 
 // ---------------------------------------------------------------------------
 // Design tokens (flat, WCAG 2.1 checked on #1C1C1C)
@@ -123,13 +128,12 @@ const TEXT_UNAVAILABLE: [u8; 4] = [138, 138, 144, 255]; // #8A8A90
 const ACCENT: [u8; 4] = [255, 138, 0, 255]; // #FF8A00
 const ON_ACCENT: [u8; 4] = [20, 20, 20, 255]; // #141414
 const ACCENT_META: [u8; 4] = [58, 28, 0, 255]; // #3A1C00
-const ACCENT_OUTER: [u8; 4] = [255, 180, 84, 255]; // #FFB454
-const ACCENT_INNER: [u8; 4] = [20, 20, 20, 255]; // #141414
 const AMBER: [u8; 4] = [255, 177, 102, 255]; // #FFB166
 const CONTROL_LINE: [u8; 4] = [138, 138, 142, 255]; // #8A8A8E
 const DIVIDER: [u8; 4] = [58, 58, 58, 255]; // #3A3A3A
 const TRACK: [u8; 4] = [112, 112, 118, 255]; // #707076
-const HOVER_BORDER: [u8; 4] = [200, 200, 206, 255]; // #C8C8CE
+const HOVER_BG: [u8; 4] = [42, 42, 47, 255]; // #2A2A2F
+const HOVER_BORDER: [u8; 4] = [128, 128, 136, 255]; // #808088
 
 const STATION_LOGOS_LIGHT: [&[u8]; 2] = [
     include_bytes!("../assets/radio/panel-medved.png"),
@@ -468,7 +472,11 @@ fn draw_text_center(
 
 fn format_db(value: f32) -> String {
     let rounded = if value.abs() < 0.05 { 0.0 } else { value };
-    format!("{rounded:+.1}")
+    if rounded.abs() < 0.05 {
+        "0.0".to_string()
+    } else {
+        format!("{rounded:+.1}")
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -493,44 +501,31 @@ fn eq_band_hit_rect(index: usize) -> (f32, f32, f32, f32) {
     )
 }
 
-fn preset_menu_columns() -> (usize, usize) {
-    let rows = PRESET_MENU_RECT.3 as usize / PRESET_MENU_ROW_H as usize;
-    (PRESET_MENU_COLS, rows)
-}
-
-fn preset_menu_cell(index: usize) -> Option<(f32, f32, f32, f32)> {
+fn preset_button_rect(index: usize) -> Option<(f32, f32, f32, f32)> {
     if index >= EQ_PRESETS.len() {
         return None;
     }
-    let (cols, rows) = preset_menu_columns();
-    let row = index / cols;
-    let col = index % cols;
-    if row >= rows {
-        return None;
-    }
-    let inner_w = PRESET_MENU_RECT.2 - PRESET_MENU_PAD * 2.0;
-    let cell_w = inner_w / cols as f32;
-    let x = PRESET_MENU_RECT.0 + PRESET_MENU_PAD + col as f32 * cell_w;
-    let y = PRESET_MENU_RECT.1 + PRESET_MENU_PAD + row as f32 * PRESET_MENU_ROW_H;
-    Some((x, y, cell_w, PRESET_MENU_ROW_H))
+    let cell_w = (PRESET_GRID_W - PRESET_GAP * (PRESET_COLS as f32 - 1.0)) / PRESET_COLS as f32;
+    let row = index / PRESET_COLS;
+    let col = index % PRESET_COLS;
+    let x = PRESET_GRID_X + col as f32 * (cell_w + PRESET_GAP);
+    let y = PRESET_GRID_TOP + row as f32 * (PRESET_BUTTON_H + PRESET_GAP);
+    Some((x, y, cell_w, PRESET_BUTTON_H))
 }
 
-pub fn preset_option_at(x: f32, y: f32, state: &AppState) -> Option<usize> {
-    if !state.preset_menu_open {
-        return None;
-    }
+pub fn preset_at(x: f32, y: f32) -> Option<usize> {
     (0..EQ_PRESETS.len()).find(|&index| {
-        preset_menu_cell(index)
+        preset_button_rect(index)
             .map(|rect| in_rect(x, y, rect))
             .unwrap_or(false)
     })
 }
 
 fn quality_menu_rect(count: usize) -> (f32, f32, f32, f32) {
-    let h = count as f32 * MENU_ROW_H + MENU_PAD * 2.0;
-    let x = WINDOW_W as f32 - MARGIN - MENU_W;
-    let y = META_Y + 18.0;
-    (x, y, MENU_W, h)
+    let w = count as f32 * MENU_OPTION_W + MENU_PAD * 2.0;
+    let h = MENU_OPTION_H + MENU_PAD * 2.0;
+    let x = WINDOW_W as f32 - MARGIN - w;
+    (x, MENU_Y, w, h)
 }
 
 pub fn quality_option_at(x: f32, y: f32, state: &AppState) -> Option<usize> {
@@ -545,11 +540,11 @@ pub fn quality_option_at(x: f32, y: f32, state: &AppState) -> Option<usize> {
     if !in_rect(x, y, rect) {
         return None;
     }
-    let local_y = y - (rect.1 + MENU_PAD);
-    if local_y < 0.0 {
+    let local_x = x - (rect.0 + MENU_PAD);
+    if local_x < 0.0 {
         return None;
     }
-    let index = (local_y / MENU_ROW_H) as usize;
+    let index = (local_x / MENU_OPTION_W) as usize;
     (index < count).then_some(index)
 }
 
@@ -578,12 +573,6 @@ pub fn hit_at(window_x: f32, window_y: f32, state: &AppState) -> Option<UiHit> {
     if state.quality_menu_open {
         if let Some(index) = quality_option_at(window_x, window_y, state) {
             return Some(UiHit::QualityOption(index));
-        }
-        return Some(UiHit::DismissMenu);
-    }
-    if state.preset_menu_open {
-        if let Some(index) = preset_option_at(window_x, window_y, state) {
-            return Some(UiHit::PresetOption(index));
         }
         return Some(UiHit::DismissMenu);
     }
@@ -621,11 +610,11 @@ pub fn hit_at(window_x: f32, window_y: f32, state: &AppState) -> Option<UiHit> {
         if in_rect(window_x, window_y, RESET_HIT) {
             return Some(UiHit::EqualizerReset);
         }
-        if in_rect(window_x, window_y, PRESET_HIT) {
-            return Some(UiHit::PresetMenu);
-        }
         if in_rect(window_x, window_y, EQ_PREAMP_HIT) {
             return Some(UiHit::EqPreamp);
+        }
+        if let Some(index) = preset_at(window_x, window_y) {
+            return Some(UiHit::Preset(index));
         }
         for index in 0..EQ_BANDS.len() {
             if in_rect(window_x, window_y, eq_band_hit_rect(index)) {
@@ -818,9 +807,6 @@ impl Renderer {
         if state.quality_menu_open {
             self.draw_quality_menu(&mut pixmap, state);
         }
-        if state.preset_menu_open {
-            self.draw_preset_menu(&mut pixmap, state);
-        }
         Ok(pixmap)
     }
 
@@ -898,33 +884,15 @@ impl Renderer {
             )
         };
 
-        let seasonal = is_new_year_event();
-        if seasonal {
-            if let Some(logo) = self.seasonal_logo.as_ref() {
-                let (x, y, w, h) = SEASONAL_LOGO_RECT;
-                draw_pixmap_fill(pixmap, logo, x, y, w, h);
-                stroke_rect(
-                    pixmap,
-                    x - 0.5,
-                    y - 0.5,
-                    w + 1.0,
-                    h + 1.0,
-                    CONTROL_LINE,
-                    1.0,
-                );
-            }
-        }
-
         let close_hover = state.hover == Some(UiHit::Close);
         if close_hover {
-            stroke_rect(
+            fill_rect(
                 pixmap,
-                CLOSE_HIT.0 + 0.5,
-                CLOSE_HIT.1 + 0.5,
-                CLOSE_HIT.2 - 1.0,
-                CLOSE_HIT.3 - 1.0,
-                HOVER_BORDER,
-                1.0,
+                CLOSE_HIT.0,
+                CLOSE_HIT.1,
+                CLOSE_HIT.2,
+                CLOSE_HIT.3,
+                HOVER_BG,
             );
         }
         let close_color = if close_hover { TEXT } else { TEXT_SUB };
@@ -949,11 +917,7 @@ impl Renderer {
             1.4,
         );
 
-        let title_right = if seasonal {
-            SEASONAL_LOGO_RECT.0 - 8.0
-        } else {
-            CLOSE_HIT.0 - 8.0
-        };
+        let title_right = CLOSE_HIT.0 - 8.0;
         let title_lines = wrap_text(
             &self.fonts.light,
             TITLE_SIZE,
@@ -977,7 +941,7 @@ impl Renderer {
         let multiple = state.active_qualities().len() > 1;
         let quality_active = state.quality_menu_open || state.hover == Some(UiHit::Quality);
         let quality_color = if quality_active { ACCENT } else { TEXT_SUB };
-        let label = format!("{} kbps • AAC", quality.bitrate);
+        let label = quality.label.to_string();
         let chevron_w = if multiple { 11.0 } else { 0.0 };
         let quality_right = QUALITY_RIGHT - chevron_w;
         draw_text_right(
@@ -1015,12 +979,12 @@ impl Renderer {
         let play_hover = state.hover == Some(UiHit::PlayPause);
         let play_border = if playing {
             if play_hover {
-                TEXT
+                TEXT_SUB
             } else {
                 ACCENT
             }
         } else if play_hover {
-            TEXT
+            TEXT_SUB
         } else {
             CONTROL_LINE
         };
@@ -1038,7 +1002,7 @@ impl Renderer {
             (PREV_HIT, false, state.hover == Some(UiHit::PrevStation)),
             (NEXT_HIT, true, state.hover == Some(UiHit::NextStation)),
         ] {
-            let border = if hover { TEXT } else { CONTROL_LINE };
+            let border = if hover { TEXT_SUB } else { CONTROL_LINE };
             draw_square_button(pixmap, rect, false, border);
             draw_skip_icon(
                 pixmap,
@@ -1053,7 +1017,7 @@ impl Renderer {
         let mute_border = if state.muted {
             ACCENT
         } else if mute_hover {
-            TEXT
+            TEXT_SUB
         } else {
             CONTROL_LINE
         };
@@ -1168,55 +1132,55 @@ impl Renderer {
 
         if state.equalizer_open {
             let power_hover = state.hover == Some(UiHit::EqualizerPower);
-            let box_x = POWER_HIT.0 + 6.0;
-            let box_y = TAB_TEXT_Y + 2.0;
+            if power_hover {
+                fill_rect(
+                    pixmap,
+                    POWER_HIT.0,
+                    POWER_HIT.1,
+                    POWER_HIT.2,
+                    POWER_HIT.3,
+                    HOVER_BG,
+                );
+            }
+            let switch_x = POWER_HIT.0 + 2.0;
+            let switch_y = TAB_TEXT_Y + 2.0;
+            let switch_w = 28.0;
+            let switch_h = 14.0;
             if state.equalizer.enabled {
-                fill_rect(pixmap, box_x, box_y, 14.0, 14.0, ACCENT);
-                stroke_line(
-                    pixmap,
-                    box_x + 3.0,
-                    box_y + 7.0,
-                    box_x + 6.0,
-                    box_y + 10.0,
-                    ON_ACCENT,
-                    2.0,
-                );
-                stroke_line(
-                    pixmap,
-                    box_x + 6.0,
-                    box_y + 10.0,
-                    box_x + 11.0,
-                    box_y + 4.0,
-                    ON_ACCENT,
-                    2.0,
-                );
+                fill_rect(pixmap, switch_x, switch_y, switch_w, switch_h, ACCENT);
             } else {
                 stroke_rect(
                     pixmap,
-                    box_x + 0.5,
-                    box_y + 0.5,
-                    13.0,
-                    13.0,
+                    switch_x + 0.5,
+                    switch_y + 0.5,
+                    switch_w - 1.0,
+                    switch_h - 1.0,
                     CONTROL_LINE,
                     1.0,
                 );
             }
-            if power_hover {
-                stroke_rect(
-                    pixmap,
-                    POWER_HIT.0 + 0.5,
-                    POWER_HIT.1 + 0.5,
-                    POWER_HIT.2 - 1.0,
-                    POWER_HIT.3 - 1.0,
-                    HOVER_BORDER,
-                    1.0,
-                );
-            }
+            let knob_x = if state.equalizer.enabled {
+                switch_x + switch_w - 12.0
+            } else {
+                switch_x + 2.0
+            };
+            fill_rect(
+                pixmap,
+                knob_x,
+                switch_y + 2.0,
+                10.0,
+                10.0,
+                if state.equalizer.enabled {
+                    ON_ACCENT
+                } else {
+                    TEXT_SUB
+                },
+            );
             draw_text(
                 pixmap,
                 &self.fonts.regular,
-                12.0,
-                box_x + 20.0,
+                11.5,
+                switch_x + switch_w + 6.0,
                 TAB_TEXT_Y + 1.0,
                 if state.equalizer.enabled {
                     "Вкл"
@@ -1231,6 +1195,16 @@ impl Renderer {
             );
 
             let reset_hover = state.hover == Some(UiHit::EqualizerReset);
+            if reset_hover {
+                fill_rect(
+                    pixmap,
+                    RESET_HIT.0,
+                    RESET_HIT.1,
+                    RESET_HIT.2,
+                    RESET_HIT.3,
+                    HOVER_BG,
+                );
+            }
             draw_text_right(
                 pixmap,
                 &self.fonts.regular,
@@ -1240,17 +1214,6 @@ impl Renderer {
                 "Сброс",
                 if reset_hover { TEXT } else { TEXT_SUB },
             );
-            if reset_hover {
-                stroke_rect(
-                    pixmap,
-                    RESET_HIT.0 + 0.5,
-                    RESET_HIT.1 + 0.5,
-                    RESET_HIT.2 - 1.0,
-                    RESET_HIT.3 - 1.0,
-                    HOVER_BORDER,
-                    1.0,
-                );
-            }
         } else {
             let prev_color = if state.hover == Some(UiHit::PrevStation) {
                 TEXT
@@ -1288,36 +1251,10 @@ impl Renderer {
 
             let (name_color, meta_color, name_font) = if active {
                 fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, ACCENT);
-                stroke_rect(
-                    pixmap,
-                    rect.0 + 0.5,
-                    rect.1 + 0.5,
-                    rect.2 - 1.0,
-                    rect.3 - 1.0,
-                    ACCENT_OUTER,
-                    1.0,
-                );
-                stroke_rect(
-                    pixmap,
-                    rect.0 + 2.5,
-                    rect.1 + 2.5,
-                    rect.2 - 5.0,
-                    rect.3 - 5.0,
-                    ACCENT_INNER,
-                    1.0,
-                );
                 (ON_ACCENT, ACCENT_META, &self.fonts.semibold)
             } else {
                 if hovered {
-                    stroke_rect(
-                        pixmap,
-                        rect.0 + 0.5,
-                        rect.1 + 0.5,
-                        rect.2 - 1.0,
-                        rect.3 - 1.0,
-                        HOVER_BORDER,
-                        1.0,
-                    );
+                    fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, HOVER_BG);
                 }
                 if available {
                     (TEXT, TEXT_MUTED, &self.fonts.regular)
@@ -1370,72 +1307,71 @@ impl Renderer {
 
         let hint = truncate_text(
             &self.fonts.regular,
-            10.0,
+            HINT_FONT,
             "Пробел — пауза · M — mute · 1/2 — станции · Q — качество",
             WINDOW_W as f32 - MARGIN * 2.0,
         );
         draw_text(
             pixmap,
             &self.fonts.regular,
-            10.0,
+            HINT_FONT,
             MARGIN,
             HINT_Y,
             &hint,
-            TEXT_MUTED,
+            TEXT_SUB,
         );
     }
 
     fn draw_equalizer(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let settings = &state.equalizer;
-        let settings_ready = settings.normalized();
+        let settings_ready = state.equalizer.normalized();
         let enabled = settings_ready.enabled;
         let active_color = if enabled { ACCENT } else { CONTROL_LINE };
 
-        let preset_hover = state.hover == Some(UiHit::PresetMenu);
-        draw_text(
-            pixmap,
-            &self.fonts.regular,
-            11.0,
-            MARGIN,
-            PRESET_FIELD_RECT.1 + 7.0,
-            "Пресет",
-            TEXT_SUB,
-        );
-        let (fx, fy, fw, fh) = PRESET_FIELD_RECT;
-        stroke_rect(
-            pixmap,
-            fx + 0.5,
-            fy + 0.5,
-            fw - 1.0,
-            fh - 1.0,
-            if preset_hover {
-                HOVER_BORDER
+        for (index, preset) in EQ_PRESETS.iter().enumerate() {
+            let Some(rect) = preset_button_rect(index) else {
+                continue;
+            };
+            let selected = settings_ready.preset == preset.name;
+            let hovered = state.hover == Some(UiHit::Preset(index));
+            if selected {
+                fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, ACCENT);
             } else {
-                CONTROL_LINE
-            },
-            1.0,
-        );
-        let preset_name = if settings_ready.preset == "Custom" {
-            "Пользовательский"
-        } else {
-            settings_ready.preset.as_str()
-        };
-        let preset_text = truncate_text(&self.fonts.regular, 12.0, preset_name, fw - 30.0);
-        draw_text(
-            pixmap,
-            &self.fonts.regular,
-            12.0,
-            fx + 10.0,
-            fy + 6.5,
-            &preset_text,
-            if preset_hover { TEXT } else { TEXT_SUB },
-        );
-        draw_down_chevron(
-            pixmap,
-            fx + fw - 12.0,
-            fy + fh / 2.0,
-            if preset_hover { TEXT } else { TEXT_SUB },
-        );
+                if hovered {
+                    fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, HOVER_BG);
+                }
+                stroke_rect(
+                    pixmap,
+                    rect.0 + 0.5,
+                    rect.1 + 0.5,
+                    rect.2 - 1.0,
+                    rect.3 - 1.0,
+                    if hovered { HOVER_BORDER } else { DIVIDER },
+                    1.0,
+                );
+            }
+            let color = if selected {
+                ON_ACCENT
+            } else if hovered {
+                TEXT
+            } else {
+                TEXT_SUB
+            };
+            let font = if selected {
+                &self.fonts.semibold
+            } else {
+                &self.fonts.regular
+            };
+            let label = truncate_text(font, PRESET_FONT, preset.name, rect.2 - 12.0);
+            draw_text_center(
+                pixmap,
+                font,
+                PRESET_FONT,
+                rect.0 + rect.2 / 2.0,
+                rect.1 + 4.0,
+                &label,
+                color,
+            );
+        }
 
         for (index, label) in EQ_BAND_LABELS.iter().enumerate() {
             let center_x = EQ_AREA_X + (index as f32 + 0.5) * EQ_COL_W;
@@ -1447,17 +1383,11 @@ impl Renderer {
 
             let hovered = state.hover == Some(UiHit::EqBand(index))
                 || state.eq_drag == Some(EqDrag::Band(index));
-            let value_color = if enabled && gain.abs() > 0.05 {
-                ACCENT
-            } else if hovered {
-                TEXT
-            } else {
-                TEXT_MUTED
-            };
+            let value_color = if enabled || hovered { TEXT } else { TEXT_SUB };
             draw_text_center(
                 pixmap,
                 &self.fonts.regular,
-                10.0,
+                EQ_VALUE_FONT,
                 center_x,
                 EQ_DB_LABEL_Y,
                 &format_db(gain),
@@ -1516,7 +1446,7 @@ impl Renderer {
             &self.fonts.regular,
             11.0,
             MARGIN,
-            EQ_PREAMP_TRACK_Y - 8.0,
+            EQ_PREAMP_LABEL_Y,
             "Предусилитель",
             if preamp_hover { TEXT } else { TEXT_SUB },
         );
@@ -1565,7 +1495,7 @@ impl Renderer {
             &self.fonts.regular,
             11.0,
             WINDOW_W as f32 - MARGIN,
-            EQ_PREAMP_TRACK_Y - 8.0,
+            EQ_PREAMP_LABEL_Y,
             &format_db(preamp),
             TEXT,
         );
@@ -1589,25 +1519,27 @@ impl Renderer {
         );
         let active_quality = state.active_quality();
         for (index, option) in qualities.iter().enumerate() {
-            let row_y = rect.1 + MENU_PAD + index as f32 * MENU_ROW_H;
+            let cell_x = rect.0 + MENU_PAD + index as f32 * MENU_OPTION_W;
+            let cell_y = rect.1 + MENU_PAD;
             let hovered = matches!(state.hover, Some(UiHit::QualityOption(i)) if i == index);
             let checked = option.id == active_quality.id;
             if checked {
+                fill_rect(pixmap, cell_x, cell_y, MENU_OPTION_W, MENU_OPTION_H, ACCENT);
+            } else if hovered {
                 fill_rect(
                     pixmap,
-                    rect.0 + 2.0,
-                    row_y + 2.0,
-                    rect.2 - 4.0,
-                    MENU_ROW_H - 4.0,
-                    ACCENT,
+                    cell_x,
+                    cell_y,
+                    MENU_OPTION_W,
+                    MENU_OPTION_H,
+                    HOVER_BG,
                 );
-            } else if hovered {
                 stroke_rect(
                     pixmap,
-                    rect.0 + 2.5,
-                    row_y + 2.5,
-                    rect.2 - 5.0,
-                    MENU_ROW_H - 5.0,
+                    cell_x + 0.5,
+                    cell_y + 0.5,
+                    MENU_OPTION_W - 1.0,
+                    MENU_OPTION_H - 1.0,
                     HOVER_BORDER,
                     1.0,
                 );
@@ -1628,69 +1560,11 @@ impl Renderer {
                 pixmap,
                 font,
                 MENU_FONT,
-                rect.0 + 10.0,
-                row_y + 5.0,
+                cell_x + 6.0,
+                cell_y + 3.0,
                 option.label,
                 text_color,
             );
-        }
-    }
-
-    fn draw_preset_menu(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let rect = PRESET_MENU_RECT;
-        fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, BG);
-        stroke_rect(
-            pixmap,
-            rect.0 + 0.5,
-            rect.1 + 0.5,
-            rect.2 - 1.0,
-            rect.3 - 1.0,
-            CONTROL_LINE,
-            1.0,
-        );
-        let settings = state.equalizer.normalized();
-        for (index, preset) in EQ_PRESETS.iter().enumerate() {
-            let Some(cell) = preset_menu_cell(index) else {
-                continue;
-            };
-            let hovered = matches!(state.hover, Some(UiHit::PresetOption(i)) if i == index);
-            let checked = settings.preset == preset.name
-                && settings.gains == preset.gains
-                && (settings.preamp_db - preset.preamp_db).abs() < 0.01;
-            if checked {
-                fill_rect(
-                    pixmap,
-                    cell.0 + 2.0,
-                    cell.1 + 2.0,
-                    cell.2 - 4.0,
-                    cell.3 - 4.0,
-                    ACCENT,
-                );
-            } else if hovered {
-                stroke_rect(
-                    pixmap,
-                    cell.0 + 2.5,
-                    cell.1 + 2.5,
-                    cell.2 - 5.0,
-                    cell.3 - 5.0,
-                    HOVER_BORDER,
-                    1.0,
-                );
-            }
-            let color = if checked {
-                ON_ACCENT
-            } else if hovered {
-                TEXT
-            } else {
-                TEXT_SUB
-            };
-            let font = if checked {
-                &self.fonts.semibold
-            } else {
-                &self.fonts.regular
-            };
-            let text = truncate_text(font, 11.0, preset.name, cell.2 - 18.0);
-            draw_text(pixmap, font, 11.0, cell.0 + 9.0, cell.1 + 5.0, &text, color);
         }
     }
 }
@@ -1725,17 +1599,13 @@ mod tests {
         st.equalizer_open = true;
         assert_eq!(hit_at(250.0, 178.0, &st), Some(UiHit::EqualizerPower));
         assert_eq!(hit_at(330.0, 178.0, &st), Some(UiHit::EqualizerReset));
-        assert_eq!(hit_at(100.0, 214.0, &st), Some(UiHit::PresetMenu));
-        assert_eq!(hit_at(30.0, 280.0, &st), Some(UiHit::EqBand(0)));
-        assert_eq!(hit_at(200.0, 364.0, &st), Some(UiHit::EqPreamp));
-
-        st.preset_menu_open = true;
-        let cell = preset_menu_cell(1).unwrap();
+        let cell = preset_button_rect(1).unwrap();
         assert_eq!(
-            hit_at(cell.0 + 5.0, cell.1 + 5.0, &st),
-            Some(UiHit::PresetOption(1))
+            hit_at(cell.0 + cell.2 / 2.0, cell.1 + cell.3 / 2.0, &st),
+            Some(UiHit::Preset(1))
         );
-        assert_eq!(hit_at(20.0, 380.0, &st), Some(UiHit::DismissMenu));
+        assert_eq!(hit_at(30.0, 330.0, &st), Some(UiHit::EqBand(0)));
+        assert_eq!(hit_at(200.0, 415.0, &st), Some(UiHit::EqPreamp));
     }
 
     #[test]
@@ -1761,12 +1631,18 @@ mod tests {
         st.selected = Some(0);
         st.quality_menu_open = true;
         let rect = quality_menu_rect(2);
+        assert!(rect.1 + rect.3 + MENU_CONTROLS_GAP <= CONTROLS_Y);
+        assert!(rect.1 > META_Y + 12.0);
         assert_eq!(
-            quality_option_at(rect.0 + 10.0, rect.1 + MENU_PAD + 5.0, &st),
+            quality_option_at(rect.0 + MENU_PAD + 10.0, rect.1 + MENU_PAD + 5.0, &st),
             Some(0)
         );
         assert_eq!(
-            quality_option_at(rect.0 + 10.0, rect.1 + MENU_PAD + MENU_ROW_H + 5.0, &st),
+            quality_option_at(
+                rect.0 + MENU_PAD + MENU_OPTION_W + 10.0,
+                rect.1 + MENU_PAD + 5.0,
+                &st
+            ),
             Some(1)
         );
         assert_eq!(hit_at(20.0, 360.0, &st), Some(UiHit::DismissMenu));
@@ -1774,22 +1650,29 @@ mod tests {
 
     #[test]
     fn preset_grid_has_all_presets() {
-        let st = {
-            let mut st = state("320");
-            st.preset_menu_open = true;
-            st
-        };
+        let mut st = state("320");
+        st.equalizer_open = true;
         for index in 0..EQ_PRESETS.len() {
-            let cell = preset_menu_cell(index).unwrap();
+            let cell = preset_button_rect(index).unwrap();
             assert!(cell.0 >= 0.0 && cell.0 + cell.2 <= WINDOW_W as f32);
             assert!(cell.1 >= 0.0 && cell.1 + cell.3 <= WINDOW_H as f32);
+            assert_eq!(preset_at(cell.0 + 4.0, cell.1 + 4.0), Some(index));
             assert_eq!(
-                preset_option_at(cell.0 + 4.0, cell.1 + 4.0, &st),
-                Some(index)
+                hit_at(cell.0 + 4.0, cell.1 + 4.0, &st),
+                Some(UiHit::Preset(index))
             );
         }
-        assert_eq!(preset_option_at(10.0, 10.0, &st), None);
+        assert_eq!(preset_at(10.0, 10.0), None);
         assert!(EQ_PREAMP_HIT.1 + EQ_PREAMP_HIT.3 <= WINDOW_H as f32);
+        assert!(EQ_BAND_HIT_Y + EQ_BAND_HIT_H <= EQ_PREAMP_HIT.1);
+    }
+
+    #[test]
+    fn equalizer_db_formatting_hides_plus_zero() {
+        assert_eq!(format_db(0.0), "0.0");
+        assert_eq!(format_db(-0.01), "0.0");
+        assert_eq!(format_db(7.0), "+7.0");
+        assert_eq!(format_db(-2.0), "-2.0");
     }
 
     #[test]
@@ -1813,19 +1696,24 @@ mod tests {
     }
 
     #[test]
-    fn active_station_has_accent_fill_and_double_outline() {
+    fn station_states_are_visually_distinct() {
         let mut renderer = Renderer::new().unwrap();
         let mut st = state("320");
         st.selected = Some(0);
+        st.hover = Some(UiHit::Station(1));
         let frame = renderer.render(&st).unwrap();
         let pixel = |x: f32, y: f32| {
             let idx = ((y as usize) * WINDOW_W as usize + x as usize) * 4;
             [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]]
         };
-        let rect = station_row_rect(0);
-        assert_eq!(pixel(rect.0 + 200.0, rect.1 + rect.3 / 2.0), ACCENT);
-        assert_eq!(pixel(rect.0 + 0.0, rect.1 + rect.3 / 2.0), ACCENT_OUTER);
-        assert_eq!(pixel(rect.0 + 2.0, rect.1 + rect.3 / 2.0), ACCENT_INNER);
+        let active = station_row_rect(0);
+        let hovered = station_row_rect(1);
+        for x in [active.0, active.0 + 2.0, active.0 + 200.0] {
+            assert_eq!(pixel(x, active.1 + 10.0), ACCENT);
+        }
+        for x in [hovered.0, hovered.0 + 2.0, hovered.0 + 200.0] {
+            assert_eq!(pixel(x, hovered.1 + 10.0), HOVER_BG);
+        }
     }
 
     #[test]

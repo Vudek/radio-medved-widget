@@ -495,11 +495,7 @@ impl App {
                 self.controller.select_quality_index(index);
                 self.request_redraw();
             }
-            Some(UiHit::PresetMenu) => {
-                self.controller.toggle_preset_menu();
-                self.request_redraw();
-            }
-            Some(UiHit::PresetOption(index)) => {
+            Some(UiHit::Preset(index)) => {
                 self.controller.apply_equalizer_preset(index);
                 self.request_redraw();
             }
@@ -686,9 +682,7 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if event.logical_key == Key::Named(NamedKey::Escape) {
-                    if self.controller.state.quality_menu_open
-                        || self.controller.state.preset_menu_open
-                    {
+                    if self.controller.state.quality_menu_open {
                         self.controller.close_menus();
                         self.request_redraw();
                     } else if self.controller.state.equalizer_open {
