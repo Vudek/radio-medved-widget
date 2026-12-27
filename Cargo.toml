@@ -1,6 +1,6 @@
 [package]
 name = "radio-medved-widget"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Standalone Radio Medved / Zoomer Radio tray widget for Windows and Linux with built-in AAC decoding"
 authors = ["Radio Medved Widget contributors"]
