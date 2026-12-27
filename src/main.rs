@@ -7,6 +7,7 @@
 
 mod audio;
 mod controller;
+mod equalizer;
 mod metadata;
 mod model;
 mod platform;
@@ -29,14 +30,16 @@ fn print_help() {
          radio-medved-widget --render-preview <каталог>  сохранить PNG-превью\n  \
          radio-medved-widget --version\n  \
          radio-medved-widget --help\n\n\
-         Управление: клик по названию станции сверху — переключить Medved/Zoomer,\n\
-         круг — плей/пауза, AAC 320/128 — качество вещания, radiomedved.ru —\n\
-         официальный сайт, крестик/Esc — скрыть в трей; иконка в трее:\n\
-         ЛКМ (Windows) — показать/скрыть, ПКМ — меню (включая качество),\n\
-         ЛКМ (Linux AppIndicator) — меню трея.\n\n\
+         Управление: квадратные кнопки Play/Pause, Prev, Next, Mute и ползунок\n\
+         громкости; клик по строке станции — запуск эфира, по статусу\n\
+         «320 kbps • AAC» — выбор качества; вкладка «Эквалайзер» — 10-полосный\n\
+         эквалайзер, пресеты, предусилитель, включение и сброс; крестик/Esc —\n\
+         скрыть в трей (Esc также закрывает меню и вкладку эквалайзера).\n\
+         Иконка в трее: ЛКМ (Windows) — показать/скрыть, ПКМ — меню\n\
+         (включая качество), ЛКМ (Linux AppIndicator) — меню трея.\n\n\
          Клавиши окна: Пробел — плей/пауза, M — mute, ←/→ — станции,\n\
-         1/2 — станция, ↑/↓ — громкость, Q — качество, Esc — скрыть окно\n\
-         (Linux: Ctrl+Q — выход).",
+         1/2 — станция, ↑/↓ — громкость, Q — качество, Esc — закрыть меню/\n\
+         эквалайзер или скрыть окно (Linux: Ctrl+Q — выход).",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -87,6 +90,14 @@ fn render_previews(dir: &str) -> Result<(), String> {
     quality.hover = Some(model::UiHit::QualityOption(1));
     let mut hover = playing(false);
     hover.hover = Some(model::UiHit::Station(1));
+    let mut equalizer_view = playing(false);
+    equalizer_view.equalizer = equalizer::EqualizerSettings::preset("Bass Boost");
+    equalizer_view.equalizer_open = true;
+    let mut equalizer_preset = playing(false);
+    equalizer_preset.equalizer = equalizer::EqualizerSettings::preset("Bass Boost");
+    equalizer_preset.equalizer_open = true;
+    equalizer_preset.preset_menu_open = true;
+    equalizer_preset.hover = Some(model::UiHit::PresetOption(4));
 
     let mut renderer = ui::Renderer::new()?;
     let previews = [
@@ -96,6 +107,8 @@ fn render_previews(dir: &str) -> Result<(), String> {
         ("desktop-paused.png", &paused),
         ("desktop-volume.png", &volume),
         ("desktop-quality.png", &quality),
+        ("desktop-equalizer.png", &equalizer_view),
+        ("desktop-equalizer-preset.png", &equalizer_preset),
     ];
     for (name, state) in previews {
         let png = renderer.render_png(state)?;

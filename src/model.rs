@@ -7,9 +7,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-/// Compact horizontal desktop window.
+use crate::equalizer::EqualizerSettings;
+
+/// Compact vertical desktop window.
 pub const WINDOW_W: u16 = 360;
-pub const WINDOW_H: u16 = 280;
+pub const WINDOW_H: u16 = 384;
 pub const VOLUME_MAX: u32 = 100;
 pub const API_NOW_PLAYING: &str = "https://www.radiomedved.ru/api/now-playing?channel=";
 pub const WEB_BASE: &str = "https://www.radiomedved.ru";
@@ -166,10 +168,24 @@ pub enum UiHit {
     NextStation,
     Quality,
     QualityOption(usize),
+    PresetMenu,
+    PresetOption(usize),
+    StationsTab,
+    EqualizerTab,
+    EqualizerPower,
+    EqualizerReset,
+    EqBand(usize),
+    EqPreamp,
     DismissMenu,
     Close,
     VolumeMute,
     VolumeSlider,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EqDrag {
+    Band(usize),
+    Preamp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +326,10 @@ pub struct AppState {
     pub dragging_volume: bool,
     pub quality_id: String,
     pub quality_menu_open: bool,
+    pub equalizer: EqualizerSettings,
+    pub equalizer_open: bool,
+    pub preset_menu_open: bool,
+    pub eq_drag: Option<EqDrag>,
     pub hover: Option<UiHit>,
     pub error: Option<String>,
 }
@@ -330,6 +350,10 @@ impl AppState {
             dragging_volume: false,
             quality_id: quality_id.trim().to_string(),
             quality_menu_open: false,
+            equalizer: EqualizerSettings::default(),
+            equalizer_open: false,
+            preset_menu_open: false,
+            eq_drag: None,
             hover: None,
             error: None,
         }
@@ -473,6 +497,8 @@ pub struct Config {
     pub muted: bool,
     #[serde(default = "default_quality")]
     pub quality: String,
+    #[serde(default)]
+    pub equalizer: EqualizerSettings,
 }
 
 fn default_volume() -> u32 {
@@ -489,6 +515,7 @@ impl Default for Config {
             volume: 100,
             muted: false,
             quality: "320".to_string(),
+            equalizer: EqualizerSettings::default(),
         }
     }
 }
@@ -510,6 +537,7 @@ impl Config {
                 if config.quality.trim().is_empty() {
                     config.quality = default_quality();
                 }
+                config.equalizer = config.equalizer.normalized();
                 config
             })
             .unwrap_or_default()
@@ -573,6 +601,27 @@ mod tests {
         assert_eq!(paused.playback, Playback::Paused);
         assert_eq!(paused.title, "Title");
         assert_eq!(paused.artist, STATIONS[1].name);
+    }
+
+    #[test]
+    fn config_reads_legacy_and_equalizer_settings() {
+        let legacy: Config =
+            serde_json::from_str(r#"{"volume":42,"muted":true,"quality":"128"}"#).unwrap();
+        assert_eq!(legacy.volume, 42);
+        assert!(legacy.muted);
+        assert_eq!(legacy.quality, "128");
+        assert_eq!(legacy.equalizer, EqualizerSettings::default());
+
+        let saved: Config = serde_json::from_str(
+            r#"{"volume":80,"muted":false,"quality":"320","equalizer":{"enabled":true,"gains":[7.0,6.0,4.5],"preamp_db":-2.0,"preset":"Bass Boost"}}"#,
+        )
+        .unwrap();
+        assert!(saved.equalizer.enabled);
+        let normalized = saved.equalizer.normalized();
+        assert_eq!(normalized.gains.len(), 10);
+        assert_eq!(normalized.gains[2], 4.5);
+        assert_eq!(normalized.preamp_db, -2.0);
+        assert_eq!(normalized.preset, "Bass Boost");
     }
 
     #[test]
