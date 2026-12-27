@@ -21,20 +21,23 @@
 ## Desktop-виджет (Windows / Linux)
 
 Превью получены командой `radio-medved-widget --render-preview <каталог>` из
-того же `Renderer`, что рисует окно 360×130; метаданные и обложка взяты из
-эфира Radio Medved на момент генерации.
+того же `Renderer`, что рисует вертикальное окно 360×280 в стиле Windows 10
+Fluent / Flat (без скруглений, теней и градиентов); метаданные взяты из эфира
+Radio Medved на момент генерации.
 
-| Основной вид | Пауза |
-|:---:|:---:|
-| <img src="images/desktop-main.png" width="360" alt="Desktop-виджет: воспроизведение"> | <img src="images/desktop-paused.png" width="360" alt="Desktop-виджет: пауза"> |
-| **Громкость по наведению** | **Выбор качества вещания** |
-| <img src="images/desktop-volume.png" width="360" alt="Desktop-виджет: ползунок громкости"> | <img src="images/desktop-quality.png" width="360" alt="Desktop-виджет: меню качества"> |
-| **Эфир остановлен** | |
-| <img src="images/desktop-idle.png" width="360" alt="Desktop-виджет: эфир остановлен"> | |
+| Основной вид | Наведение на станцию | Пауза |
+|:---:|:---:|:---:|
+| <img src="images/desktop-main.png" width="260" alt="Desktop-виджет: воспроизведение"> | <img src="images/desktop-hover.png" width="260" alt="Desktop-виджет: наведение на станцию"> | <img src="images/desktop-paused.png" width="260" alt="Desktop-виджет: пауза"> |
+| **Громкость** | **Выбор качества вещания** | **Эфир остановлен** |
+| <img src="images/desktop-volume.png" width="260" alt="Desktop-виджет: ползунок громкости"> | <img src="images/desktop-quality.png" width="260" alt="Desktop-виджет: меню качества"> | <img src="images/desktop-idle.png" width="260" alt="Desktop-виджет: эфир остановлен"> |
 
-Возможности окна: клик по станции, круглая кнопка play/pause, popover качества
-с галочкой, выезжающая панель громкости с тенью, горячие клавиши (`Space`,
-`M`, `↑`/`↓`, `1`/`2`, `Q`, `Esc`) и меню в системном трее.
+Возможности окна: крупный заголовок Light (300), строка метаданных с
+исполнителем и статусом `320 kbps • AAC`, квадратные кнопки Play/Pause,
+Prev, Next, Mute, тонкий ползунок громкости 2 px с квадратным бегунком,
+разделитель 1 px, список станций (обычная строка, hover-рамка 1 px, активная
+строка с оранжевой заливкой и двойным контуром), плоское меню качества,
+сезонный логотип 24×24 в правом верхнем углу, горячие клавиши (`Space`, `M`,
+`←/→`, `↑/↓`, `1/2`, `Q`, `Esc`) и меню в системном трее.
 
 ## Android
 
@@ -87,7 +90,8 @@ SwiftUI и токены из `ios/DESIGN.md`, а не снимки с устро
 ## Как обновить галерею
 
 - **Desktop:** `cargo run --locked -- --render-preview docs/images` (перезапишет
-  `desktop-*.png`; текущие дата и эфир влияют на сезонный логотип и обложку).
+  `desktop-*.png`; текущие дата и эфир влияют на сезонный логотип, трек и
+  исполнителя).
 - **Android:** собрать `./gradlew assembleDebug`, установить APK в эмулятор,
   сделать `adb exec-out screencap -p > файл.png`; в репозитории изображения
   уменьшены до ширины 720 px.

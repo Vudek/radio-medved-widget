@@ -34,8 +34,9 @@ fn print_help() {
          официальный сайт, крестик/Esc — скрыть в трей; иконка в трее:\n\
          ЛКМ (Windows) — показать/скрыть, ПКМ — меню (включая качество),\n\
          ЛКМ (Linux AppIndicator) — меню трея.\n\n\
-         Клавиши окна: Пробел — плей/пауза, M — mute, ↑/↓ — громкость,\n\
-         1/2 — станция, Q — качество, Esc — скрыть окно (Linux: Ctrl+Q — выход).",
+         Клавиши окна: Пробел — плей/пауза, M — mute, ←/→ — станции,\n\
+         1/2 — станция, ↑/↓ — громкость, Q — качество, Esc — скрыть окно\n\
+         (Linux: Ctrl+Q — выход).",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -79,17 +80,19 @@ fn render_previews(dir: &str) -> Result<(), String> {
     let main = playing(false);
     let paused = playing(true);
     let mut volume = playing(false);
-    volume.volume_open = true;
-    volume.volume_anim = 1.0;
+    volume.volume = 35;
     volume.hover = Some(model::UiHit::VolumeSlider);
     let mut quality = playing(false);
     quality.quality_menu_open = true;
     quality.hover = Some(model::UiHit::QualityOption(1));
+    let mut hover = playing(false);
+    hover.hover = Some(model::UiHit::Station(1));
 
     let mut renderer = ui::Renderer::new()?;
     let previews = [
         ("desktop-idle.png", &idle),
         ("desktop-main.png", &main),
+        ("desktop-hover.png", &hover),
         ("desktop-paused.png", &paused),
         ("desktop-volume.png", &volume),
         ("desktop-quality.png", &quality),

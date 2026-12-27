@@ -1,9 +1,10 @@
 //! Window layout, hit testing, vector drawing and rasterization using
 //! `tiny-skia` and embedded Noto Sans fonts.
 //!
-//! The widget is intentionally compact (360 × 130 logical pixels). Geometry
-//! constants below are shared by hit testing, rendering and docs previews so
-//! the clickable areas always match what the user sees.
+//! Desktop UI follows a strict Windows 10 Fluent / flat specification:
+//! one-column vertical widget, square corners, no shadows or gradients,
+//! 1 px dividers and outlines, a thin volume slider and a compact station
+//! list with normal / hover / active states.
 
 use ab_glyph::{point as ag_point, Font, FontVec, PxScale, ScaleFont};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
@@ -14,83 +15,82 @@ use crate::model::{is_new_year_event, AppState, UiHit, STATIONS, VOLUME_MAX, WIN
 // Layout
 // ---------------------------------------------------------------------------
 
-const MARGIN: f32 = 10.0;
-const HEADER_Y: f32 = 4.0;
-const HEADER_FONT: f32 = 13.0;
-const HEADER_DIVIDER_Y: f32 = 29.0;
+const MARGIN: f32 = 16.0;
 
-const STATION0_HIT: (f32, f32, f32, f32) = (5.0, 0.0, 103.0, 26.0);
-const STATION1_HIT: (f32, f32, f32, f32) = (110.0, 0.0, 116.0, 26.0);
-const WEBSITE_HIT: (f32, f32, f32, f32) = (236.0, 0.0, 90.0, 26.0);
-const CLOSE_HIT: (f32, f32, f32, f32) = (328.0, 0.0, 28.0, 26.0);
+const TITLE_Y: f32 = 12.0;
+const TITLE_SIZE: f32 = 28.0;
+const META_Y: f32 = 54.0;
+const META_SIZE: f32 = 13.0;
 
-const COVER_X: f32 = 10.0;
-const COVER_Y: f32 = 31.0;
-const COVER_SIZE: f32 = 82.0;
+const CONTROLS_Y: f32 = 84.0;
+const BUTTON_SIZE: f32 = 34.0;
+const BUTTON_GAP: f32 = 4.0;
+const BUTTON_STEP: f32 = BUTTON_SIZE + BUTTON_GAP;
+const PLAY_HIT: (f32, f32, f32, f32) =
+    (MARGIN, CONTROLS_Y, BUTTON_SIZE, BUTTON_SIZE);
+const PREV_HIT: (f32, f32, f32, f32) =
+    (MARGIN + BUTTON_STEP, CONTROLS_Y, BUTTON_SIZE, BUTTON_SIZE);
+const NEXT_HIT: (f32, f32, f32, f32) =
+    (MARGIN + 2.0 * BUTTON_STEP, CONTROLS_Y, BUTTON_SIZE, BUTTON_SIZE);
+const MUTE_HIT: (f32, f32, f32, f32) =
+    (MARGIN + 3.0 * BUTTON_STEP, CONTROLS_Y, BUTTON_SIZE, BUTTON_SIZE);
 
-const TEXT_X: f32 = 104.0;
-const AUTHOR_Y: f32 = 31.0;
-const AUTHOR_SIZE: f32 = 17.0;
-const TITLE_Y: f32 = 72.0;
-const TITLE_SIZE: f32 = 14.0;
+const VOLUME_TRACK_LEFT: f32 = 178.0;
+const VOLUME_TRACK_RIGHT: f32 = 344.0;
+const VOLUME_TRACK_Y: f32 = 100.0;
+const VOLUME_TRACK_H: f32 = 2.0;
+const VOLUME_THUMB_SIZE: f32 = 10.0;
+const VOLUME_SLIDER_HIT: (f32, f32, f32, f32) = (174.0, 80.0, 174.0, 42.0);
 
-const PLAY_CX: f32 = 311.0;
-const PLAY_CY: f32 = 67.0;
-const PLAY_R: f32 = 26.0;
-const TEXT_MAX_W: f32 = PLAY_CX - PLAY_R - TEXT_X - 8.0;
-
-const QUALITY_RIGHT: f32 = 350.0;
-const QUALITY_Y: f32 = 103.0;
-const QUALITY_FONT: f32 = 11.0;
-const QUALITY_HIT: (f32, f32, f32, f32) = (268.0, 97.0, 88.0, 30.0);
-
-const VOLUME_ICON_CX: f32 = 248.0;
-const VOLUME_ICON_CY: f32 = 111.0;
-const VOLUME_ICON_HIT: (f32, f32, f32, f32) = (232.0, 95.0, 32.0, 32.0);
-const VOLUME_PANEL_X: f32 = 136.0;
-const VOLUME_PANEL_RIGHT: f32 = 232.0;
-const VOLUME_PANEL_Y: f32 = 98.0;
-const VOLUME_PANEL_H: f32 = 26.0;
-const VOLUME_PANEL_W: f32 = VOLUME_PANEL_RIGHT - VOLUME_PANEL_X;
-const VOLUME_TRACK_LEFT: f32 = 146.0;
-const VOLUME_TRACK_RIGHT: f32 = 222.0;
-const VOLUME_SLIDER_HIT: (f32, f32, f32, f32) = (
-    VOLUME_PANEL_X,
-    VOLUME_PANEL_Y,
-    VOLUME_PANEL_W,
-    VOLUME_PANEL_H,
-);
-
-const MENU_ROW_H: f32 = 24.0;
+const QUALITY_HIT: (f32, f32, f32, f32) = (196.0, 50.0, 148.0, 24.0);
+const QUALITY_RIGHT: f32 = WINDOW_W as f32 - MARGIN;
+const MENU_W: f32 = 124.0;
+const MENU_ROW_H: f32 = 26.0;
 const MENU_PAD: f32 = 4.0;
-const MENU_W: f32 = 104.0;
+const MENU_FONT: f32 = 12.0;
+
+const CLOSE_HIT: (f32, f32, f32, f32) = (316.0, 8.0, 28.0, 28.0);
+const SEASONAL_LOGO_RECT: (f32, f32, f32, f32) = (288.0, 10.0, 24.0, 24.0);
+
+const DIVIDER_Y: f32 = 130.0;
+const LIST_HEADER_Y: f32 = 140.0;
+const PREV_CHEVRON_HIT: (f32, f32, f32, f32) = (290.0, 134.0, 26.0, 28.0);
+const NEXT_CHEVRON_HIT: (f32, f32, f32, f32) = (318.0, 134.0, 26.0, 28.0);
+
+const ROW_X: f32 = 8.0;
+const ROW_W: f32 = WINDOW_W as f32 - ROW_X * 2.0;
+const ROW_H: f32 = 44.0;
+const ROW_GAP: f32 = 4.0;
+const ROW_TOP: f32 = 168.0;
 
 // ---------------------------------------------------------------------------
-// Design tokens (checked against WCAG 2.1 on the #121212 surface)
+// Design tokens (WCAG 2.1 checked; flat, no gradients or shadows)
 // ---------------------------------------------------------------------------
 
-const BG: [u8; 4] = [18, 18, 18, 255]; // #121212
-const SURFACE: [u8; 4] = [31, 31, 34, 255]; // menus, tiles
-const BORDER: [u8; 4] = [255, 255, 255, 30];
-const BORDER_STRONG: [u8; 4] = [255, 255, 255, 56];
-const WHITE: [u8; 4] = [245, 245, 247, 255];
-const MUTED: [u8; 4] = [184, 184, 191, 255];
-const DIM: [u8; 4] = [132, 132, 140, 255];
-const AMBER: [u8; 4] = [255, 177, 102, 255];
-const ORANGE: [u8; 4] = [255, 138, 0, 255];
-const ON_ACCENT: [u8; 4] = [18, 18, 18, 255];
-const HOVER: [u8; 4] = [255, 255, 255, 22];
-const ORANGE_TINT: [u8; 4] = [255, 138, 0, 34];
-const CONTROL_BG: [u8; 4] = [255, 255, 255, 34];
+const BG: [u8; 4] = [28, 28, 28, 255]; // #1C1C1C
+const TEXT: [u8; 4] = [245, 245, 247, 255]; // #F5F5F7
+const TEXT_SUB: [u8; 4] = [184, 184, 191, 255]; // #B8B8BF
+const TEXT_MUTED: [u8; 4] = [154, 154, 162, 255]; // #9A9AA2
+const TEXT_UNAVAILABLE: [u8; 4] = [138, 138, 144, 255]; // #8A8A90
+const ACCENT: [u8; 4] = [255, 138, 0, 255]; // #FF8A00
+const ON_ACCENT: [u8; 4] = [20, 20, 20, 255]; // #141414
+const ACCENT_META: [u8; 4] = [58, 28, 0, 255]; // #3A1C00
+const ACCENT_OUTER: [u8; 4] = [255, 180, 84, 255]; // #FFB454
+const ACCENT_INNER: [u8; 4] = [20, 20, 20, 255]; // #141414
+const AMBER: [u8; 4] = [255, 177, 102, 255]; // #FFB166
+const CONTROL_LINE: [u8; 4] = [138, 138, 142, 255]; // #8A8A8E
+const DIVIDER: [u8; 4] = [58, 58, 58, 255]; // #3A3A3A
+const TRACK: [u8; 4] = [112, 112, 118, 255]; // #707076
+const HOVER_BORDER: [u8; 4] = [200, 200, 206, 255]; // #C8C8CE
 
 // ---------------------------------------------------------------------------
 // Fonts
 // ---------------------------------------------------------------------------
 
 pub struct Fonts {
+    light: FontVec,
     regular: FontVec,
-    medium: FontVec,
-    bold: FontVec,
+    semibold: FontVec,
 }
 
 impl Fonts {
@@ -100,83 +100,53 @@ impl Fonts {
 
     pub fn embedded() -> Result<Self, String> {
         Ok(Self {
-            regular: Self::load(include_bytes!("../assets/fonts/NotoSans-Regular.ttf"), "regular")?,
-            medium: Self::load(include_bytes!("../assets/fonts/NotoSans-Medium.ttf"), "medium")?,
-            bold: Self::load(include_bytes!("../assets/fonts/NotoSans-Bold.ttf"), "bold")?,
+            light: Self::load(include_bytes!("../assets/fonts/NotoSans-Light.ttf"), "light")?,
+            regular: Self::load(
+                include_bytes!("../assets/fonts/NotoSans-Regular.ttf"),
+                "regular",
+            )?,
+            semibold: Self::load(
+                include_bytes!("../assets/fonts/NotoSans-SemiBold.ttf"),
+                "semibold",
+            )?,
         })
     }
 }
 
 // ---------------------------------------------------------------------------
-// Drawing primitives
+// Flat drawing primitives (no rounded corners)
 // ---------------------------------------------------------------------------
 
 fn rgba(c: [u8; 4]) -> Color {
     Color::from_rgba8(c[0], c[1], c[2], c[3])
 }
 
-fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
-    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w, h) else {
+        return;
+    };
+    let mut paint = Paint::default();
+    paint.set_color(rgba(color));
+    paint.anti_alias = false;
+    pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+}
+
+fn stroke_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: [u8; 4], width: f32) {
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
     let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.quad_to(x + w, y, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.quad_to(x + w, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.quad_to(x, y + h, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.quad_to(x, y, x + r, y);
+    pb.move_to(x, y);
+    pb.line_to(x + w, y);
+    pb.line_to(x + w, y + h);
+    pb.line_to(x, y + h);
     pb.close();
-    pb.finish()
-}
-
-fn fill_rounded_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
-    if w <= 0.0 || h <= 0.0 {
-        return;
+    if let Some(path) = pb.finish() {
+        stroke_path(pixmap, &path, rgba(color), width);
     }
-    let Some(path) = rounded_rect_path(x, y, w, h, r) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    pixmap.fill_path(
-        &path,
-        &paint,
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn stroke_rounded_rect(
-    pixmap: &mut Pixmap,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    r: f32,
-    color: Color,
-    width: f32,
-) {
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    let Some(path) = rounded_rect_path(x, y, w, h, r) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    let stroke = Stroke {
-        width,
-        line_cap: tiny_skia::LineCap::Round,
-        line_join: tiny_skia::LineJoin::Round,
-        ..Stroke::default()
-    };
-    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
 fn stroke_path(pixmap: &mut Pixmap, path: &tiny_skia::Path, color: Color, width: f32) {
@@ -185,49 +155,14 @@ fn stroke_path(pixmap: &mut Pixmap, path: &tiny_skia::Path, color: Color, width:
     paint.anti_alias = true;
     let stroke = Stroke {
         width,
-        line_cap: tiny_skia::LineCap::Round,
-        line_join: tiny_skia::LineJoin::Round,
+        line_cap: tiny_skia::LineCap::Butt,
+        line_join: tiny_skia::LineJoin::Miter,
         ..Stroke::default()
     };
     pixmap.stroke_path(path, &paint, &stroke, Transform::identity(), None);
 }
 
-fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color) {
-    let mut pb = PathBuilder::new();
-    pb.push_circle(cx, cy, r);
-    let Some(path) = pb.finish() else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    pixmap.fill_path(
-        &path,
-        &paint,
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
-}
-
-fn stroke_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, color: Color, width: f32) {
-    let mut pb = PathBuilder::new();
-    pb.push_circle(cx, cy, r);
-    let Some(path) = pb.finish() else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    let stroke = Stroke {
-        width,
-        line_cap: tiny_skia::LineCap::Round,
-        ..Stroke::default()
-    };
-    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-}
-
-fn fill_polygon(pixmap: &mut Pixmap, points: &[(f32, f32)], color: Color) {
+fn fill_polygon(pixmap: &mut Pixmap, points: &[(f32, f32)], color: [u8; 4]) {
     let Some(&(fx, fy)) = points.first() else {
         return;
     };
@@ -241,7 +176,7 @@ fn fill_polygon(pixmap: &mut Pixmap, points: &[(f32, f32)], color: Color) {
         return;
     };
     let mut paint = Paint::default();
-    paint.set_color(color);
+    paint.set_color(rgba(color));
     paint.anti_alias = true;
     pixmap.fill_path(
         &path,
@@ -250,6 +185,15 @@ fn fill_polygon(pixmap: &mut Pixmap, points: &[(f32, f32)], color: Color) {
         Transform::identity(),
         None,
     );
+}
+
+fn stroke_line(pixmap: &mut Pixmap, x1: f32, y1: f32, x2: f32, y2: f32, color: [u8; 4], width: f32) {
+    let mut pb = PathBuilder::new();
+    pb.move_to(x1, y1);
+    pb.line_to(x2, y2);
+    if let Some(path) = pb.finish() {
+        stroke_path(pixmap, &path, rgba(color), width);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -272,6 +216,9 @@ fn text_width(font: &FontVec, size: f32, text: &str) -> f32 {
 }
 
 fn truncate_text(font: &FontVec, size: f32, text: &str, max_width: f32) -> String {
+    if max_width <= 0.0 {
+        return String::new();
+    }
     if text_width(font, size, text) <= max_width {
         return text.to_string();
     }
@@ -343,19 +290,6 @@ fn draw_text(
     }
 }
 
-fn draw_text_center(
-    pixmap: &mut Pixmap,
-    font: &FontVec,
-    size: f32,
-    center_x: f32,
-    y_top: f32,
-    text: &str,
-    color: [u8; 4],
-) {
-    let w = text_width(font, size, text);
-    draw_text(pixmap, font, size, center_x - w / 2.0, y_top, text, color);
-}
-
 fn draw_text_right(
     pixmap: &mut Pixmap,
     font: &FontVec,
@@ -377,10 +311,15 @@ fn in_rect(x: f32, y: f32, rect: (f32, f32, f32, f32)) -> bool {
     x >= rect.0 && x < rect.0 + rect.2 && y >= rect.1 && y < rect.1 + rect.3
 }
 
+fn station_row_rect(index: usize) -> (f32, f32, f32, f32) {
+    let y = ROW_TOP + index as f32 * (ROW_H + ROW_GAP);
+    (ROW_X, y, ROW_W, ROW_H)
+}
+
 fn quality_menu_rect(count: usize) -> (f32, f32, f32, f32) {
     let h = count as f32 * MENU_ROW_H + MENU_PAD * 2.0;
     let x = WINDOW_W as f32 - MARGIN - MENU_W;
-    let y = QUALITY_HIT.1 - 3.0 - h;
+    let y = META_Y + 18.0;
     (x, y, MENU_W, h)
 }
 
@@ -421,100 +360,129 @@ pub fn hit_at(window_x: f32, window_y: f32, state: &AppState) -> Option<UiHit> {
     if in_rect(window_x, window_y, CLOSE_HIT) {
         return Some(UiHit::Close);
     }
-    if in_rect(window_x, window_y, WEBSITE_HIT) {
-        return Some(UiHit::Website);
-    }
-    if in_rect(window_x, window_y, STATION0_HIT) {
-        return Some(UiHit::Station(0));
-    }
-    if in_rect(window_x, window_y, STATION1_HIT) {
-        return Some(UiHit::Station(1));
-    }
-    let dx = window_x - PLAY_CX;
-    let dy = window_y - PLAY_CY;
-    if (dx * dx + dy * dy).sqrt() <= PLAY_R + 4.0 {
+    if in_rect(window_x, window_y, PLAY_HIT) {
         return Some(UiHit::PlayPause);
+    }
+    if in_rect(window_x, window_y, PREV_HIT)
+        || in_rect(window_x, window_y, PREV_CHEVRON_HIT)
+    {
+        return Some(UiHit::PrevStation);
+    }
+    if in_rect(window_x, window_y, NEXT_HIT)
+        || in_rect(window_x, window_y, NEXT_CHEVRON_HIT)
+    {
+        return Some(UiHit::NextStation);
+    }
+    if in_rect(window_x, window_y, MUTE_HIT) {
+        return Some(UiHit::VolumeMute);
     }
     if in_rect(window_x, window_y, QUALITY_HIT) {
         return Some(UiHit::Quality);
     }
-    if in_rect(window_x, window_y, VOLUME_ICON_HIT) {
-        return Some(UiHit::VolumeMute);
-    }
-    if state.volume_open && in_rect(window_x, window_y, VOLUME_SLIDER_HIT) {
+    if in_rect(window_x, window_y, VOLUME_SLIDER_HIT) {
         return Some(UiHit::VolumeSlider);
+    }
+    for index in 0..STATIONS.len() {
+        if in_rect(window_x, window_y, station_row_rect(index)) {
+            return Some(UiHit::Station(index));
+        }
     }
     None
 }
 
 // ---------------------------------------------------------------------------
-// Icons
+// Flat vector icons
 // ---------------------------------------------------------------------------
 
-fn draw_volume_icon(pixmap: &mut Pixmap, cx: f32, cy: f32, muted: bool, color: [u8; 4]) {
-    let ink = rgba(color);
+fn draw_square_button(
+    pixmap: &mut Pixmap,
+    rect: (f32, f32, f32, f32),
+    filled: bool,
+    border_color: [u8; 4],
+) {
+    if filled {
+        fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, ACCENT);
+    }
+    stroke_rect(
+        pixmap,
+        rect.0 + 0.5,
+        rect.1 + 0.5,
+        rect.2 - 1.0,
+        rect.3 - 1.0,
+        border_color,
+        1.0,
+    );
+}
+
+fn draw_play_icon(pixmap: &mut Pixmap, cx: f32, cy: f32, color: [u8; 4]) {
     fill_polygon(
         pixmap,
         &[
-            (cx - 11.0, cy - 4.0),
-            (cx - 6.0, cy - 4.0),
-            (cx, cy - 9.0),
-            (cx, cy + 9.0),
-            (cx - 6.0, cy + 4.0),
-            (cx - 11.0, cy + 4.0),
+            (cx - 4.5, cy - 7.0),
+            (cx - 4.5, cy + 7.0),
+            (cx + 7.5, cy),
         ],
-        ink,
+        color,
+    );
+}
+
+fn draw_pause_icon(pixmap: &mut Pixmap, cx: f32, cy: f32, color: [u8; 4]) {
+    fill_rect(pixmap, cx - 6.0, cy - 7.0, 4.0, 14.0, color);
+    fill_rect(pixmap, cx + 2.0, cy - 7.0, 4.0, 14.0, color);
+}
+
+fn draw_skip_icon(pixmap: &mut Pixmap, cx: f32, cy: f32, forward: bool, color: [u8; 4]) {
+    let dir = if forward { 1.0 } else { -1.0 };
+    fill_polygon(
+        pixmap,
+        &[
+            (cx - 6.0 * dir, cy - 6.5),
+            (cx - 6.0 * dir, cy + 6.5),
+            (cx + 4.5 * dir, cy),
+        ],
+        color,
+    );
+    let bar_x = if forward {
+        cx + 6.0
+    } else {
+        cx - 8.0
+    };
+    fill_rect(pixmap, bar_x, cy - 6.5, 2.0, 13.0, color);
+}
+
+fn draw_mute_icon(pixmap: &mut Pixmap, cx: f32, cy: f32, muted: bool, color: [u8; 4]) {
+    fill_polygon(
+        pixmap,
+        &[
+            (cx - 9.0, cy - 3.5),
+            (cx - 5.0, cy - 3.5),
+            (cx - 0.5, cy - 7.5),
+            (cx - 0.5, cy + 7.5),
+            (cx - 5.0, cy + 3.5),
+            (cx - 9.0, cy + 3.5),
+        ],
+        color,
     );
     if muted {
-        let mut pb = PathBuilder::new();
-        pb.move_to(cx + 5.0, cy - 4.5);
-        pb.line_to(cx + 13.0, cy + 4.5);
-        pb.move_to(cx + 13.0, cy - 4.5);
-        pb.line_to(cx + 5.0, cy + 4.5);
-        if let Some(path) = pb.finish() {
-            stroke_path(pixmap, &path, ink, 1.8);
-        }
+        stroke_line(pixmap, cx + 3.0, cy - 4.0, cx + 9.5, cy + 4.0, color, 1.6);
+        stroke_line(pixmap, cx + 9.5, cy - 4.0, cx + 3.0, cy + 4.0, color, 1.6);
     } else {
-        let mut pb = PathBuilder::new();
-        pb.move_to(cx + 4.5, cy - 4.0);
-        pb.quad_to(cx + 8.0, cy, cx + 4.5, cy + 4.0);
-        if let Some(path) = pb.finish() {
-            stroke_path(pixmap, &path, ink, 1.5);
-        }
-        let mut pb = PathBuilder::new();
-        pb.move_to(cx + 7.5, cy - 7.0);
-        pb.quad_to(cx + 13.0, cy, cx + 7.5, cy + 7.0);
-        if let Some(path) = pb.finish() {
-            stroke_path(pixmap, &path, ink, 1.5);
-        }
+        stroke_line(pixmap, cx + 3.0, cy - 4.0, cx + 5.5, cy, color, 1.4);
+        stroke_line(pixmap, cx + 5.5, cy, cx + 3.0, cy + 4.0, color, 1.4);
+        stroke_line(pixmap, cx + 6.0, cy - 6.5, cx + 10.0, cy, color, 1.4);
+        stroke_line(pixmap, cx + 10.0, cy, cx + 6.0, cy + 6.5, color, 1.4);
     }
 }
 
-fn draw_check(pixmap: &mut Pixmap, x: f32, y: f32, color: [u8; 4]) {
+fn draw_chevron(pixmap: &mut Pixmap, cx: f32, cy: f32, point_left: bool, color: [u8; 4]) {
+    let dir = if point_left { -1.0 } else { 1.0 };
     let mut pb = PathBuilder::new();
-    pb.move_to(x, y + 4.5);
-    pb.line_to(x + 3.4, y + 7.8);
-    pb.line_to(x + 9.0, y + 1.4);
+    pb.move_to(cx - 3.5 * dir, cy - 5.0);
+    pb.line_to(cx + 3.5 * dir, cy);
+    pb.line_to(cx - 3.5 * dir, cy + 5.0);
     if let Some(path) = pb.finish() {
-        stroke_path(pixmap, &path, rgba(color), 1.8);
+        stroke_path(pixmap, &path, rgba(color), 1.0);
     }
-}
-
-fn draw_placeholder_cover(pixmap: &mut Pixmap, x: f32, y: f32, size: f32) {
-    fill_rounded_rect(pixmap, x, y, size, size, 5.0, rgba(SURFACE));
-    let ink = rgba(MUTED);
-    fill_circle(pixmap, x + 31.0, y + 56.0, 8.0, ink);
-    fill_rounded_rect(pixmap, x + 37.0, y + 23.0, 4.0, 35.0, 1.5, ink);
-    fill_polygon(
-        pixmap,
-        &[
-            (x + 37.0, y + 23.0),
-            (x + 59.0, y + 29.0),
-            (x + 59.0, y + 37.0),
-            (x + 41.0, y + 32.0),
-        ],
-        ink,
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -523,7 +491,6 @@ fn draw_placeholder_cover(pixmap: &mut Pixmap, x: f32, y: f32, size: f32) {
 
 pub struct Renderer {
     fonts: Fonts,
-    cover_cache: (u64, Option<Pixmap>),
     seasonal_logo: Option<Pixmap>,
 }
 
@@ -531,22 +498,8 @@ impl Renderer {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
             fonts: Fonts::embedded()?,
-            cover_cache: (u64::MAX, None),
             seasonal_logo: Pixmap::decode_png(include_bytes!("../assets/radio/logo-newyear.png")).ok(),
         })
-    }
-
-    fn update_cover(&mut self, state: &AppState) {
-        if self.cover_cache.0 == state.cover_version {
-            return;
-        }
-        self.cover_cache = (
-            state.cover_version,
-            state
-                .cover_png
-                .as_deref()
-                .and_then(|bytes| Pixmap::decode_png(bytes).ok()),
-        );
     }
 
     /// Renders one frame as RGBA pixels (row-major, 4 bytes per pixel).
@@ -562,16 +515,12 @@ impl Renderer {
     }
 
     fn render_pixmap(&mut self, state: &AppState) -> Result<Pixmap, String> {
-        self.update_cover(state);
         let mut pixmap = Pixmap::new(WINDOW_W as u32, WINDOW_H as u32)
             .ok_or_else(|| "pixmap allocation failed".to_string())?;
         self.draw_window_chrome(&mut pixmap);
-        self.draw_header(&mut pixmap, state);
-        self.draw_cover(&mut pixmap, state);
-        self.draw_track_info(&mut pixmap, state);
-        self.draw_play_button(&mut pixmap, state);
-        self.draw_volume_control(&mut pixmap, state);
-        self.draw_quality_control(&mut pixmap, state);
+        self.draw_now_playing(&mut pixmap, state);
+        self.draw_controls(&mut pixmap, state);
+        self.draw_station_list(&mut pixmap, state);
         if state.quality_menu_open {
             self.draw_quality_menu(&mut pixmap, state);
         }
@@ -579,438 +528,373 @@ impl Renderer {
     }
 
     fn draw_window_chrome(&self, pixmap: &mut Pixmap) {
-        pixmap.fill(rgba(BG));
-        fill_rounded_rect(
-            pixmap,
-            0.0,
-            0.0,
-            WINDOW_W as f32,
-            WINDOW_H as f32,
-            6.0,
-            rgba(BG),
-        );
-        stroke_rounded_rect(
+        fill_rect(pixmap, 0.0, 0.0, WINDOW_W as f32, WINDOW_H as f32, BG);
+        // 1 px frame; corners are intentionally square.
+        stroke_rect(
             pixmap,
             0.5,
             0.5,
             WINDOW_W as f32 - 1.0,
             WINDOW_H as f32 - 1.0,
-            6.0,
-            rgba(BORDER_STRONG),
-            1.0,
-        );
-        fill_rounded_rect(
-            pixmap,
-            0.0,
-            HEADER_DIVIDER_Y,
-            WINDOW_W as f32,
-            1.0,
-            0.0,
-            rgba(BORDER),
-        );
-    }
-
-    fn draw_header(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let w0 = text_width(&self.fonts.bold, HEADER_FONT, STATIONS[0].name);
-        let wdash = text_width(&self.fonts.bold, HEADER_FONT, " - ");
-        let w1 = text_width(&self.fonts.bold, HEADER_FONT, STATIONS[1].name);
-        let x0 = MARGIN;
-        let xdash = x0 + w0 + 8.0;
-        let x1 = xdash + wdash + 8.0;
-
-        for (index, x, width) in [(0usize, x0, w0), (1usize, x1, w1)] {
-            let selected = state.selected == Some(index);
-            let hovered = matches!(state.hover, Some(UiHit::Station(i)) if i == index);
-            if selected || hovered {
-                let bg = if selected { ORANGE_TINT } else { HOVER };
-                fill_rounded_rect(pixmap, x - 5.0, 2.0, width + 10.0, 22.0, 11.0, rgba(bg));
-                if selected {
-                    stroke_rounded_rect(
-                        pixmap,
-                        x - 4.5,
-                        2.5,
-                        width + 9.0,
-                        21.0,
-                        10.5,
-                        rgba([ORANGE[0], ORANGE[1], ORANGE[2], 80]),
-                        1.0,
-                    );
-                }
-            }
-        }
-
-        let color0 = if state.selected == Some(0) {
-            ORANGE
-        } else if matches!(state.hover, Some(UiHit::Station(0))) {
-            WHITE
-        } else {
-            MUTED
-        };
-        let color1 = if state.selected == Some(1) {
-            ORANGE
-        } else if matches!(state.hover, Some(UiHit::Station(1))) {
-            WHITE
-        } else {
-            MUTED
-        };
-        draw_text(
-            pixmap,
-            &self.fonts.bold,
-            HEADER_FONT,
-            x0,
-            HEADER_Y,
-            STATIONS[0].name,
-            color0,
-        );
-        draw_text(
-            pixmap,
-            &self.fonts.bold,
-            HEADER_FONT,
-            xdash,
-            HEADER_Y,
-            " - ",
-            DIM,
-        );
-        draw_text(
-            pixmap,
-            &self.fonts.bold,
-            HEADER_FONT,
-            x1,
-            HEADER_Y,
-            STATIONS[1].name,
-            color1,
-        );
-
-        let site_hover = state.hover == Some(UiHit::Website);
-        if site_hover {
-            fill_rounded_rect(pixmap, WEBSITE_HIT.0 + 4.0, 2.0, WEBSITE_HIT.2 - 8.0, 22.0, 8.0, rgba(HOVER));
-        }
-        draw_text_right(
-            pixmap,
-            &self.fonts.regular,
-            11.0,
-            324.0,
-            HEADER_Y + 0.5,
-            "radiomedved.ru",
-            if site_hover { ORANGE } else { MUTED },
-        );
-
-        let close_hover = state.hover == Some(UiHit::Close);
-        if close_hover {
-            fill_rounded_rect(
-                pixmap,
-                CLOSE_HIT.0 + 1.0,
-                CLOSE_HIT.1 + 2.0,
-                CLOSE_HIT.2 - 2.0,
-                CLOSE_HIT.3 - 4.0,
-                7.0,
-                rgba(HOVER),
-            );
-        }
-        draw_text_center(
-            pixmap,
-            &self.fonts.regular,
-            17.0,
-            CLOSE_HIT.0 + CLOSE_HIT.2 / 2.0,
-            1.5,
-            "×",
-            if close_hover { WHITE } else { MUTED },
-        );
-    }
-
-    fn draw_cover(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let image = if state.selected.is_some() {
-            self.cover_cache.1.as_ref()
-        } else {
-            None
-        };
-        match image {
-            Some(image) => {
-                let scale = COVER_SIZE / image.width() as f32;
-                let transform = Transform::from_row(scale, 0.0, 0.0, scale, COVER_X, COVER_Y);
-                let paint = PixmapPaint {
-                    opacity: 1.0,
-                    blend_mode: tiny_skia::BlendMode::Source,
-                    quality: tiny_skia::FilterQuality::Bicubic,
-                };
-                pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, transform, None);
-            }
-            None => {
-                if is_new_year_event() {
-                    if let Some(logo) = self.seasonal_logo.as_ref() {
-                        let scale = COVER_SIZE / logo.width() as f32;
-                        let transform =
-                            Transform::from_row(scale, 0.0, 0.0, scale, COVER_X, COVER_Y);
-                        let paint = PixmapPaint {
-                            opacity: 1.0,
-                            blend_mode: tiny_skia::BlendMode::Source,
-                            quality: tiny_skia::FilterQuality::Bicubic,
-                        };
-                        pixmap.draw_pixmap(0, 0, logo.as_ref(), &paint, transform, None);
-                    } else {
-                        draw_placeholder_cover(pixmap, COVER_X, COVER_Y, COVER_SIZE);
-                    }
-                } else {
-                    draw_placeholder_cover(pixmap, COVER_X, COVER_Y, COVER_SIZE);
-                }
-            }
-        }
-        stroke_rounded_rect(
-            pixmap,
-            COVER_X + 0.5,
-            COVER_Y + 0.5,
-            COVER_SIZE - 1.0,
-            COVER_SIZE - 1.0,
-            5.0,
-            rgba(BORDER_STRONG),
+            DIVIDER,
             1.0,
         );
     }
 
-    fn draw_track_info(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let (artist, artist_color, title, title_color) = if let Some(index) = state.selected {
+    fn draw_now_playing(&self, pixmap: &mut Pixmap, state: &AppState) {
+        let (title, meta, meta_color) = if let Some(index) = state.selected {
             let station = &STATIONS[index];
             if let Some(track) = &state.track {
                 (
+                    if track.title.trim().is_empty() {
+                        station.name.to_string()
+                    } else {
+                        track.title.clone()
+                    },
                     track.display_artist(index),
-                    WHITE,
-                    track.title.clone(),
-                    WHITE,
+                    TEXT_SUB,
                 )
             } else if let Some(error) = &state.error {
-                (
-                    station.name.to_string(),
-                    WHITE,
-                    error.clone(),
-                    AMBER,
-                )
+                (station.name.to_string(), error.clone(), AMBER)
             } else {
                 (
                     station.name.to_string(),
-                    WHITE,
                     "Подключение к эфиру…".to_string(),
-                    WHITE,
+                    TEXT_SUB,
                 )
             }
         } else {
             (
                 "Эфир остановлен".to_string(),
-                MUTED,
-                "Запустите эфир".to_string(),
-                WHITE,
+                "Выберите радиостанцию ниже".to_string(),
+                TEXT_SUB,
             )
         };
-        let artist = truncate_text(&self.fonts.bold, AUTHOR_SIZE, &artist, TEXT_MAX_W);
+
+        let seasonal = is_new_year_event();
+        if seasonal {
+            if let Some(logo) = self.seasonal_logo.as_ref() {
+                let (x, y, w, h) = SEASONAL_LOGO_RECT;
+                let scale = w / logo.width() as f32;
+                let transform = Transform::from_row(scale, 0.0, 0.0, scale, x, y);
+                let paint = PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: tiny_skia::BlendMode::Source,
+                    quality: tiny_skia::FilterQuality::Bilinear,
+                };
+                pixmap.draw_pixmap(0, 0, logo.as_ref(), &paint, transform, None);
+                stroke_rect(pixmap, x - 0.5, y - 0.5, w + 1.0, h + 1.0, CONTROL_LINE, 1.0);
+            }
+        }
+
+        let close_hover = state.hover == Some(UiHit::Close);
+        if close_hover {
+            stroke_rect(
+                pixmap,
+                CLOSE_HIT.0 + 0.5,
+                CLOSE_HIT.1 + 0.5,
+                CLOSE_HIT.2 - 1.0,
+                CLOSE_HIT.3 - 1.0,
+                HOVER_BORDER,
+                1.0,
+            );
+        }
+        let close_color = if close_hover { TEXT } else { TEXT_SUB };
+        let cx = CLOSE_HIT.0 + CLOSE_HIT.2 / 2.0;
+        let cy = CLOSE_HIT.1 + CLOSE_HIT.3 / 2.0;
+        stroke_line(pixmap, cx - 4.0, cy - 4.0, cx + 4.0, cy + 4.0, close_color, 1.4);
+        stroke_line(pixmap, cx + 4.0, cy - 4.0, cx - 4.0, cy + 4.0, close_color, 1.4);
+
+        let title_right = if seasonal {
+            SEASONAL_LOGO_RECT.0 - 8.0
+        } else {
+            CLOSE_HIT.0 - 8.0
+        };
+        let title_max_w = (title_right - MARGIN).max(40.0);
+        let title = truncate_text(&self.fonts.light, TITLE_SIZE, &title, title_max_w);
         draw_text(
             pixmap,
-            &self.fonts.bold,
-            AUTHOR_SIZE,
-            TEXT_X,
-            AUTHOR_Y,
-            &artist,
-            artist_color,
-        );
-        let title = truncate_text(&self.fonts.medium, TITLE_SIZE, &title, TEXT_MAX_W);
-        draw_text(
-            pixmap,
-            &self.fonts.medium,
+            &self.fonts.light,
             TITLE_SIZE,
-            TEXT_X,
+            MARGIN,
             TITLE_Y,
             &title,
-            title_color,
+            TEXT,
         );
-    }
 
-    fn draw_play_button(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let hovered = state.hover == Some(UiHit::PlayPause);
-        let playing = state.selected.is_some() && !state.paused;
-        if playing {
-            if hovered {
-                fill_circle(
-                    pixmap,
-                    PLAY_CX,
-                    PLAY_CY,
-                    PLAY_R + 3.0,
-                    rgba([ORANGE[0], ORANGE[1], ORANGE[2], 50]),
-                );
-            }
-            fill_circle(pixmap, PLAY_CX, PLAY_CY, PLAY_R, rgba(ORANGE));
-            fill_rounded_rect(
-                pixmap,
-                PLAY_CX - 7.0,
-                PLAY_CY - 9.5,
-                5.0,
-                19.0,
-                1.6,
-                rgba(ON_ACCENT),
-            );
-            fill_rounded_rect(
-                pixmap,
-                PLAY_CX + 2.0,
-                PLAY_CY - 9.5,
-                5.0,
-                19.0,
-                1.6,
-                rgba(ON_ACCENT),
-            );
-        } else {
-            if hovered {
-                fill_circle(pixmap, PLAY_CX, PLAY_CY, PLAY_R, rgba(HOVER));
-            }
-            stroke_circle(pixmap, PLAY_CX, PLAY_CY, PLAY_R, rgba(WHITE), 1.8);
-            fill_polygon(
-                pixmap,
-                &[
-                    (PLAY_CX - 6.0, PLAY_CY - 10.0),
-                    (PLAY_CX - 6.0, PLAY_CY + 10.0),
-                    (PLAY_CX + 10.0, PLAY_CY),
-                ],
-                rgba(WHITE),
-            );
-        }
-    }
-
-    fn draw_volume_control(&self, pixmap: &mut Pixmap, state: &AppState) {
-        let anim = state.volume_anim.clamp(0.0, 1.0);
-        if anim > 0.01 {
-            let width = VOLUME_PANEL_W * anim;
-            let x = VOLUME_PANEL_RIGHT - width;
-            // Soft shadow lifts the slide-out control above the track text.
-            fill_rounded_rect(
-                pixmap,
-                x - 1.0,
-                VOLUME_PANEL_Y + 1.0,
-                width + 2.0,
-                VOLUME_PANEL_H + 2.0,
-                9.0,
-                rgba([0, 0, 0, 70]),
-            );
-            fill_rounded_rect(
-                pixmap,
-                x,
-                VOLUME_PANEL_Y,
-                width,
-                VOLUME_PANEL_H,
-                8.0,
-                rgba(SURFACE),
-            );
-            if width > 2.0 {
-                stroke_rounded_rect(
-                    pixmap,
-                    x + 0.5,
-                    VOLUME_PANEL_Y + 0.5,
-                    width - 1.0,
-                    VOLUME_PANEL_H - 1.0,
-                    7.5,
-                    rgba(BORDER_STRONG),
-                    1.0,
-                );
-            }
-            if width > 26.0 {
-                let track_x = x + 10.0;
-                let track_w = width - 20.0;
-                let center_y = VOLUME_PANEL_Y + VOLUME_PANEL_H / 2.0;
-                fill_rounded_rect(
-                    pixmap,
-                    track_x,
-                    center_y - 2.0,
-                    track_w,
-                    4.0,
-                    2.0,
-                    rgba(CONTROL_BG),
-                );
-                let fraction = state.effective_volume() as f32 / VOLUME_MAX as f32;
-                let filled = track_w * fraction;
-                if filled > 0.5 {
-                    fill_rounded_rect(
-                        pixmap,
-                        track_x,
-                        center_y - 2.0,
-                        filled,
-                        4.0,
-                        2.0,
-                        rgba(ORANGE),
-                    );
-                }
-                let knob_x = (track_x + filled).clamp(track_x, track_x + track_w);
-                fill_circle(pixmap, knob_x, center_y, 5.5, rgba(WHITE));
-                stroke_circle(pixmap, knob_x, center_y, 5.5, rgba(ORANGE), 1.4);
-            }
-        }
-
-        let hovered = matches!(
-            state.hover,
-            Some(UiHit::VolumeMute) | Some(UiHit::VolumeSlider)
-        );
-        if hovered {
-            fill_rounded_rect(
-                pixmap,
-                VOLUME_ICON_HIT.0 + 2.0,
-                VOLUME_ICON_HIT.1 + 2.0,
-                VOLUME_ICON_HIT.2 - 4.0,
-                VOLUME_ICON_HIT.3 - 4.0,
-                8.0,
-                rgba(HOVER),
-            );
-        }
-        let color = if state.muted {
-            ORANGE
-        } else if hovered {
-            WHITE
-        } else {
-            MUTED
-        };
-        draw_volume_icon(pixmap, VOLUME_ICON_CX, VOLUME_ICON_CY, state.muted, color);
-    }
-
-    fn draw_quality_control(&self, pixmap: &mut Pixmap, state: &AppState) {
         let quality = state.active_quality();
         let multiple = state.active_qualities().len() > 1;
-        let active = state.quality_menu_open || state.hover == Some(UiHit::Quality);
-        if active {
-            fill_rounded_rect(
-                pixmap,
-                QUALITY_HIT.0 + 4.0,
-                QUALITY_HIT.1 + 2.0,
-                QUALITY_HIT.2 - 8.0,
-                QUALITY_HIT.3 - 4.0,
-                8.0,
-                rgba(if state.quality_menu_open { ORANGE_TINT } else { HOVER }),
-            );
-        }
-        let color = if active {
-            ORANGE
-        } else if multiple {
-            WHITE
-        } else {
-            MUTED
-        };
-        let label_right = if multiple {
-            QUALITY_RIGHT - 12.0
-        } else {
-            QUALITY_RIGHT
-        };
+        let quality_active = state.quality_menu_open || state.hover == Some(UiHit::Quality);
+        let quality_color = if quality_active { ACCENT } else { TEXT_SUB };
+        let label = format!("{} kbps • AAC", quality.bitrate);
+        let chevron_w = if multiple { 12.0 } else { 0.0 };
+        let quality_right = QUALITY_RIGHT - chevron_w;
         draw_text_right(
             pixmap,
-            &self.fonts.bold,
-            QUALITY_FONT,
-            label_right,
-            QUALITY_Y,
-            quality.label,
-            color,
+            &self.fonts.regular,
+            12.0,
+            quality_right,
+            META_Y + 1.5,
+            &label,
+            quality_color,
         );
         if multiple {
-            let cx = QUALITY_RIGHT - 5.0;
-            let cy = QUALITY_Y + 8.0;
-            fill_polygon(
+            let cx = QUALITY_RIGHT - 6.0;
+            let cy = META_Y + 8.5;
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - 3.5, cy - 1.8);
+            pb.line_to(cx, cy + 1.8);
+            pb.line_to(cx + 3.5, cy - 1.8);
+            if let Some(path) = pb.finish() {
+                stroke_path(pixmap, &path, rgba(quality_color), 1.2);
+            }
+        }
+
+        let meta_max_w = (quality_right - text_width(&self.fonts.regular, 12.0, &label) - 12.0)
+            - MARGIN;
+        let meta = truncate_text(&self.fonts.regular, META_SIZE, &meta, meta_max_w);
+        draw_text(
+            pixmap,
+            &self.fonts.regular,
+            META_SIZE,
+            MARGIN,
+            META_Y,
+            &meta,
+            meta_color,
+        );
+    }
+
+    fn draw_controls(&self, pixmap: &mut Pixmap, state: &AppState) {
+        let playing = state.selected.is_some() && !state.paused;
+
+        let play_hover = state.hover == Some(UiHit::PlayPause);
+        let play_border = if playing {
+            if play_hover {
+                TEXT
+            } else {
+                ACCENT
+            }
+        } else if play_hover {
+            TEXT
+        } else {
+            CONTROL_LINE
+        };
+        draw_square_button(pixmap, PLAY_HIT, playing, play_border);
+        let play_icon = if playing { ON_ACCENT } else { TEXT };
+        let play_cx = PLAY_HIT.0 + PLAY_HIT.2 / 2.0;
+        let play_cy = PLAY_HIT.1 + PLAY_HIT.3 / 2.0;
+        if playing {
+            draw_pause_icon(pixmap, play_cx, play_cy, play_icon);
+        } else {
+            draw_play_icon(pixmap, play_cx, play_cy, play_icon);
+        }
+
+        for (rect, forward, hover) in [
+            (
+                PREV_HIT,
+                false,
+                state.hover == Some(UiHit::PrevStation),
+            ),
+            (
+                NEXT_HIT,
+                true,
+                state.hover == Some(UiHit::NextStation),
+            ),
+        ] {
+            let border = if hover { TEXT } else { CONTROL_LINE };
+            draw_square_button(pixmap, rect, false, border);
+            draw_skip_icon(
                 pixmap,
-                &[
-                    (cx - 4.0, cy - 2.0),
-                    (cx + 4.0, cy - 2.0),
-                    (cx, cy + 2.5),
-                ],
-                rgba(color),
+                rect.0 + rect.2 / 2.0,
+                rect.1 + rect.3 / 2.0,
+                forward,
+                if hover { TEXT } else { TEXT_SUB },
+            );
+        }
+
+        let mute_hover = state.hover == Some(UiHit::VolumeMute);
+        let mute_border = if state.muted {
+            ACCENT
+        } else if mute_hover {
+            TEXT
+        } else {
+            CONTROL_LINE
+        };
+        draw_square_button(pixmap, MUTE_HIT, false, mute_border);
+        let mute_color = if state.muted {
+            ACCENT
+        } else if mute_hover {
+            TEXT
+        } else {
+            TEXT_SUB
+        };
+        draw_mute_icon(
+            pixmap,
+            MUTE_HIT.0 + MUTE_HIT.2 / 2.0,
+            MUTE_HIT.1 + MUTE_HIT.3 / 2.0,
+            state.muted,
+            mute_color,
+        );
+
+        let hovered_slider = matches!(
+            state.hover,
+            Some(UiHit::VolumeSlider) | Some(UiHit::VolumeMute)
+        ) || state.dragging_volume;
+        let left = VOLUME_TRACK_LEFT;
+        let right = VOLUME_TRACK_RIGHT;
+        let width = right - left;
+        fill_rect(
+            pixmap,
+            left,
+            VOLUME_TRACK_Y,
+            width,
+            VOLUME_TRACK_H,
+            TRACK,
+        );
+        let fraction = state.effective_volume() as f32 / VOLUME_MAX as f32;
+        let filled = width * fraction;
+        if filled > 0.0 {
+            fill_rect(
+                pixmap,
+                left,
+                VOLUME_TRACK_Y,
+                filled,
+                VOLUME_TRACK_H,
+                ACCENT,
+            );
+        }
+        let thumb_x = (left + filled - VOLUME_THUMB_SIZE / 2.0).clamp(
+            left - VOLUME_THUMB_SIZE / 2.0,
+            right - VOLUME_THUMB_SIZE / 2.0,
+        );
+        let thumb_y = VOLUME_TRACK_Y + VOLUME_TRACK_H / 2.0 - VOLUME_THUMB_SIZE / 2.0;
+        fill_rect(
+            pixmap,
+            thumb_x,
+            thumb_y,
+            VOLUME_THUMB_SIZE,
+            VOLUME_THUMB_SIZE,
+            TEXT,
+        );
+        if hovered_slider {
+            stroke_rect(
+                pixmap,
+                thumb_x + 0.5,
+                thumb_y + 0.5,
+                VOLUME_THUMB_SIZE - 1.0,
+                VOLUME_THUMB_SIZE - 1.0,
+                ACCENT,
+                1.0,
+            );
+        }
+
+        fill_rect(pixmap, 0.0, DIVIDER_Y, WINDOW_W as f32, 1.0, DIVIDER);
+    }
+
+    fn draw_station_list(&self, pixmap: &mut Pixmap, state: &AppState) {
+        draw_text(
+            pixmap,
+            &self.fonts.regular,
+            12.0,
+            MARGIN,
+            LIST_HEADER_Y,
+            "Радиостанции",
+            TEXT_SUB,
+        );
+        let prev_color = if state.hover == Some(UiHit::PrevStation) {
+            TEXT
+        } else {
+            TEXT_SUB
+        };
+        let next_color = if state.hover == Some(UiHit::NextStation) {
+            TEXT
+        } else {
+            TEXT_SUB
+        };
+        draw_chevron(
+            pixmap,
+            PREV_CHEVRON_HIT.0 + PREV_CHEVRON_HIT.2 / 2.0,
+            PREV_CHEVRON_HIT.1 + PREV_CHEVRON_HIT.3 / 2.0,
+            true,
+            prev_color,
+        );
+        draw_chevron(
+            pixmap,
+            NEXT_CHEVRON_HIT.0 + NEXT_CHEVRON_HIT.2 / 2.0,
+            NEXT_CHEVRON_HIT.1 + NEXT_CHEVRON_HIT.3 / 2.0,
+            false,
+            next_color,
+        );
+
+        for (index, station) in STATIONS.iter().enumerate() {
+            let rect = station_row_rect(index);
+            let active = state.selected == Some(index);
+            let hovered = state.hover == Some(UiHit::Station(index));
+            let available = !station.qualities.is_empty();
+
+            let (name_color, meta_color, name_font) = if active {
+                fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, ACCENT);
+                // Double contour: outer border at element edge, inner border 2 px inset.
+                stroke_rect(
+                    pixmap,
+                    rect.0 + 0.5,
+                    rect.1 + 0.5,
+                    rect.2 - 1.0,
+                    rect.3 - 1.0,
+                    ACCENT_OUTER,
+                    1.0,
+                );
+                stroke_rect(
+                    pixmap,
+                    rect.0 + 2.5,
+                    rect.1 + 2.5,
+                    rect.2 - 5.0,
+                    rect.3 - 5.0,
+                    ACCENT_INNER,
+                    1.0,
+                );
+                (ON_ACCENT, ACCENT_META, &self.fonts.semibold)
+            } else {
+                if hovered {
+                    stroke_rect(
+                        pixmap,
+                        rect.0 + 0.5,
+                        rect.1 + 0.5,
+                        rect.2 - 1.0,
+                        rect.3 - 1.0,
+                        HOVER_BORDER,
+                        1.0,
+                    );
+                }
+                if available {
+                    (TEXT, TEXT_MUTED, &self.fonts.regular)
+                } else {
+                    (TEXT_UNAVAILABLE, TEXT_UNAVAILABLE, &self.fonts.regular)
+                }
+            };
+
+            let left_x = rect.0 + 12.0;
+            let right_x = rect.0 + rect.2 - 12.0;
+            let meta_w = text_width(&self.fonts.regular, 12.0, station.subtitle);
+            let name_max_w = (right_x - meta_w - 14.0 - left_x).max(40.0);
+            let name = truncate_text(name_font, 15.0, station.name, name_max_w);
+            draw_text(
+                pixmap,
+                name_font,
+                15.0,
+                left_x,
+                rect.1 + 11.5,
+                &name,
+                name_color,
+            );
+            draw_text_right(
+                pixmap,
+                &self.fonts.regular,
+                12.0,
+                right_x,
+                rect.1 + 14.0,
+                station.subtitle,
+                meta_color,
             );
         }
     }
@@ -1021,65 +905,61 @@ impl Renderer {
             return;
         }
         let rect = quality_menu_rect(qualities.len());
-        let active_quality = state.active_quality();
-        fill_rounded_rect(
-            pixmap,
-            rect.0 - 1.0,
-            rect.1 + 2.0,
-            rect.2 + 2.0,
-            rect.3 + 2.0,
-            10.0,
-            rgba([0, 0, 0, 90]),
-        );
-        fill_rounded_rect(
-            pixmap,
-            rect.0,
-            rect.1,
-            rect.2,
-            rect.3,
-            8.0,
-            rgba(SURFACE),
-        );
-        stroke_rounded_rect(
+        fill_rect(pixmap, rect.0, rect.1, rect.2, rect.3, BG);
+        stroke_rect(
             pixmap,
             rect.0 + 0.5,
             rect.1 + 0.5,
             rect.2 - 1.0,
             rect.3 - 1.0,
-            7.5,
-            rgba(BORDER_STRONG),
+            CONTROL_LINE,
             1.0,
         );
+        let active_quality = state.active_quality();
         for (index, option) in qualities.iter().enumerate() {
             let row_y = rect.1 + MENU_PAD + index as f32 * MENU_ROW_H;
             let hovered = matches!(state.hover, Some(UiHit::QualityOption(i)) if i == index);
-            if hovered {
-                fill_rounded_rect(
-                    pixmap,
-                    rect.0 + 3.0,
-                    row_y + 1.0,
-                    rect.2 - 6.0,
-                    MENU_ROW_H - 2.0,
-                    5.0,
-                    rgba(HOVER),
-                );
-            }
             let checked = option.id == active_quality.id;
             if checked {
-                draw_check(pixmap, rect.0 + 10.0, row_y + 7.0, ORANGE);
+                fill_rect(
+                    pixmap,
+                    rect.0 + 2.0,
+                    row_y + 2.0,
+                    rect.2 - 4.0,
+                    MENU_ROW_H - 4.0,
+                    ACCENT,
+                );
+            } else if hovered {
+                stroke_rect(
+                    pixmap,
+                    rect.0 + 2.5,
+                    row_y + 2.5,
+                    rect.2 - 5.0,
+                    MENU_ROW_H - 5.0,
+                    HOVER_BORDER,
+                    1.0,
+                );
             }
+            let text_color = if checked {
+                ON_ACCENT
+            } else if hovered {
+                TEXT
+            } else {
+                TEXT_SUB
+            };
+            let font = if checked {
+                &self.fonts.semibold
+            } else {
+                &self.fonts.regular
+            };
             draw_text(
                 pixmap,
-                if checked {
-                    &self.fonts.bold
-                } else {
-                    &self.fonts.regular
-                },
-                11.0,
-                rect.0 + 25.0,
+                font,
+                MENU_FONT,
+                rect.0 + 10.0,
                 row_y + 5.0,
                 option.label,
-                if checked { ORANGE } else { WHITE },
+                text_color,
             );
         }
     }
@@ -1094,25 +974,20 @@ mod tests {
     }
 
     #[test]
-    fn hit_boxes_match_layout() {
-        let mut st = state("320");
-        assert_eq!(hit_at(30.0, 12.0, &st), Some(UiHit::Station(0)));
-        assert_eq!(hit_at(150.0, 12.0, &st), Some(UiHit::Station(1)));
-        assert_eq!(hit_at(280.0, 12.0, &st), Some(UiHit::Website));
-        assert_eq!(hit_at(340.0, 12.0, &st), Some(UiHit::Close));
-        assert_eq!(hit_at(PLAY_CX, PLAY_CY, &st), Some(UiHit::PlayPause));
-        assert_eq!(hit_at(330.0, 108.0, &st), Some(UiHit::Quality));
-        assert_eq!(
-            hit_at(VOLUME_ICON_CX, VOLUME_ICON_CY, &st),
-            Some(UiHit::VolumeMute)
-        );
-        assert_eq!(hit_at(VOLUME_TRACK_LEFT + 10.0, 110.0, &st), None);
-        st.volume_open = true;
-        assert_eq!(
-            hit_at(VOLUME_TRACK_LEFT + 10.0, 110.0, &st),
-            Some(UiHit::VolumeSlider)
-        );
-        assert_eq!(hit_at(190.0, 60.0, &st), None);
+    fn hit_boxes_match_flat_layout() {
+        let st = state("320");
+        assert_eq!(hit_at(30.0, 22.0, &st), None);
+        assert_eq!(hit_at(340.0, 22.0, &st), Some(UiHit::Close));
+        assert_eq!(hit_at(33.0, 101.0, &st), Some(UiHit::PlayPause));
+        assert_eq!(hit_at(71.0, 101.0, &st), Some(UiHit::PrevStation));
+        assert_eq!(hit_at(109.0, 101.0, &st), Some(UiHit::NextStation));
+        assert_eq!(hit_at(147.0, 101.0, &st), Some(UiHit::VolumeMute));
+        assert_eq!(hit_at(250.0, 60.0, &st), Some(UiHit::Quality));
+        assert_eq!(hit_at(250.0, 101.0, &st), Some(UiHit::VolumeSlider));
+        assert_eq!(hit_at(300.0, 146.0, &st), Some(UiHit::PrevStation));
+        assert_eq!(hit_at(330.0, 146.0, &st), Some(UiHit::NextStation));
+        assert_eq!(hit_at(100.0, 190.0, &st), Some(UiHit::Station(0)));
+        assert_eq!(hit_at(100.0, 238.0, &st), Some(UiHit::Station(1)));
     }
 
     #[test]
@@ -1141,15 +1016,14 @@ mod tests {
             quality_option_at(rect.0 + 10.0, rect.1 + MENU_PAD + MENU_ROW_H + 5.0, &st),
             Some(1)
         );
-        assert_eq!(hit_at(20.0, 100.0, &st), Some(UiHit::DismissMenu));
+        assert_eq!(hit_at(20.0, 240.0, &st), Some(UiHit::DismissMenu));
     }
 
     #[test]
-    fn render_produces_small_nonempty_window() {
+    fn render_produces_flat_vertical_window() {
         let mut renderer = Renderer::new().unwrap();
         let mut st = state("320");
-        st.volume_open = true;
-        st.volume_anim = 1.0;
+        st.selected = Some(0);
         let frame = renderer.render(&st).unwrap();
         assert_eq!(frame.len(), WINDOW_W as usize * WINDOW_H as usize * 4);
         let bright = frame
@@ -1160,9 +1034,28 @@ mod tests {
             .count();
         assert!(
             bright > 500,
-            "rendered frame should contain text/logo pixels: {bright}"
+            "rendered frame should contain text/icon pixels: {bright}"
         );
         assert!(frame[0] > 10 || frame[1] > 10 || frame[2] > 10);
+    }
+
+    #[test]
+    fn active_station_has_accent_fill_and_double_outline() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut st = state("320");
+        st.selected = Some(0);
+        let frame = renderer.render(&st).unwrap();
+        let pixel = |x: f32, y: f32| {
+            let idx = ((y as usize) * WINDOW_W as usize + x as usize) * 4;
+            [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]]
+        };
+        let rect = station_row_rect(0);
+        // Interior of the active row is solid brand orange.
+        assert_eq!(pixel(rect.0 + rect.2 - 20.0, rect.1 + rect.3 / 2.0), ACCENT);
+        // Outer 1 px contour is the lighter brand border.
+        assert_eq!(pixel(rect.0 + 0.0, rect.1 + rect.3 / 2.0), ACCENT_OUTER);
+        // Inner contour sits 2 px inside the row.
+        assert_eq!(pixel(rect.0 + 2.0, rect.1 + rect.3 / 2.0), ACCENT_INNER);
     }
 
     #[test]

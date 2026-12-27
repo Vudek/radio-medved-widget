@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// Compact horizontal desktop window.
 pub const WINDOW_W: u16 = 360;
-pub const WINDOW_H: u16 = 130;
+pub const WINDOW_H: u16 = 280;
 pub const VOLUME_MAX: u32 = 100;
 pub const API_NOW_PLAYING: &str = "https://www.radiomedved.ru/api/now-playing?channel=";
 pub const WEB_BASE: &str = "https://www.radiomedved.ru";
@@ -26,6 +26,8 @@ pub struct Quality {
 pub struct Station {
     pub id: &'static str,
     pub name: &'static str,
+    /// Short genre/category label shown at the right edge of a station row.
+    pub subtitle: &'static str,
     pub qualities: &'static [Quality],
     pub panel_png: &'static [u8],
     pub panel_ico: &'static [u8],
@@ -57,6 +59,7 @@ pub const STATIONS: [Station; 2] = [
     Station {
         id: "medved",
         name: "Radio Medved",
+        subtitle: "Dance / Hits",
         qualities: MEDVED_QUALITIES,
         panel_png: include_bytes!("../assets/radio/panel-medved.png"),
         panel_ico: include_bytes!("../assets/radio/tray-medved.ico"),
@@ -64,6 +67,7 @@ pub const STATIONS: [Station; 2] = [
     Station {
         id: "zoomer",
         name: "Zoomer Radio",
+        subtitle: "Зумерское радио",
         qualities: ZOOMER_QUALITIES,
         panel_png: include_bytes!("../assets/radio/panel-zoomer.png"),
         panel_ico: include_bytes!("../assets/radio/tray-zoomer.ico"),
@@ -158,11 +162,12 @@ impl Track {
 pub enum UiHit {
     Station(usize),
     PlayPause,
+    PrevStation,
+    NextStation,
     Quality,
     QualityOption(usize),
     DismissMenu,
     Close,
-    Website,
     VolumeMute,
     VolumeSlider,
 }
@@ -195,6 +200,8 @@ pub enum Shortcut {
     Mute,
     VolumeUp,
     VolumeDown,
+    PreviousStation,
+    NextStation,
     SelectStation(usize),
     CycleQuality,
 }
