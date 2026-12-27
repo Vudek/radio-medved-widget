@@ -17,6 +17,8 @@ reviews changes and is responsible for the repository and its releases.
 - Android dependencies (AndroidX/Compose, Media3/ExoPlayer, OkHttp, Coil,
   kotlinx.serialization, coroutines) belong to their respective authors and are
   distributed under Apache-2.0 / MIT-compatible licenses.
+- iOS app uses Apple system frameworks (SwiftUI, AVFoundation, MediaPlayer,
+  WebKit, PhotosUI); no third-party runtime dependencies are bundled.
 - Rust dependencies are listed in `Cargo.lock`; their licenses and attribution
   belong to the respective crate authors.
 - The names, logos and icons of **Radio Medved** and **Zoomer Radio**, their

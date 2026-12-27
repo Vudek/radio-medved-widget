@@ -7,9 +7,9 @@
 <p align="center">
   Автономный виджет-плеер <b>Radio Medved / Zoomer Radio</b> для системного трея
   Windows и Linux (минималистичное окно 360×130, встроенный AAC-декодер, выбор
-  качества вещания, пауза, mute и выезжающий ползунок громкости) и
-  <b>Android-приложение</b> в стилистике официального сайта с 10-полосным
-  эквалайзером и полным клиентом сервиса.
+  качества вещания, пауза, mute и выезжающий ползунок громкости), а также
+  <b>Android- и iOS-приложения</b> в стилистике официального сайта с
+  10-полосным эквалайзером и полным клиентом сервиса.
 </p>
 
 <p align="center">
@@ -111,6 +111,31 @@ Workflow `.github/workflows/android.yml` собирает его по `workflow_
 `radio-medved-android.apk` к GitHub Release. Подробности — в
 [`android/README.md`](android/README.md).
 
+## iOS-приложение
+
+iOS-версия повторяет Android-приложение на SwiftUI + AVFoundation + MediaPlayer
+и находится в [`ios/`](ios/): тот же прямой эфир, выбор качества, метаданные и
+обложки, фоновая аудиосессия с Now Playing/пультом, 10-полосный эквалайзер
+(`MTAudioProcessingTap`), история, чарт, новинки, подкасты, поиск, треки,
+избранное, комментарии, аккаунт (код на почту, пароль, VK OAuth, профиль,
+аватар, подтверждение почты), тест треков и «О проекте».
+
+Сборка требует macOS/Xcode и XcodeGen; в CI используется `macos-latest`:
+
+```sh
+cd ios
+xcodegen generate
+xcodebuild -project RadioMedved.xcodeproj -scheme RadioMedved \
+  -configuration Release -sdk iphoneos -derivedDataPath build/DerivedData \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+  DEVELOPMENT_TEAM="" build
+```
+
+Workflow `.github/workflows/ios.yml` (**iOS IPA**) собирает unsigned
+`radio-medved-ios.ipa` по `workflow_dispatch`, на push в `main` и в PR, а
+`.github/workflows/release.yml` прикладывает его к GitHub Release. Подробности
+— в [`ios/README.md`](ios/README.md).
+
 ## Скриншоты
 
 Скриншоты сделаны с реального приложения (Linux/GTK3) во время воспроизведения
@@ -156,6 +181,9 @@ Workflow `.github/workflows/android.yml` собирает его по `workflow_
   GTK3, AppIndicator и звуковым стеком дистрибутива.
 - `radio-medved-android.apk` — Android 8.0+ (API 26+), интерфейс в стиле сайта
   и 10-полосный эквалайзер.
+- `radio-medved-ios.ipa` — iOS 16+, неподписанная сборка (для
+  AltStore/Sideloadly/TrollStore или переподписи своим Apple ID), зеркало
+  Android-приложения.
 - `SHA256SUMS` — контрольные суммы SHA-256.
 
 Каталог `dist/` не коммитится в Git (см. `.gitignore`). Инструкция по
@@ -245,6 +273,9 @@ android/              нативное Android-приложение (Kotlin, Com
     audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor)
     playback/         MediaSessionService, ExoPlayer, уведомление и метаданные
     ui/               Compose-экраны в стилистике сайта
+ios/                  нативное iOS-приложение (SwiftUI, AVFoundation, MediaPlayer)
+  project.yml         проект XcodeGen
+  RadioMedved/        исходники, ресурсы, Info.plist, ассеты
 ```
 
 ## Ограничения
