@@ -76,5 +76,6 @@ jobs:
             dist/radio-medved-widget-linux-x86_64 \
             dist/radio-medved-widget-windows-x86_64.exe \
             dist/SHA256SUMS \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "Radio Medved Widget ${GITHUB_REF_NAME}" \
             --generate-notes
