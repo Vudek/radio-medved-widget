@@ -2,24 +2,20 @@ import SwiftUI
 import PhotosUI
 import UIKit
 
-private enum ProfileTab {
-    case profile
-    case security
-}
-
 struct ProfileView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var profile: ProfileData?
     @State private var ratings: [TestHistoryItem] = []
     @State private var myComments: [MyComment] = []
-    @State private var tab: ProfileTab = .profile
     @State private var username = ""
     @State private var bio = ""
     @State private var fieldsLoadedFor = -1
     @State private var savingProfile = false
     @State private var uploadingAvatar = false
+    @State private var showDeleteAvatarAlert = false
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var currentPassword = ""
     @State private var nextPassword = ""
@@ -37,410 +33,429 @@ struct ProfileView: View {
     private var user: User? { model.user }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ScreenHeader(title: "Профиль", subtitle: "Аккаунт") {
-                    if user != nil {
-                        Button {
-                            Task {
-                                await model.logout()
-                                profile = nil
-                                fieldsLoadedFor = -1
-                                showMessage("Вы вышли из аккаунта")
-                            }
-                        } label: {
-                            Image(systemName: "rectangle.portrait.and.arrow.right")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundColor(rmTextSub)
-                                .frame(width: 38, height: 38)
+        List {
+            if let message = message {
+                Section {
+                    Group {
+                        if messageIsError {
+                            ErrorBannerView(message: message)
+                        } else {
+                            SuccessBannerView(message: message)
                         }
-                        .buttonStyle(.plain)
                     }
-                }
-                if let user = user {
-                    loggedInContent(user)
-                } else if model.authLoading {
-                    LoadingView(text: "Проверяем сессию...")
-                } else {
-                    EmptyStateView(
-                        title: "Профиль",
-                        subtitle: "Войдите в аккаунт, чтобы сохранять избранные треки, настраивать профиль и писать комментарии.",
-                        systemImage: "person.fill"
-                    )
-                    PrimaryPillButton(title: "Войти") {
-                        model.requestAuth()
-                    }
-                    .padding(.horizontal, 40)
-                    Button {
-                        navigate(.about)
-                    } label: {
-                        Text("О проекте, контакты и правообладателям")
-                            .font(rmFont(12, .regular))
-                            .foregroundColor(rmTextSub)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassCard(padding: 16)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 20)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
-            .padding(.bottom, 24)
+
+            if let user = user {
+                loggedInSections(user)
+            } else if model.authLoading {
+                Section {
+                    LoadingView(text: "Проверяем сессию…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                loggedOutSections
+            }
         }
-        .scrollIndicators(.hidden)
+        .listStyle(.insetGrouped)
+        .navigationTitle("Профиль")
+        .navigationBarTitleDisplayMode(.large)
         .task(id: "\(model.user?.id ?? -1)-\(reloadKey)") {
-            guard let current = model.user else {
-                profile = nil
-                ratings = []
-                myComments = []
-                fieldsLoadedFor = -1
-                return
-            }
-            if let loaded = try? await model.api.profile() {
-                profile = loaded
-                if fieldsLoadedFor != current.id {
-                    username = loaded.user.username ?? ""
-                    bio = loaded.user.bio ?? ""
-                    fieldsLoadedFor = current.id
-                }
-            }
-            if let loadedRatings = try? await model.api.testHistory() {
-                ratings = loadedRatings
-            }
-            if let loadedComments = try? await model.api.myComments() {
-                myComments = loadedComments
-            }
+            await loadAccount()
         }
         .task(id: verifyCooldown) {
-            if verifyCooldown > 0 {
-                while verifyCooldown > 0 && !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    if !Task.isCancelled { verifyCooldown -= 1 }
-                }
+            guard verifyCooldown > 0 else { return }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if !Task.isCancelled, verifyCooldown > 0 {
+                verifyCooldown -= 1
             }
         }
         .onChange(of: pickedPhoto) { item in
-            guard let item = item else { return }
-            Task {
-                await MainActor.run { uploadingAvatar = true }
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    let uploadData: Data
-                    if let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.86) {
-                        uploadData = jpeg
-                    } else {
-                        uploadData = data
-                    }
-                    do {
-                        _ = try await model.api.uploadAvatar(data: uploadData, filename: "avatar.jpg", mimeType: "image/jpeg")
-                        await model.refreshUser()
-                        await MainActor.run {
-                            reloadKey += 1
-                            showMessage("Аватар обновлён")
-                        }
-                    } catch {
-                        await MainActor.run {
-                            showMessage(error.localizedDescription, isError: true)
-                        }
-                    }
-                } else {
-                    await MainActor.run { showMessage("Не удалось прочитать изображение", isError: true) }
-                }
-                await MainActor.run {
-                    uploadingAvatar = false
-                    pickedPhoto = nil
-                }
+            handlePickedPhoto(item)
+        }
+        .confirmationDialog(
+            "Удалить фото профиля?",
+            isPresented: $showDeleteAvatarAlert,
+            titleVisibility: .visible
+        ) {
+            Button("Удалить", role: .destructive) {
+                deleteAvatar()
             }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Фото можно будет загрузить снова.")
         }
     }
 
     @ViewBuilder
-    private func loggedInContent(_ authUser: User) -> some View {
-        let displayUser = profile?.user ?? authUser
-        if let message = message {
-            Group {
-                if messageIsError {
-                    ErrorBannerView(message: message)
-                } else {
-                    SuccessBannerView(message: message)
-                }
+    private var loggedOutSections: some View {
+        Section {
+            EmptyStateView(
+                title: "Войдите в аккаунт",
+                subtitle: "Сохраняйте любимые треки, настраивайте профиль и пишите комментарии.",
+                systemImage: "person.crop.circle"
+            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        Section {
+            PrimaryPillButton(title: "Войти", icon: "person.crop.circle") {
+                model.requestAuth()
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
+            .listRowBackground(Color.clear)
         }
-        accountCard(displayUser)
-            .padding(.horizontal, 16)
-        HStack(spacing: 8) {
-            ChipButton(title: "Данные профиля", selected: tab == .profile) { tab = .profile }
-            ChipButton(title: "Пароль и вход", selected: tab == .security) { tab = .security }
-            Spacer()
+        Section {
+            Button {
+                navigate(.about)
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("О проекте и контакты")
+                            .font(.body)
+                            .foregroundColor(rmText)
+                        Text("Правообладателям, контакты, поддержка")
+                            .font(.footnote)
+                            .foregroundColor(rmTextSub)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(rmTextMuted)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
-        profileForm(displayUser)
-            .padding(.horizontal, 16)
-        if !ratings.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                SectionTitle(title: "Мои оценки (\(ratings.count))")
-                    .padding(.horizontal, 16)
-                ForEach(ratings) { rating in
-                    MediaRow(
-                        title: rating.title.isEmpty ? "Трек #\(rating.trackId)" : rating.title,
-                        subtitle: rating.artist,
-                        coverURL: rating.coverURL,
-                        onTap: { navigate(.track(rating.trackId)) },
-                        trailing: AnyView(
-                            HStack(spacing: 3) {
-                                ForEach(0..<5, id: \.self) { index in
-                                    Circle()
-                                        .fill(index < rating.score ? rmOrange : Color.white.opacity(0.14))
-                                        .frame(width: 6, height: 6)
-                                }
-                            }
+    }
+
+    @ViewBuilder
+    private func loggedInSections(_ authUser: User) -> some View {
+        let displayUser = profile?.user ?? authUser
+        Section {
+            accountHeader(displayUser)
+        }
+
+        Section {
+            NavigationLink(value: AppRoute.favorites) {
+                statRow(
+                    title: "Избранное",
+                    systemImage: "heart.fill",
+                    value: "\(profile?.stats.favorites ?? 0)"
+                )
+            }
+            statRow(
+                title: "Комментарии",
+                systemImage: "bubble.left.fill",
+                value: "\(profile?.stats.comments ?? 0)"
+            )
+            NavigationLink(value: AppRoute.test) {
+                statRow(
+                    title: "Оценки",
+                    systemImage: "checkmark.seal.fill",
+                    value: "\(ratings.count)"
+                )
+            }
+        }
+
+        Section {
+            TextField(
+                "Как к вам обращаться",
+                text: Binding(get: { username }, set: { username = String($0.prefix(50)) })
+            )
+            .textInputAutocapitalization(.words)
+            .textContentType(.nickname)
+            TextField(
+                "Пара слов о себе",
+                text: Binding(get: { bio }, set: { bio = String($0.prefix(500)) }),
+                axis: .vertical
+            )
+            .lineLimit(3...6)
+            .textInputAutocapitalization(.sentences)
+            PrimaryPillButton(
+                title: "Сохранить изменения",
+                isLoading: savingProfile,
+                loadingTitle: "Сохраняем…",
+                isEnabled: !savingProfile
+            ) {
+                saveProfile()
+            }
+            .listRowBackground(Color.clear)
+        } header: {
+            Text("Профиль")
+        } footer: {
+            Text("Имя и описание видны другим слушателям.")
+        }
+
+        Section {
+            SecureField("Текущий пароль", text: $currentPassword)
+                .textContentType(.password)
+            SecureField("Новый пароль", text: $nextPassword)
+                .textContentType(.newPassword)
+            SecureField("Повторите новый пароль", text: $confirmPassword)
+                .textContentType(.newPassword)
+            PrimaryPillButton(
+                title: "Сменить пароль",
+                isLoading: savingPassword,
+                loadingTitle: "Меняем…",
+                isEnabled: !savingPassword && !currentPassword.isEmpty && !nextPassword.isEmpty
+            ) {
+                changePassword()
+            }
+            .listRowBackground(Color.clear)
+        } header: {
+            Text("Безопасность")
+        } footer: {
+            Text("Минимум 6 символов. Смена пароля нужна только при входе по паролю.")
+        }
+
+        Section("Подтверждение почты") {
+            if displayUser.emailVerified {
+                Label("Почта подтверждена", systemImage: "checkmark.seal.fill")
+                    .font(.body.weight(.medium))
+                    .foregroundColor(rmGreen)
+            } else {
+                Text("Подтвердите почту, чтобы завершить настройку аккаунта.")
+                    .font(.subheadline)
+                    .foregroundColor(rmTextSub)
+                if verifyCodeSent {
+                    TextField(
+                        "6-значный код из письма",
+                        text: Binding(
+                            get: { verifyCode },
+                            set: { verifyCode = String($0.filter { $0.isNumber }.prefix(6)) }
                         )
                     )
-                    .padding(.horizontal, 10)
-                }
-            }
-            .padding(.top, 18)
-        }
-        if !myComments.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Мои комментарии (\(myComments.count))")
-                    .padding(.horizontal, 16)
-                ForEach(myComments) { comment in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text(comment.title.isEmpty ? "Трек" : comment.title)
-                                .font(rmFont(12, .bold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                            if comment.isHidden {
-                                Text("скрыт")
-                                    .font(rmFont(10, .bold))
-                                    .foregroundColor(rmLive)
-                            }
-                            Spacer()
-                            Text(formatDateTime(comment.createdAt))
-                                .font(rmFont(10, .regular))
-                                .foregroundColor(rmTextSub.opacity(0.7))
-                        }
-                        Text(comment.body)
-                            .font(rmFont(13, .regular))
-                            .foregroundColor(.white.opacity(0.85))
+                    .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
+                    .font(.title3.monospacedDigit())
+                    PrimaryPillButton(
+                        title: "Подтвердить",
+                        isLoading: verifyingEmail,
+                        loadingTitle: "Проверяем…",
+                        isEnabled: verifyCode.count == 6 && !verifyingEmail
+                    ) {
+                        verifyEmail()
                     }
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(rmBgElev))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(rmBorder, lineWidth: 1))
-                    .padding(.horizontal, 16)
-                    .contentShape(Rectangle())
-                    .onTapGesture { navigate(.track(comment.trackId)) }
-                }
-            }
-            .padding(.top, 18)
-        }
-        SecondaryPillButton(title: "Выйти из аккаунта", icon: "rectangle.portrait.and.arrow.right") {
-            Task {
-                await model.logout()
-                profile = nil
-                fieldsLoadedFor = -1
-                showMessage("Вы вышли из аккаунта")
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 16)
-        .padding(.top, 22)
-    }
-
-    private func accountCard(_ user: User) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22)
-                        .fill(rmOrange.opacity(0.18))
-                    if let avatar = user.avatarURL, !avatar.isEmpty {
-                        CoverArt(url: avatar, cornerRadius: 22)
+                    .listRowBackground(Color.clear)
+                    if verifyCooldown > 0 {
+                        Text("Повторно отправить код можно через \(verifyCooldown) с")
+                            .font(.footnote)
+                            .foregroundColor(rmTextSub)
                     } else {
-                        Text(String(user.displayName.prefix(1)).uppercased())
-                            .font(rmFont(30, .black))
-                            .foregroundColor(rmOrange)
-                    }
-                }
-                .frame(width: 78, height: 78)
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(rmBorder, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(user.displayName)
-                            .font(rmFont(20, .heavy))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                        if user.emailVerified {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 15))
-                                .foregroundColor(rmGreen)
-                        }
-                    }
-                    Text(user.email)
-                        .font(rmFont(12, .regular))
-                        .foregroundColor(rmTextSub)
-                        .lineLimit(1)
-                    HStack(spacing: 8) {
-                        PhotosPicker(selection: $pickedPhoto, matching: .images) {
-                            Label(uploadingAvatar ? "Загрузка..." : "Аватар", systemImage: "arrow.up.circle")
-                                .font(rmFont(12, .bold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(Color.white.opacity(0.08)))
-                        }
-                        .disabled(uploadingAvatar)
-                        if let avatar = user.avatarURL, !avatar.isEmpty {
-                            Button {
-                                Task {
-                                    do {
-                                        try await model.api.deleteAvatar()
-                                        await model.refreshUser()
-                                        await MainActor.run {
-                                            reloadKey += 1
-                                            showMessage("Аватар удалён")
-                                        }
-                                    } catch {
-                                        await MainActor.run {
-                                            showMessage(error.localizedDescription, isError: true)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(rmLive)
-                                    .frame(width: 36, height: 36)
-                                    .background(Circle().fill(Color.white.opacity(0.05)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.top, 3)
-                }
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 10) {
-                StatCard(
-                    title: "Избранное",
-                    value: "\(profile?.stats.favorites ?? 0)",
-                    icon: "heart.fill"
-                ) { navigate(.favorites) }
-                StatCard(
-                    title: "Комментарии",
-                    value: "\(profile?.stats.comments ?? 0)",
-                    icon: "bubble.left.fill"
-                )
-                StatCard(
-                    title: "Оценки",
-                    value: "\(ratings.count)",
-                    icon: "checkmark.seal.fill"
-                ) { navigate(.test) }
-            }
-        }
-        .glassCard(padding: 16)
-    }
-
-    @ViewBuilder
-    private func profileForm(_ user: User) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if tab == .profile {
-                Text("Имя (ник)")
-                    .font(rmFont(12, .semibold))
-                    .foregroundColor(rmTextSub)
-                RmTextField(
-                    placeholder: "Как тебя подписывать",
-                    text: Binding(get: { username }, set: { username = String($0.prefix(50)) })
-                )
-                Text("О себе")
-                    .font(rmFont(12, .semibold))
-                    .foregroundColor(rmTextSub)
-                TextField("Пару слов о себе...", text: Binding(get: { bio }, set: { bio = String($0.prefix(500)) }), axis: .vertical)
-                    .font(rmFont(14, .regular))
-                    .foregroundColor(.white)
-                    .lineLimit(3...5)
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.32)))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 1))
-                PrimaryPillButton(title: "Сохранить", isLoading: savingProfile) {
-                    saveProfile()
-                }
-            } else {
-                Text("Смена пароля нужна только если ты используешь вход по паролю. Вход по одноразовому коду на почту работает всегда.")
-                    .font(rmFont(11, .regular))
-                    .foregroundColor(rmTextSub)
-                    .lineSpacing(2)
-                RmTextField(placeholder: "Текущий пароль", text: $currentPassword, secure: true, leadingSystemImage: "lock")
-                RmTextField(placeholder: "Новый пароль (минимум 6 символов)", text: $nextPassword, secure: true, leadingSystemImage: "lock")
-                RmTextField(placeholder: "Повтори новый пароль", text: $confirmPassword, secure: true, leadingSystemImage: "lock")
-                SecondaryPillButton(
-                    title: "Сменить пароль",
-                    isLoading: savingPassword,
-                    isEnabled: !currentPassword.isEmpty && !nextPassword.isEmpty
-                ) {
-                    changePassword()
-                }
-                Rectangle().fill(rmBorder).frame(height: 1).padding(.vertical, 6)
-                if user.emailVerified {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundColor(rmGreen)
-                        Text("Почта подтверждена")
-                            .font(rmFont(13, .bold))
-                            .foregroundColor(rmGreen)
-                    }
-                } else {
-                    Text("Подтверждение почты")
-                        .font(rmFont(14, .bold))
-                        .foregroundColor(.white)
-                    Text("Подтвердите email, чтобы завершить настройку аккаунта.")
-                        .font(rmFont(11, .regular))
-                        .foregroundColor(rmTextSub)
-                    if !verifyCodeSent {
-                        PrimaryPillButton(title: "Получить код", isLoading: sendingVerifyCode) {
+                        Button("Отправить код ещё раз") {
                             sendVerifyCode()
                         }
-                    } else {
-                        RmTextField(
-                            placeholder: "6-значный код",
-                            text: Binding(
-                                get: { verifyCode },
-                                set: { verifyCode = String($0.filter { $0.isNumber }.prefix(6)) }
-                            ),
-                            keyboard: .numberPad,
-                            leadingSystemImage: "lock"
-                        )
-                        HStack(spacing: 10) {
-                            PrimaryPillButton(
-                                title: "Готово",
-                                isLoading: verifyingEmail,
-                                isEnabled: verifyCode.count == 6
-                            ) {
-                                verifyEmail()
-                            }
-                            .frame(width: 130)
-                            if verifyCooldown > 0 {
-                                Text("Повторно через \(verifyCooldown)s")
-                                    .font(rmFont(11, .regular))
-                                    .foregroundColor(rmTextSub)
-                            } else {
-                                Button("Отправить ещё") {
-                                    sendVerifyCode()
-                                }
-                                .font(rmFont(12, .bold))
-                                .foregroundColor(rmOrange)
-                                .buttonStyle(.plain)
-                            }
-                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(rmAccentText)
+                        .frame(minHeight: 44)
+                        .buttonStyle(.plain)
                     }
+                } else {
+                    PrimaryPillButton(
+                        title: "Получить код",
+                        isLoading: sendingVerifyCode,
+                        loadingTitle: "Отправляем…",
+                        isEnabled: !sendingVerifyCode
+                    ) {
+                        sendVerifyCode()
+                    }
+                    .listRowBackground(Color.clear)
                 }
             }
         }
-        .glassCard(padding: 16)
+
+        if !ratings.isEmpty {
+            Section("Оценки") {
+                ForEach(ratings) { rating in
+                    NavigationLink(value: AppRoute.track(rating.trackId)) {
+                        RatingRow(rating: rating)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(rating.title.isEmpty ? "Трек #\(rating.trackId)" : rating.title)
+                    .accessibilityValue("Оценка \(rating.score) из 5")
+                }
+            }
+        }
+
+        if !myComments.isEmpty {
+            Section("Комментарии") {
+                ForEach(myComments) { comment in
+                    NavigationLink(value: AppRoute.track(comment.trackId)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(comment.title.isEmpty ? "Трек" : comment.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(rmText)
+                                    .lineLimit(2)
+                                if comment.isHidden {
+                                    Text("Скрыт")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(rmLiveText)
+                                }
+                            }
+                            Text(comment.body)
+                                .font(.subheadline)
+                                .foregroundColor(rmTextSub)
+                                .lineLimit(3)
+                            Text(formatDateTime(comment.createdAt))
+                                .font(.caption)
+                                .foregroundColor(rmTextSub)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(comment.title.isEmpty ? "Трек" : comment.title): \(comment.body)")
+                }
+            }
+        }
+
+        Section {
+            Button(role: .destructive) {
+                logout()
+            } label: {
+                Label("Выйти из аккаунта", systemImage: "rectangle.portrait.and.arrow.right")
+                    .font(.body.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+        }
+    }
+
+    private func statRow(title: String, systemImage: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .foregroundColor(rmAccentText)
+                .frame(width: 26)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.body)
+                .foregroundColor(rmText)
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundColor(rmTextSub)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(value)")
+    }
+
+    private func accountHeader(_ user: User) -> some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    avatarView(user)
+                    accountInfoView(user)
+                }
+            } else {
+                HStack(alignment: .center, spacing: 14) {
+                    avatarView(user)
+                    accountInfoView(user)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func avatarView(_ user: User) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(rmFieldFill)
+            if let avatar = user.avatarURL, !avatar.isEmpty {
+                CoverArt(url: avatar, cornerRadius: 20)
+            } else {
+                Text(String(user.displayName.prefix(1)).uppercased())
+                    .font(rmFont(28, .heavy))
+                    .foregroundColor(rmAccentText)
+            }
+        }
+        .frame(width: 72, height: 72)
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(rmBorder, lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+
+    private func accountInfoView(_ user: User) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(user.displayName)
+                    .font(.title3.weight(.semibold))
+                    .foregroundColor(rmText)
+                    .lineLimit(2)
+                if user.emailVerified {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.subheadline)
+                        .foregroundColor(rmGreen)
+                        .accessibilityLabel("Почта подтверждена")
+                }
+            }
+            Text(user.email)
+                .font(.subheadline)
+                .foregroundColor(rmTextSub)
+                .lineLimit(2)
+            if let bio = user.bio, !bio.isEmpty {
+                Text(bio)
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                    .lineLimit(2)
+            }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    photoPickerButton
+                    if hasAvatar(user) {
+                        deleteAvatarButton
+                    }
+                }
+                .padding(.top, 2)
+            } else {
+                HStack(spacing: 8) {
+                    photoPickerButton
+                    if hasAvatar(user) {
+                        deleteAvatarButton
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var photoPickerButton: some View {
+        PhotosPicker(selection: $pickedPhoto, matching: .images) {
+            Label(uploadingAvatar ? "Загрузка…" : "Изменить фото", systemImage: "photo")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmText)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(Capsule().fill(rmFieldFill))
+        }
+        .disabled(uploadingAvatar)
+    }
+
+    private var deleteAvatarButton: some View {
+        Button {
+            showDeleteAvatarAlert = true
+        } label: {
+            Label("Удалить", systemImage: "trash")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmLiveText)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(uploadingAvatar)
+        .accessibilityLabel("Удалить фото профиля")
+    }
+
+    private func hasAvatar(_ user: User) -> Bool {
+        if let avatar = user.avatarURL, !avatar.isEmpty { return true }
+        return false
     }
 
     private func showMessage(_ text: String, isError: Bool = false) {
@@ -448,130 +463,207 @@ struct ProfileView: View {
         messageIsError = isError
     }
 
+    private func loadAccount() async {
+        guard let current = model.user else {
+            profile = nil
+            ratings = []
+            myComments = []
+            fieldsLoadedFor = -1
+            return
+        }
+        if let loaded = try? await model.api.profile(), !Task.isCancelled {
+            profile = loaded
+            if fieldsLoadedFor != current.id {
+                username = loaded.user.username ?? ""
+                bio = loaded.user.bio ?? ""
+                fieldsLoadedFor = current.id
+            }
+        }
+        if let loadedRatings = try? await model.api.testHistory(), !Task.isCancelled {
+            ratings = loadedRatings
+        }
+        if let loadedComments = try? await model.api.myComments(), !Task.isCancelled {
+            myComments = loadedComments
+        }
+    }
+
+    private func handlePickedPhoto(_ item: PhotosPickerItem?) {
+        guard let item = item else { return }
+        uploadingAvatar = true
+        message = nil
+        Task {
+            guard let data = try? await item.loadTransferable(type: Data.self) else {
+                showMessage("Не удалось прочитать изображение. Выберите другое фото.", isError: true)
+                RmHaptics.error()
+                uploadingAvatar = false
+                pickedPhoto = nil
+                return
+            }
+            let uploadData: Data
+            if let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.86) {
+                uploadData = jpeg
+            } else {
+                uploadData = data
+            }
+            do {
+                _ = try await model.api.uploadAvatar(data: uploadData, filename: "avatar.jpg", mimeType: "image/jpeg")
+                await model.refreshUser()
+                reloadKey += 1
+                showMessage("Фото профиля обновлено")
+                RmHaptics.success()
+            } catch {
+                showMessage(error.localizedDescription, isError: true)
+                RmHaptics.error()
+            }
+            uploadingAvatar = false
+            pickedPhoto = nil
+        }
+    }
+
+    private func deleteAvatar() {
+        uploadingAvatar = true
+        message = nil
+        Task {
+            do {
+                try await model.api.deleteAvatar()
+                await model.refreshUser()
+                reloadKey += 1
+                showMessage("Фото профиля удалено")
+                RmHaptics.success()
+            } catch {
+                showMessage(error.localizedDescription, isError: true)
+                RmHaptics.error()
+            }
+            uploadingAvatar = false
+        }
+    }
+
     private func saveProfile() {
         savingProfile = true
+        message = nil
         Task {
             do {
                 try await model.api.updateProfile(username: username, bio: bio)
                 await model.refreshUser()
-                await MainActor.run {
-                    reloadKey += 1
-                    showMessage("Профиль сохранён")
-                }
+                reloadKey += 1
+                showMessage("Профиль сохранён")
+                RmHaptics.success()
             } catch {
-                await MainActor.run {
-                    showMessage(error.localizedDescription, isError: true)
-                }
+                showMessage(error.localizedDescription, isError: true)
+                RmHaptics.error()
             }
-            await MainActor.run { savingProfile = false }
+            savingProfile = false
         }
     }
 
     private func changePassword() {
         if nextPassword != confirmPassword {
-            showMessage("Пароли не совпадают", isError: true)
+            showMessage("Пароли не совпадают. Введите одинаковые пароли.", isError: true)
             return
         }
         if nextPassword.count < 6 {
-            showMessage("Минимум 6 символов", isError: true)
+            showMessage("Новый пароль должен содержать минимум 6 символов.", isError: true)
             return
         }
         savingPassword = true
+        message = nil
         Task {
             do {
                 try await model.api.changePassword(current: currentPassword, next: nextPassword)
-                await MainActor.run {
-                    currentPassword = ""
-                    nextPassword = ""
-                    confirmPassword = ""
-                    showMessage("Пароль изменён")
-                }
+                currentPassword = ""
+                nextPassword = ""
+                confirmPassword = ""
+                showMessage("Пароль изменён")
+                RmHaptics.success()
             } catch {
-                await MainActor.run {
-                    showMessage(error.localizedDescription, isError: true)
-                }
+                showMessage(error.localizedDescription, isError: true)
+                RmHaptics.error()
             }
-            await MainActor.run { savingPassword = false }
+            savingPassword = false
         }
     }
 
     private func sendVerifyCode() {
         sendingVerifyCode = true
+        message = nil
         Task {
             do {
                 let result = try await model.api.sendProfileVerificationCode()
-                await MainActor.run {
-                    verifyCooldown = result.cooldown
-                    verifyCodeSent = true
-                    verifyCode = ""
-                    showMessage("Код отправлен на почту")
-                }
+                verifyCooldown = max(0, result.cooldown)
+                verifyCodeSent = true
+                verifyCode = ""
+                let destination = result.email.isEmpty ? "почту" : result.email
+                showMessage("Код отправлен на \(destination)")
+                RmHaptics.success()
             } catch {
-                await MainActor.run {
-                    showMessage(error.localizedDescription, isError: true)
-                }
+                showMessage(error.localizedDescription, isError: true)
+                RmHaptics.error()
             }
-            await MainActor.run { sendingVerifyCode = false }
+            sendingVerifyCode = false
         }
     }
 
     private func verifyEmail() {
         verifyingEmail = true
+        message = nil
         Task {
             do {
                 try await model.api.verifyProfileEmail(code: verifyCode.trimmingCharacters(in: .whitespaces))
                 await model.refreshUser()
-                await MainActor.run {
-                    verifyCodeSent = false
-                    verifyCode = ""
-                    reloadKey += 1
-                    showMessage("Почта подтверждена")
-                }
+                verifyCodeSent = false
+                verifyCode = ""
+                reloadKey += 1
+                showMessage("Почта подтверждена")
+                RmHaptics.success()
             } catch {
-                await MainActor.run {
-                    showMessage(error.localizedDescription, isError: true)
-                }
+                showMessage(error.localizedDescription, isError: true)
+                RmHaptics.error()
             }
-            await MainActor.run { verifyingEmail = false }
+            verifyingEmail = false
+        }
+    }
+
+    private func logout() {
+        profile = nil
+        ratings = []
+        myComments = []
+        fieldsLoadedFor = -1
+        username = ""
+        bio = ""
+        message = nil
+        Task {
+            await model.logout()
         }
     }
 }
 
-private struct StatCard: View {
-    let title: String
-    let value: String
-    let icon: String
-    var action: () -> Void = {}
-
-    init(title: String, value: String, icon: String, action: @escaping () -> Void = {}) {
-        self.title = title
-        self.value = value
-        self.icon = icon
-        self.action = action
-    }
+private struct RatingRow: View {
+    let rating: TestHistoryItem
 
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(title)
-                        .font(rmFont(10, .semibold))
-                        .foregroundColor(rmTextSub)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Image(systemName: icon)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(rmOrange)
-                }
-                Text(value)
-                    .font(rmFont(22, .heavy))
-                    .foregroundColor(.white)
+        HStack(spacing: 10) {
+            CoverArt(url: rating.coverURL, cornerRadius: 8)
+                .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rating.title.isEmpty ? "Трек #\(rating.trackId)" : rating.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmText)
+                    .lineLimit(1)
+                Text(rating.artist)
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                    .lineLimit(1)
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(rmBorder, lineWidth: 1))
+            Spacer(minLength: 4)
+            HStack(spacing: 3) {
+                ForEach(0..<5, id: \.self) { index in
+                    Circle()
+                        .fill(index < rating.score ? rmAccentText : rmBorder)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 2)
     }
 }

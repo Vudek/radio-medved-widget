@@ -3,144 +3,190 @@ import SwiftUI
 struct EqualizerView: View {
     @EnvironmentObject private var equalizer: EqualizerStore
     @EnvironmentObject private var player: AudioPlayer
-    let onBack: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var settings: EqualizerSettings { equalizer.settings }
 
+    private var matchingPreset: EqualizerPreset? {
+        eqPresets.first { preset in
+            settings.gains == preset.gains && abs(settings.preampDb - preset.preampDb) < 0.01
+        }
+    }
+
+    private var selectedPresetName: String {
+        matchingPreset?.name ?? "Custom"
+    }
+
+    private var isCustom: Bool {
+        matchingPreset == nil
+    }
+
+    private var presetBinding: Binding<String> {
+        Binding(
+            get: { selectedPresetName },
+            set: { name in
+                guard name != "Custom", let preset = eqPresets.first(where: { $0.name == name }) else { return }
+                equalizer.applyPreset(preset)
+                RmHaptics.selection()
+            }
+        )
+    }
+
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ScreenHeader(title: "Эквалайзер", subtitle: "10-полосный DSP", onBack: onBack) {
-                    SecondaryPillButton(title: "Сброс", icon: "arrow.counterclockwise") {
-                        equalizer.reset()
-                    }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundColor(.black)
-                            .frame(width: 46, height: 46)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(rmOrangeGradient))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(settings.enabled ? "Эквалайзер включён" : "Эквалайзер выключен")
-                                .font(rmFont(17, .heavy))
-                                .foregroundColor(.white)
-                            Text("Обработка звука в реальном времени для эфира, подкастов и превью")
-                                .font(rmFont(11, .regular))
-                                .foregroundColor(rmTextSub)
-                                .lineSpacing(1)
+        List {
+            Section {
+                Toggle(
+                    "Эквалайзер",
+                    isOn: Binding(
+                        get: { settings.enabled },
+                        set: { newValue in
+                            equalizer.setEnabled(newValue)
+                            RmHaptics.selection()
                         }
-                        Spacer(minLength: 4)
-                        Toggle("", isOn: Binding(
-                            get: { settings.enabled },
-                            set: { equalizer.setEnabled($0) }
-                        ))
-                        .labelsHidden()
-                        .tint(rmOrange)
-                    }
-                    if let current = player.current {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(player.isPlaying ? rmOrange : rmTextSub)
-                                .frame(width: 6, height: 6)
-                            Text(player.isPlaying
-                                 ? "Сейчас играет: \(current.kind == .live && !player.metadataTitle.isEmpty ? player.metadataTitle : current.title)"
-                                 : "Плеер на паузе")
-                                .font(rmFont(11, .regular))
-                                .foregroundColor(rmTextSub)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .glassCard(padding: 16)
-                .padding(.horizontal, 16)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionTitle(title: "Пресеты")
-                        .padding(.horizontal, 16)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(eqPresets) { preset in
-                                let selected = settings.preset == preset.name &&
-                                    settings.gains == preset.gains &&
-                                    abs(settings.preampDb - preset.preampDb) < 0.01
-                                ChipButton(title: preset.name, selected: selected) {
-                                    equalizer.applyPreset(preset)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    if settings.preset == "Custom" {
-                        Text("Пользовательская настройка")
-                            .font(rmFont(11, .bold))
-                            .foregroundColor(rmOrange)
-                            .padding(.horizontal, 20)
-                    }
-                }
-                .padding(.top, 18)
-
-                VStack(spacing: 10) {
-                    HStack(spacing: 0) {
-                        ForEach(0..<eqBandLabels.count, id: \.self) { index in
-                            let label = eqBandLabels[index]
-                            let gain = settings.gains.indices.contains(index) ? settings.gains[index] : 0
-                            VStack(spacing: 4) {
-                                Text(formatDb(gain))
-                                    .font(rmFont(9, .bold))
-                                    .foregroundColor(abs(gain) > 0.05 ? rmOrange : rmTextSub)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                                VerticalEqSlider(
-                                    value: gain,
-                                    range: eqMinDb...eqMaxDb
-                                ) { value in
-                                    equalizer.setBand(index, value: value)
-                                }
-                                .frame(height: 176)
-                                Text(label)
-                                    .font(rmFont(9, .semibold))
-                                    .foregroundColor(rmTextSub)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        Text("Предусилитель")
-                            .font(rmFont(11, .semibold))
+                    )
+                )
+                .tint(rmAccentFill)
+                if let current = player.current {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(player.isPlaying ? rmAccentText : rmTextSub)
+                            .accessibilityHidden(true)
+                        Text(nowPlayingText(current))
+                            .font(.footnote)
                             .foregroundColor(rmTextSub)
-                        Slider(
-                            value: Binding(
-                                get: { Double(settings.preampDb) },
-                                set: { equalizer.setPreamp(Float($0)) }
-                            ),
-                            in: Double(eqPreampMinDb)...Double(eqPreampMaxDb)
-                        )
-                        .tint(rmOrange)
-                        Text(formatDb(settings.preampDb))
-                            .font(rmFont(11, .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 42, alignment: .trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 6)
+                    .accessibilityElement(children: .combine)
                 }
-                .glassCard(padding: 10)
-                .padding(.horizontal, 12)
-                .padding(.top, 16)
+            } header: {
+                Text("Обработка звука")
+            } footer: {
+                Text("10-полосный эквалайзер в реальном времени для эфира, подкастов и превью. Настройки сохраняются на устройстве.")
+            }
 
-                Text("Полосы: 32 / 64 / 125 / 250 / 500 / 1000 / 2000 / 4000 / 8000 / 16000 Гц. Настройки сохраняются на устройстве и применяются ко всем аудиопотокам приложения.")
-                    .font(rmFont(10, .regular))
-                    .foregroundColor(rmTextSub.opacity(0.75))
-                    .lineSpacing(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 24)
+            Section {
+                Picker("Пресет", selection: presetBinding) {
+                    ForEach(eqPresets) { preset in
+                        Text(preset.name).tag(preset.name)
+                    }
+                    if isCustom {
+                        Text("Пользовательская настройка").tag("Custom")
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(rmAccentText)
+            } header: {
+                Text("Пресет")
+            }
+
+            Section {
+                bandsSliders
+            } header: {
+                Text("Полосы, Гц")
+            } footer: {
+                Text("Потяните ползунок вверх или вниз. Доступны значения от −12 до +12 дБ.")
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Предусилитель")
+                            .font(.body)
+                            .foregroundColor(rmText)
+                        Spacer()
+                        Text(formatDb(settings.preampDb))
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundColor(rmTextSub)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(settings.preampDb) },
+                            set: { equalizer.setPreamp(Float($0)) }
+                        ),
+                        in: Double(eqPreampMinDb)...Double(eqPreampMaxDb)
+                    )
+                    .tint(rmAccentText)
+                    .accessibilityLabel("Предусилитель")
+                    .accessibilityValue(formatDb(settings.preampDb))
+                }
+            } header: {
+                Text("Уровень")
+            } footer: {
+                Text("Уменьшите уровень, если после подъёма полос звук искажается.")
+            }
+
+            Section {
+                Button {
+                    equalizer.reset()
+                    RmHaptics.impact(.medium)
+                } label: {
+                    Text("Сбросить настройки эквалайзера")
+                        .foregroundColor(rmAccentText)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+            } footer: {
+                Text("Сброс выключит эквалайзер и вернёт пресет Flat.")
             }
         }
-        .scrollIndicators(.hidden)
+        .listStyle(.insetGrouped)
+        .navigationTitle("Эквалайзер")
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    private func nowPlayingText(_ current: PlaybackDescriptor) -> String {
+        if !player.isPlaying { return "Воспроизведение на паузе" }
+        if current.kind == .live, !player.metadataTitle.isEmpty {
+            return "Сейчас играет: \(player.metadataTitle)"
+        }
+        return "Сейчас играет: \(current.title)"
+    }
+
+    @ViewBuilder
+    private var bandsSliders: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(0..<eqBandLabels.count, id: \.self) { index in
+                        bandColumn(index)
+                            .frame(width: 52)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(0..<eqBandLabels.count, id: \.self) { index in
+                    bandColumn(index)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func bandColumn(_ index: Int) -> some View {
+        let gain = settings.gains.indices.contains(index) ? settings.gains[index] : 0
+        return VStack(spacing: 4) {
+            Text(formatDb(gain))
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundColor(abs(gain) > 0.05 ? rmAccentText : rmTextSub)
+                .lineLimit(1)
+            VerticalEqSlider(
+                value: gain,
+                range: eqMinDb...eqMaxDb,
+                accessibilityLabel: "\(eqBandLabels[index]) Гц"
+            ) { value in
+                equalizer.setBand(index, value: value)
+            }
+            .frame(height: 176)
+            Text(eqBandLabels[index])
+                .font(.caption2.weight(.medium))
+                .foregroundColor(rmTextSub)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -152,7 +198,11 @@ private func formatDb(_ value: Float) -> String {
 struct VerticalEqSlider: View {
     let value: Float
     let range: ClosedRange<Float>
+    let accessibilityLabel: String
     let onChange: (Float) -> Void
+
+    @State private var lastSnapped: Float?
+    private let step: Float = 1
 
     var body: some View {
         GeometryReader { proxy in
@@ -166,17 +216,21 @@ struct VerticalEqSlider: View {
             let bottom = max(y, zeroY)
             ZStack(alignment: .topLeading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.12))
-                    .frame(width: 5, height: usable)
+                    .fill(rmFieldFill)
+                    .frame(width: 6, height: usable)
                     .position(x: proxy.size.width / 2, y: 8 + usable / 2)
                 Capsule()
-                    .fill(rmOrange)
-                    .frame(width: 5, height: max(bottom - top, 1))
+                    .fill(rmAccentFill)
+                    .frame(width: 6, height: max(bottom - top, 1))
                     .position(x: proxy.size.width / 2, y: (top + bottom) / 2)
                 Circle()
-                    .fill(rmOrange)
-                    .frame(width: 14, height: 14)
-                    .overlay(Circle().fill(Color.black.opacity(0.55)).frame(width: 5, height: 5))
+                    .fill(rmAccentFill)
+                    .frame(width: 22, height: 22)
+                    .overlay(
+                        Circle()
+                            .fill(rmBgElev)
+                            .frame(width: 8, height: 8)
+                    )
                     .position(x: proxy.size.width / 2, y: y)
             }
             .contentShape(Rectangle())
@@ -184,10 +238,35 @@ struct VerticalEqSlider: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
                         let ratio = 1 - min(max((gesture.location.y - 8) / usable, 0), 1)
-                        let span = range.upperBound - range.lowerBound
-                        onChange(range.lowerBound + Float(ratio) * span)
+                        let raw = range.lowerBound + Float(ratio) * (range.upperBound - range.lowerBound)
+                        let snapped = min(max((raw / step).rounded() * step, range.lowerBound), range.upperBound)
+                        if lastSnapped != snapped {
+                            lastSnapped = snapped
+                            onChange(snapped)
+                            RmHaptics.selection()
+                        }
+                    }
+                    .onEnded { _ in
+                        lastSnapped = nil
                     }
             )
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(formatDb(value))
+        .accessibilityAdjustableAction { direction in
+            let delta: Float = 1
+            var next = value
+            switch direction {
+            case .increment:
+                next = min(range.upperBound, value + delta)
+            case .decrement:
+                next = max(range.lowerBound, value - delta)
+            @unknown default:
+                return
+            }
+            onChange(next)
+            RmHaptics.selection()
         }
     }
 }

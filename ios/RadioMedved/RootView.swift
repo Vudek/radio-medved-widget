@@ -13,18 +13,28 @@ enum AppRoute: Hashable {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case home = "Главная"
-    case history = "История"
-    case podcasts = "Подкасты"
-    case search = "Поиск"
-    case profile = "Профиль"
+    case home
+    case history
+    case podcasts
+    case search
+    case profile
 
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "Главная"
+        case .history: return "История"
+        case .podcasts: return "Подкасты"
+        case .search: return "Поиск"
+        case .profile: return "Профиль"
+        }
+    }
 
     var icon: String {
         switch self {
         case .home: return "house.fill"
-        case .history: return "clock.arrow.circlepath"
+        case .history: return "clock.fill"
         case .podcasts: return "mic.fill"
         case .search: return "magnifyingglass"
         case .profile: return "person.fill"
@@ -34,84 +44,53 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var tab: AppTab = .home
-    @State private var path: [AppRoute] = []
+    @State private var selectedTab: AppTab = .home
+    @State private var paths: [AppTab: [AppRoute]] = [:]
 
-    private var navigate: (AppRoute) -> Void {
-        { route in path.append(route) }
+    private func pathBinding(for tab: AppTab) -> Binding<[AppRoute]> {
+        Binding(
+            get: { paths[tab] ?? [] },
+            set: { paths[tab] = $0 }
+        )
     }
 
-    private var goBack: () -> Void {
-        { if !path.isEmpty { path.removeLast() } }
+    private func navigate(_ route: AppRoute) {
+        paths[selectedTab, default: []].append(route)
+    }
+
+    private func selectTab(_ tab: AppTab) {
+        paths[tab] = []
+        selectedTab = tab
+    }
+
+    private func openPlayer() {
+        let currentPath = paths[selectedTab] ?? []
+        if let index = currentPath.firstIndex(of: .player) {
+            paths[selectedTab] = Array(currentPath.prefix(through: index))
+        } else {
+            paths[selectedTab, default: []].append(.player)
+        }
     }
 
     var body: some View {
-        RmBackground {
-            NavigationStack(path: $path) {
-                VStack(spacing: 0) {
-                    Group {
-                        switch tab {
-                        case .home:
-                            HomeView(navigate: navigate, selectTab: { newTab in
-                                tab = newTab
-                                path.removeAll()
-                            })
-                        case .history:
-                            HistoryView(navigate: navigate)
-                        case .podcasts:
-                            PodcastsView(navigate: navigate)
-                        case .search:
-                            SearchView(navigate: navigate)
-                        case .profile:
-                            ProfileView(navigate: navigate)
+        TabView(selection: $selectedTab) {
+            ForEach(AppTab.allCases) { tab in
+                NavigationStack(path: pathBinding(for: tab)) {
+                    tabRoot(tab)
+                        .navigationDestination(for: AppRoute.self) { route in
+                            destination(for: route)
                         }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    if model.player.current != nil {
-                        MiniPlayerBar(onOpen: {
-                            if path.last != .player { path.append(.player) }
-                        })
-                    }
-
-                    if path.isEmpty {
-                        bottomBar
-                    }
                 }
-                .background(Color.clear)
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: AppRoute.self) { route in
-                    Group {
-                        switch route {
-                        case .chart:
-                            ChartView(onBack: goBack, navigate: navigate)
-                        case .new:
-                            NewView(onBack: goBack, navigate: navigate)
-                        case .favorites:
-                            FavoritesView(onBack: goBack, navigate: navigate)
-                        case .test:
-                            TestView(
-                                onBack: goBack,
-                                navigate: navigate,
-                                selectTab: { newTab in
-                                    tab = newTab
-                                    path.removeAll()
-                                }
-                            )
-                        case .about:
-                            AboutView(onBack: goBack)
-                        case .equalizer:
-                            EqualizerView(onBack: goBack)
-                        case .player:
-                            PlayerView(onBack: goBack, navigate: navigate)
-                        case .track(let id):
-                            TrackDetailView(trackId: id, onBack: goBack, navigate: navigate)
-                        case .podcast(let id):
-                            PodcastDetailView(podcastId: id, onBack: goBack, navigate: navigate)
-                        }
-                    }
-                    .toolbar(.hidden, for: .navigationBar)
+                .tabItem {
+                    Label(tab.title, systemImage: tab.icon)
                 }
+                .tag(tab)
+            }
+        }
+        .tint(rmAccentText)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.player.current != nil {
+                MiniPlayerBar(onOpen: openPlayer)
             }
         }
         .sheet(isPresented: $model.showAuth) {
@@ -120,42 +99,49 @@ struct RootView: View {
         }
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 0) {
-            ForEach(AppTab.allCases) { item in
-                Button {
-                    tab = item
-                    path.removeAll()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 46, height: 30)
-                            .background(
-                                Capsule().fill(tab == item ? rmOrange.opacity(0.16) : Color.clear)
-                            )
-                        Text(item.rawValue)
-                            .font(rmFont(10, .semibold))
-                    }
-                    .foregroundColor(tab == item ? rmOrange : rmTextSub)
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.plain)
-            }
+    @ViewBuilder
+    private func tabRoot(_ tab: AppTab) -> some View {
+        switch tab {
+        case .home:
+            HomeView(navigate: navigate, selectTab: selectTab)
+        case .history:
+            HistoryView(navigate: navigate)
+        case .podcasts:
+            PodcastsView(navigate: navigate)
+        case .search:
+            SearchView(navigate: navigate)
+        case .profile:
+            ProfileView(navigate: navigate)
         }
-        .padding(.top, 7)
-        .padding(.bottom, 4)
-        .background(
-            rmBgElev
-                .ignoresSafeArea(edges: .bottom)
-                .overlay(Rectangle().fill(rmBorder).frame(height: 1), alignment: .top)
-        )
+    }
+
+    @ViewBuilder
+    private func destination(for route: AppRoute) -> some View {
+        switch route {
+        case .chart:
+            ChartView(navigate: navigate)
+        case .new:
+            NewView(navigate: navigate)
+        case .favorites:
+            FavoritesView(navigate: navigate)
+        case .test:
+            TestView(selectTab: selectTab)
+        case .about:
+            AboutView()
+        case .equalizer:
+            EqualizerView()
+        case .player:
+            PlayerView(navigate: navigate)
+        case .track(let id):
+            TrackDetailView(trackId: id, navigate: navigate)
+        case .podcast(let id):
+            PodcastDetailView(podcastId: id, navigate: navigate)
+        }
     }
 }
 
 struct MiniPlayerBar: View {
     @EnvironmentObject private var player: AudioPlayer
-    @EnvironmentObject private var model: AppModel
     let onOpen: () -> Void
 
     var body: some View {
@@ -167,80 +153,74 @@ struct MiniPlayerBar: View {
             let subtitle = isLive
                 ? (player.metadataArtist.isEmpty ? current.artist : player.metadataArtist)
                 : current.artist
-            VStack(spacing: 6) {
-                HStack(spacing: 10) {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
                     Button(action: onOpen) {
                         HStack(spacing: 10) {
                             if isLive {
-                                ChannelLogo(channelId: current.channelId ?? "medved", url: nil, size: 42)
+                                ChannelLogo(channelId: current.channelId ?? "medved", url: nil, size: 44)
                             } else {
                                 CoverArt(url: player.artworkURL ?? current.artworkURL, cornerRadius: 10)
-                                    .frame(width: 42, height: 42)
+                                    .frame(width: 44, height: 44)
                             }
                             VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 6) {
                                     if isLive {
-                                        Circle().fill(rmLive).frame(width: 6, height: 6)
+                                        Circle()
+                                            .fill(rmLive)
+                                            .frame(width: 8, height: 8)
+                                            .accessibilityHidden(true)
                                     }
                                     Text(title.isEmpty ? "Сейчас играет" : title)
-                                        .font(rmFont(13, .semibold))
-                                        .foregroundColor(.white)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(rmText)
                                         .lineLimit(1)
                                 }
-                                Text(subtitle)
-                                    .font(rmFont(11, .regular))
+                                Text(subtitle.isEmpty ? (isLive ? "Прямой эфир" : "") : subtitle)
+                                    .font(.caption)
                                     .foregroundColor(rmTextSub)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 4)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Сейчас играет: \(title)")
+                    .accessibilityHint("Открыть плеер")
 
                     if player.isBuffering {
                         ProgressView()
-                            .tint(rmOrange)
-                            .scaleEffect(0.75)
-                            .frame(width: 38, height: 38)
+                            .tint(rmAccentText)
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("Буферизация")
                     } else {
-                        Button {
+                        RmIconButton(
+                            systemName: player.isPlaying ? "pause.fill" : "play.fill",
+                            accessibilityLabel: player.isPlaying ? "Пауза" : "Продолжить воспроизведение",
+                            size: 18,
+                            tint: rmText
+                        ) {
                             player.togglePlayPause()
-                        } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 19, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 38, height: 38)
+                            RmHaptics.impact(.light)
                         }
-                        .buttonStyle(.plain)
                     }
-                    Button {
-                        player.stop()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(rmTextSub)
-                            .frame(width: 32, height: 36)
-                    }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+
                 if !isLive && player.duration > 0 {
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.10))
-                            Capsule()
-                                .fill(rmOrange)
-                                .frame(width: proxy.size.width * min(max(player.position / player.duration, 0), 1))
-                        }
-                    }
-                    .frame(height: 2)
+                    ProgressView(value: min(max(player.position, 0), player.duration), total: player.duration)
+                        .progressViewStyle(.linear)
+                        .tint(rmAccentText)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                rmBgElev
-                    .overlay(Rectangle().fill(rmBorder).frame(height: 1), alignment: .top)
-            )
+            .background(.ultraThinMaterial)
+            .overlay(alignment: .top) {
+                Divider()
+            }
         }
     }
 }

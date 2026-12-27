@@ -1,9 +1,9 @@
 import SwiftUI
-import AVFoundation
 
 struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
     let selectTab: (AppTab) -> Void
 
@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var selectedQuality = "320"
     @State private var nowPlaying: NowPlaying?
     @State private var nowError: String?
+    @State private var actionError: String?
     @State private var newSlots: [NewSlotItem] = []
     @State private var chart: [ChartItem] = []
     @State private var history: [HistoryItem] = []
@@ -30,393 +31,408 @@ struct HomeView: View {
         player.current?.kind == .live && player.current?.channelId == channel.id
     }
 
+    private var liveStatusText: String {
+        if liveMatchesSelection {
+            if player.isBuffering { return "Буферизация…" }
+            if player.isPlaying { return "Играет" }
+            return "Пауза"
+        }
+        return "Слушать эфир"
+    }
+
+    private var qualityBinding: Binding<String> {
+        Binding(
+            get: { quality },
+            set: { newValue in
+                if channel.id == "medved" { selectedQuality = newValue }
+                if player.current?.kind == .live, player.current?.channelId == channel.id, player.isPlaying {
+                    player.playLive(channel: channel, quality: newValue)
+                    RmHaptics.impact(.light)
+                }
+            }
+        )
+    }
+
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                header
-                if model.settings.showGuestBanner && !model.settings.guestBannerText.isEmpty {
-                    guestBanner
-                }
-                liveCard
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                if model.settings.showDonation {
-                    donationCard
+        RmBackground {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if model.settings.showGuestBanner && !model.settings.guestBannerText.isEmpty {
+                        guestBanner
+                            .padding(.horizontal, 16)
+                    }
+                    liveCard
                         .padding(.horizontal, 16)
-                        .padding(.top, 12)
+                    if model.settings.showDonation {
+                        donationButton
+                            .padding(.horizontal, 16)
+                    }
+                    sectionsGrid
+                        .padding(.horizontal, 16)
+                    if !newSlots.isEmpty {
+                        newSlotsSection
+                    }
+                    if !chart.isEmpty {
+                        chartSection
+                    }
+                    if !history.isEmpty {
+                        historySection
+                    }
+                    if !podcasts.isEmpty {
+                        podcastsSection
+                    }
+                    siteButton
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
                 }
-                sectionsGrid
-                    .padding(.horizontal, 16)
-                    .padding(.top, 20)
-                if !newSlots.isEmpty {
-                    newSlotsSection
-                        .padding(.top, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .navigationTitle("Radio Medved")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                NavigationLink(value: AppRoute.equalizer) {
+                    Image(systemName: "waveform")
                 }
-                if !chart.isEmpty {
-                    chartSection
-                        .padding(.top, 20)
+                .accessibilityLabel("Эквалайзер")
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button {
+                        navigate(.player)
+                    } label: {
+                        Label("Плеер", systemImage: "play.circle")
+                    }
+                    Button {
+                        navigate(.about)
+                    } label: {
+                        Label("О проекте", systemImage: "info.circle")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
-                if !history.isEmpty {
-                    historySection
-                        .padding(.top, 20)
-                }
-                if !podcasts.isEmpty {
-                    podcastsSection
-                        .padding(.top, 20)
-                }
-                siteCard
-                    .padding(.horizontal, 16)
-                    .padding(.top, 22)
-                    .padding(.bottom, 24)
+                .accessibilityLabel("Дополнительно")
             }
         }
-        .scrollIndicators(.hidden)
         .task(id: channel.id) {
             await pollNowPlaying()
         }
         .task(id: channel.id) {
-            newSlots = []
-            chart = []
-            history = []
-            if let slots = try? await model.api.newSlots(channel: channel.id), !Task.isCancelled {
-                newSlots = slots
-            }
-            if let loadedChart = try? await model.api.chart(channel: channel.id), !Task.isCancelled {
-                chart = loadedChart.items
-            }
-            if let loadedHistory = try? await model.api.history(channel: channel.id, limit: 5), !Task.isCancelled {
-                history = loadedHistory
-            }
+            await loadChannelSections()
         }
         .task {
             if let loaded = try? await model.api.podcasts() {
                 podcasts = loaded.filter { !$0.isHidden }
             }
         }
+        .onChange(of: selectedChannelId) { newValue in
+            actionError = nil
+            if player.current?.kind == .live, player.current?.channelId != newValue, player.isPlaying,
+               let item = model.channels.first(where: { $0.id == newValue }) {
+                let nextQuality = item.id == "zoomer" ? "320" : selectedQuality
+                player.playLive(channel: item, quality: nextQuality)
+                RmHaptics.impact(.light)
+            }
+        }
         .onChange(of: player.current) { current in
             if let current = current, current.kind == .live, let id = current.channelId {
                 selectedChannelId = id
-                if id == "medved", let q = current.quality, q == "128" || q == "320" {
-                    selectedQuality = q
+                if id == "medved", let quality = current.quality, quality == "128" || quality == "320" {
+                    selectedQuality = quality
                 }
             }
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            ChannelLogo(channelId: "medved", url: nil, size: 42)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("RADIO MEDVED")
-                    .font(rmFont(20, .black, italic: true))
-                    .foregroundColor(.white)
-                Text("Прямой эфир · \(channel.name)")
-                    .font(rmFont(11, .regular))
-                    .foregroundColor(rmTextSub)
-            }
-            Spacer()
-            Button { navigate(.player) } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(rmOrange)
-                    .frame(width: 38, height: 38)
-            }
-            .buttonStyle(.plain)
-            Button { navigate(.equalizer) } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(rmOrange)
-                    .frame(width: 38, height: 38)
-            }
-            .buttonStyle(.plain)
-            Button {
-                navigate(.about)
-            } label: {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(rmTextSub)
-                    .frame(width: 36, height: 38)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-    }
-
     private var guestBanner: some View {
-        Text(model.settings.guestBannerText)
-            .font(rmFont(12, .bold))
-            .foregroundColor(rmLive)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(rmLive.opacity(0.14)))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(rmLive.opacity(0.3), lineWidth: 1))
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmLiveText)
+                .accessibilityHidden(true)
+            Text(model.settings.guestBannerText)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(rmLiveText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(rmLive.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(rmLive.opacity(0.28), lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 
     private var liveCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
+            Picker("Канал", selection: $selectedChannelId) {
                 ForEach(model.channels) { item in
-                    let selected = item.id == channel.id
-                    Button {
-                        if item.id != channel.id {
-                            selectedChannelId = item.id
-                            if player.current?.kind == .live {
-                                let nextQuality = item.id == "zoomer" ? "320" : selectedQuality
-                                player.playLive(channel: item, quality: nextQuality)
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            ChannelLogo(channelId: item.id, url: item.logoURL, size: 30)
-                            Text(item.name)
-                                .font(rmFont(12, .bold))
-                                .foregroundColor(selected ? .black : .white)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(selected ? rmOrange : Color.white.opacity(0.05))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity)
+                    Text(item.name).tag(item.id)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Канал")
+
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    liveCover
+                    liveInfo
+                }
+            } else {
+                HStack(alignment: .center, spacing: 14) {
+                    liveCover
+                    liveInfo
                 }
             }
 
-            HStack(alignment: .center, spacing: 14) {
-                Button {
-                    if let id = nowPlaying?.trackId {
-                        navigate(.track(id))
-                    }
-                } label: {
-                    ZStack(alignment: .topLeading) {
-                        CoverArt(url: nowPlaying?.coverURL, cornerRadius: 18)
-                            .frame(width: 104, height: 104)
-                        Text("В ЭФИРЕ")
-                            .font(rmFont(8, .black))
-                            .tracking(0.6)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(rmLive))
-                            .padding(8)
-                    }
-                }
-                .buttonStyle(.plain)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(nowPlaying?.title ?? (nowError != nil ? "Нет данных эфира" : "Подключаемся..."))
-                        .font(rmFont(19, .heavy))
-                        .foregroundColor(.white)
-                        .lineLimit(2)
-                    Text(nowPlaying?.artist ?? channel.name)
-                        .font(rmFont(13, .semibold))
-                        .foregroundColor(rmTextSub)
-                        .lineLimit(2)
-                    Spacer(minLength: 2)
-                    HStack(spacing: 10) {
-                        Button {
-                            if liveMatchesSelection {
-                                player.togglePlayPause()
-                            } else {
-                                player.playLive(channel: channel, quality: quality)
-                            }
-                        } label: {
-                            ZStack {
-                                Circle().fill(rmOrange).frame(width: 54, height: 54)
-                                if liveMatchesSelection && player.isBuffering {
-                                    ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: .black))
-                                        .scaleEffect(0.8)
-                                } else {
-                                    Image(systemName: player.isPlaying && liveMatchesSelection ? "pause.fill" : "play.fill")
-                                        .font(.system(size: 22, weight: .bold))
-                                        .foregroundColor(.black)
-                                        .offset(x: player.isPlaying && liveMatchesSelection ? 0 : 1)
-                                }
-                            }
-                        }
-                        .buttonStyle(ScaleButtonStyle())
-                        Text(liveMatchesSelection
-                             ? (player.isBuffering ? "Буферизация..." : (player.isPlaying ? "Играет" : "Пауза"))
-                             : "Слушать эфир")
-                            .font(rmFont(11, .bold))
-                            .foregroundColor(player.isPlaying && liveMatchesSelection ? rmOrangeLight : rmTextSub)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let actionError = actionError {
+                ErrorBannerView(message: actionError)
+            }
+            if let playbackError = player.errorMessage, liveMatchesSelection {
+                ErrorBannerView(message: playbackError)
             }
 
             HStack(spacing: 8) {
-                Text("Качество")
-                    .font(rmFont(11, .semibold))
-                    .foregroundColor(rmTextSub)
-                let qualities = channel.id == "zoomer" ? ["320"] : ["320", "128"]
-                ForEach(qualities, id: \.self) { value in
-                    ChipButton(
-                        title: value == "320" ? "AAC 320" : "AAC 128",
-                        selected: quality == value
-                    ) {
-                        if value != quality {
-                            if channel.id == "medved" { selectedQuality = value }
-                            if player.current?.kind == .live, player.current?.channelId == channel.id {
-                                player.playLive(channel: channel, quality: channel.id == "zoomer" ? "320" : value)
-                            }
-                        }
-                    }
-                }
-                Spacer(minLength: 4)
-                if let trackId = nowPlaying?.trackId {
-                    let isFavorite = model.favorites.contains(trackId)
-                    Button {
-                        if model.user == nil {
-                            model.requestAuth()
-                        } else {
-                            Task { _ = try? await model.toggleFavorite(trackId: trackId) }
-                        }
-                    } label: {
-                        Image(systemName: isFavorite ? "heart.fill" : "heart")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(isFavorite ? rmLive : rmTextSub)
-                            .frame(width: 34, height: 34)
-                    }
-                    .buttonStyle(.plain)
-                    Button {
-                        Task {
-                            if let full = try? await model.api.trackById(id: trackId),
-                               let url = full.customClipURL ?? full.previewURL {
-                                await MainActor.run {
-                                    player.playPreview(
-                                        url: url,
-                                        title: nowPlaying?.title ?? full.title,
-                                        artist: nowPlaying?.artist ?? full.artist,
-                                        artworkURL: nowPlaying?.coverURL ?? full.coverURL
-                                    )
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "headphones")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(rmTextSub)
-                            .frame(width: 34, height: 34)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            HStack(spacing: 6) {
-                Button {
-                    player.setVolume(player.volume > 0.01 ? 0 : 0.8)
-                } label: {
-                    Image(systemName: player.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 14, weight: .semibold))
+                if channel.id == "zoomer" {
+                    Text("Качество")
+                        .font(.subheadline)
                         .foregroundColor(rmTextSub)
-                        .frame(width: 30, height: 30)
+                    Spacer(minLength: 4)
+                    Text("AAC 320")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(rmText)
+                } else {
+                    Picker("Качество", selection: qualityBinding) {
+                        Text("AAC 320").tag("320")
+                        Text("AAC 128").tag("128")
+                    }
+                    .pickerStyle(.menu)
+                    .tint(rmAccentText)
                 }
-                .buttonStyle(.plain)
-                Slider(
-                    value: Binding(
-                        get: { Double(player.volume) },
-                        set: { player.setVolume(Float($0)) }
-                    ),
-                    in: 0...1
-                )
-                .tint(rmOrange)
-                Text("\(Int(player.volume * 100))%")
-                    .font(rmFont(11, .semibold))
-                    .foregroundColor(rmTextSub)
-                    .frame(width: 38, alignment: .trailing)
-                Button { navigate(.player) } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(rmOrange)
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
             }
         }
-        .glassCard(padding: 16)
+        .rmCard(padding: 16)
     }
 
-    private var donationCard: some View {
+    private var liveCover: some View {
+        let cover = ZStack(alignment: .topLeading) {
+            CoverArt(url: nowPlaying?.coverURL, cornerRadius: 18)
+                .frame(width: 112, height: 112)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 5, height: 5)
+                Text("В ЭФИРЕ")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.white)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(rmLive))
+            .padding(8)
+            .accessibilityHidden(true)
+        }
+        return Group {
+            if let trackId = nowPlaying?.trackId {
+                Button {
+                    navigate(.track(trackId))
+                } label: {
+                    cover
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Сейчас в эфире: \(nowPlaying?.title ?? channel.name)")
+                .accessibilityHint("Открыть страницу трека")
+            } else {
+                cover.accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var liveInfo: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(nowPlaying?.title ?? (nowError != nil ? "Нет данных эфира" : "Подключаемся…"))
+                .font(rmFont(20, .heavy))
+                .foregroundColor(rmText)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(nowPlaying?.artist ?? channel.name)
+                .font(.subheadline)
+                .foregroundColor(rmTextSub)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            if let nowError = nowError, nowPlaying == nil {
+                Text(nowError)
+                    .font(.caption)
+                    .foregroundColor(rmLiveText)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    playLiveOrToggle()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(rmAccentFill)
+                            .frame(width: 56, height: 56)
+                        if liveMatchesSelection && player.isBuffering {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: rmOnAccent))
+                                .scaleEffect(0.8)
+                        } else {
+                            Image(systemName: liveMatchesSelection && player.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundColor(rmOnAccent)
+                                .offset(x: liveMatchesSelection && player.isPlaying ? 0 : 1)
+                        }
+                    }
+                }
+                .buttonStyle(ScaleButtonStyle())
+                .accessibilityLabel(liveMatchesSelection && player.isPlaying ? "Пауза" : "Слушать эфир")
+                Text(liveStatusText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(liveMatchesSelection && player.isPlaying ? rmAccentText : rmTextSub)
+                    .lineLimit(2)
+            }
+            if let trackId = nowPlaying?.trackId {
+                let isFavorite = model.favorites.contains(trackId)
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 8) {
+                        SecondaryPillButton(
+                            title: isFavorite ? "В избранном" : "В избранное",
+                            icon: isFavorite ? "heart.fill" : "heart"
+                        ) {
+                            toggleFavorite(trackId)
+                        }
+                        .accessibilityLabel(isFavorite ? "Убрать трек из избранного" : "Добавить трек в избранное")
+                        .frame(maxWidth: .infinity)
+                        SecondaryPillButton(title: "Слушать превью", icon: "headphones") {
+                            openTrackPreview(trackId)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        SecondaryPillButton(
+                            title: isFavorite ? "В избранном" : "В избранное",
+                            icon: isFavorite ? "heart.fill" : "heart"
+                        ) {
+                            toggleFavorite(trackId)
+                        }
+                        .accessibilityLabel(isFavorite ? "Убрать трек из избранного" : "Добавить трек в избранное")
+                        SecondaryPillButton(title: "Превью", icon: "headphones") {
+                            openTrackPreview(trackId)
+                        }
+                        .accessibilityLabel("Слушать превью трека")
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var donationButton: some View {
         Button {
             openExternalURL(model.settings.donationURL)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "heart.fill")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(rmOrange)
-                    .frame(width: 38, height: 38)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(rmOrange.opacity(0.15)))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 40, height: 40)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(rmFieldFill))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Поддержать радио")
-                        .font(rmFont(13, .bold))
-                        .foregroundColor(.white)
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmText)
                     Text("dalink.to/radiomedved")
-                        .font(rmFont(11, .regular))
+                        .font(.footnote)
                         .foregroundColor(rmTextSub)
                 }
                 Spacer()
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 14, weight: .semibold))
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
                     .foregroundColor(rmTextSub)
+                    .accessibilityHidden(true)
             }
-            .glassCard(padding: 14)
+            .rmCard(padding: 14, cornerRadius: 16)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Поддержать радио")
+        .accessibilityHint("Открывает сайт dalink.to")
     }
 
     private var sectionsGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(title: "Разделы")
-            let tiles: [HomeQuickTile] = [
-                HomeQuickTile(title: "История", icon: "clock.arrow.circlepath") { selectTab(.history) },
-                HomeQuickTile(title: "Чарт", icon: "chart.line.uptrend.xyaxis") { navigate(.chart) },
-                HomeQuickTile(title: "Новинки", icon: "sparkles") { navigate(.new) },
-                HomeQuickTile(title: "Подкасты", icon: "mic.fill") { selectTab(.podcasts) },
-                HomeQuickTile(title: "Избранное", icon: "heart.fill") { navigate(.favorites) },
-                HomeQuickTile(title: "Тест треков", icon: "music.note.list") { navigate(.test) },
-                HomeQuickTile(title: "Эквалайзер", icon: "waveform") { navigate(.equalizer) },
-                HomeQuickTile(title: "О проекте", icon: "info.circle") { navigate(.about) },
-            ]
-            let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(tiles) { tile in
-                    Button(action: tile.action) {
-                        HStack(spacing: 10) {
-                            Image(systemName: tile.icon)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(rmOrange)
-                                .frame(width: 32, height: 32)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(rmOrange.opacity(0.13)))
-                            Text(tile.title)
-                                .font(rmFont(12, .semibold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 16).fill(rmBgElev))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(rmBorder, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 260 : 150), spacing: 10)],
+                spacing: 10
+            ) {
+                Button {
+                    selectTab(.history)
+                } label: {
+                    HomeTileLabel(title: "История", systemImage: "clock.fill")
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("История")
+
+                NavigationLink(value: AppRoute.chart) {
+                    HomeTileLabel(title: "Чарт", systemImage: "chart.line.uptrend.xyaxis")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Чарт")
+
+                NavigationLink(value: AppRoute.new) {
+                    HomeTileLabel(title: "Новинки", systemImage: "sparkles")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Новинки")
+
+                Button {
+                    selectTab(.podcasts)
+                } label: {
+                    HomeTileLabel(title: "Подкасты", systemImage: "mic.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Подкасты")
+
+                NavigationLink(value: AppRoute.favorites) {
+                    HomeTileLabel(title: "Избранное", systemImage: "heart.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Избранное")
+
+                NavigationLink(value: AppRoute.test) {
+                    HomeTileLabel(title: "Тест треков", systemImage: "music.note.list")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Тест треков")
+
+                NavigationLink(value: AppRoute.equalizer) {
+                    HomeTileLabel(title: "Эквалайзер", systemImage: "waveform")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Эквалайзер")
+
+                NavigationLink(value: AppRoute.about) {
+                    HomeTileLabel(title: "О проекте", systemImage: "info.circle")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("О проекте")
             }
         }
     }
 
     private var newSlotsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "Новинки на волне", actionTitle: "Все") { navigate(.new) }
+            SectionTitle(title: "Новинки", actionTitle: "Все") { navigate(.new) }
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
@@ -441,11 +457,13 @@ struct HomeView: View {
                     onTap: { navigate(.track(item.trackId)) },
                     leading: AnyView(
                         Text("\(item.position)")
-                            .font(rmFont(16, .heavy))
-                            .foregroundColor(item.position <= 3 ? rmOrange : rmTextSub)
+                            .font(.headline.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundColor(item.position <= 3 ? rmAccentText : rmTextSub)
+                            .frame(minWidth: 24, alignment: .leading)
                     )
                 )
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
             }
         }
     }
@@ -463,7 +481,7 @@ struct HomeView: View {
                     coverURL: item.coverURL,
                     onTap: { navigate(.track(item.id)) }
                 )
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
             }
         }
     }
@@ -477,9 +495,15 @@ struct HomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(podcasts) { podcast in
-                        PodcastCardView(podcast: podcast)
-                            .frame(width: 190)
-                            .onTapGesture { navigate(.podcast(podcast.id)) }
+                        Button {
+                            navigate(.podcast(podcast.id))
+                        } label: {
+                            PodcastCardView(podcast: podcast)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(width: 190)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(podcast.title)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -487,7 +511,7 @@ struct HomeView: View {
         }
     }
 
-    private var siteCard: some View {
+    private var siteButton: some View {
         Button {
             openExternalURL("https://www.radiomedved.ru")
         } label: {
@@ -495,20 +519,80 @@ struct HomeView: View {
                 ChannelLogo(channelId: "medved", url: nil, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("radiomedved.ru")
-                        .font(rmFont(14, .bold))
-                        .foregroundColor(.white)
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmText)
                     Text("Официальный сайт радио")
-                        .font(rmFont(12, .regular))
+                        .font(.footnote)
                         .foregroundColor(rmTextSub)
                 }
                 Spacer()
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(rmOrange)
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .accessibilityHidden(true)
             }
-            .glassCard(padding: 16)
+            .rmCard(padding: 14, cornerRadius: 16)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Официальный сайт radiomedved.ru")
+    }
+
+    private func playLiveOrToggle() {
+        actionError = nil
+        if liveMatchesSelection {
+            player.togglePlayPause()
+        } else {
+            player.playLive(channel: channel, quality: quality)
+        }
+        RmHaptics.impact(.light)
+    }
+
+    private func toggleFavorite(_ trackId: Int) {
+        if model.user == nil {
+            model.requestAuth()
+            return
+        }
+        actionError = nil
+        Task {
+            do {
+                let favorited = try await model.toggleFavorite(trackId: trackId)
+                if favorited {
+                    RmHaptics.success()
+                } else {
+                    RmHaptics.selection()
+                }
+            } catch {
+                actionError = error.localizedDescription
+                RmHaptics.error()
+            }
+        }
+    }
+
+    private func openTrackPreview(_ trackId: Int) {
+        actionError = nil
+        Task {
+            do {
+                guard let full = try await model.api.trackById(id: trackId),
+                      let url = full.customClipURL ?? full.previewURL else {
+                    actionError = "Для этого трека пока нет превью."
+                    RmHaptics.error()
+                    return
+                }
+                player.playPreview(
+                    url: url,
+                    title: nowPlaying?.title ?? full.title,
+                    artist: nowPlaying?.artist ?? full.artist,
+                    artworkURL: nowPlaying?.coverURL ?? full.coverURL,
+                    mediaId: "preview:track:\(trackId)"
+                )
+                RmHaptics.impact(.light)
+            } catch {
+                actionError = error.localizedDescription
+                RmHaptics.error()
+            }
+        }
     }
 
     private func pollNowPlaying() async {
@@ -529,54 +613,100 @@ struct HomeView: View {
             try? await Task.sleep(nanoseconds: 7_000_000_000)
         }
     }
+
+    private func loadChannelSections() async {
+        newSlots = []
+        chart = []
+        history = []
+        if let slots = try? await model.api.newSlots(channel: channel.id), !Task.isCancelled {
+            newSlots = slots
+        }
+        if let loadedChart = try? await model.api.chart(channel: channel.id), !Task.isCancelled {
+            chart = loadedChart.items
+        }
+        if let loadedHistory = try? await model.api.history(channel: channel.id, limit: 5), !Task.isCancelled {
+            history = loadedHistory
+        }
+    }
 }
 
-private struct HomeQuickTile: Identifiable {
+private struct HomeTileLabel: View {
     let title: String
-    let icon: String
-    let action: () -> Void
-    var id: String { title }
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(rmAccentText)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(rmFieldFill))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmText)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rmBgElev))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(rmBorder, lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
 }
 
 struct TrackCard: View {
     let track: TrackItem
     let navigate: (AppRoute) -> Void
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var cardWidth: CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 190 : 150
+    }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .topTrailing) {
             Button {
                 navigate(.track(track.id))
             } label: {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
                     CoverArt(url: track.coverURL, cornerRadius: 16)
-                        .frame(width: 140, height: 140)
-                    Spacer().frame(height: 8)
+                        .frame(width: cardWidth, height: cardWidth)
                     Text(track.title)
-                        .font(rmFont(13, .semibold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(rmText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                     Text(track.artist)
-                        .font(rmFont(11, .regular))
+                        .font(.caption)
                         .foregroundColor(rmTextSub)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
-                .frame(width: 140, alignment: .leading)
+                .frame(width: cardWidth, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(track.title), \(track.artist)")
 
             Button {
                 player.playTrack(track)
+                RmHaptics.impact(.light)
             } label: {
                 Image(systemName: "play.fill")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.black)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(rmOrange))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(rmOnAccent)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(rmAccentFill))
             }
-            .buttonStyle(.plain)
-            .offset(x: -8, y: 58)
+            .buttonStyle(ScaleButtonStyle())
+            .padding(8)
+            .accessibilityLabel("Слушать \(track.title)")
         }
     }
 }
@@ -586,18 +716,19 @@ struct PodcastCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CoverArt(url: podcast.imageURL, cornerRadius: 12)
-                .aspectRatio(1, contentMode: .fit)
+            CoverArt(url: podcast.imageURL, cornerRadius: 14)
+                .frame(width: 170, height: 170)
             Text(podcast.title)
-                .font(rmFont(14, .heavy))
-                .foregroundColor(.white)
-                .lineLimit(1)
-            Text(podcast.isComingSoon ? "Скоро" : "\(podcast.episodes.count) вып.")
-                .font(rmFont(11, .semibold))
-                .foregroundColor(podcast.isComingSoon ? rmOrange : rmTextSub)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmText)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Text(podcast.isComingSoon ? "Скоро" : rmCount(podcast.episodes.count, "выпуск", "выпуска", "выпусков"))
+                .font(.caption.weight(.semibold))
+                .foregroundColor(podcast.isComingSoon ? rmAccentText : rmTextSub)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 18).fill(rmBgElev))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(rmBorder, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmBgElev))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(rmBorder, lineWidth: 1))
     }
 }

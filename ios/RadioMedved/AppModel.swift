@@ -133,7 +133,7 @@ final class AppModel: ObservableObject {
 
     func toggleFavorite(trackId: Int) async throws -> Bool {
         guard user != nil else {
-            throw APIError(status: 401, message: "Войдите, чтобы добавлять треки в избранное")
+            throw APIError(status: 401, message: "Войдите в аккаунт, чтобы добавить трек в избранное.")
         }
         let favorited = try await api.toggleFavorite(trackId: trackId)
         if favorited {

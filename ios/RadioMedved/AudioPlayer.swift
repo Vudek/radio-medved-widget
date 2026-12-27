@@ -51,6 +51,9 @@ final class AudioPlayer: NSObject, ObservableObject {
     private var itemStatusObservation: NSKeyValueObservation?
     private var itemFailureObserver: NSObjectProtocol?
     private var itemEndObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
+    private var wasPlayingBeforeInterruption = false
     private var loadTask: Task<Void, Never>?
     private var metadataTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -73,8 +76,8 @@ final class AudioPlayer: NSObject, ObservableObject {
                     self?.dsp.update(settings)
                 }
             }
-        configureAudioSession()
         observePlayer()
+        observeAudioSession()
         configureRemoteCommands()
         addPeriodicTimeObserver()
     }
@@ -83,6 +86,65 @@ final class AudioPlayer: NSObject, ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetoothA2DP])
         try? session.setActive(true)
+    }
+
+    private func deactivateAudioSession() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func observeAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            guard let rawValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawValue) else { return }
+            var shouldResume = false
+            if type == .ended {
+                let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
+            }
+            Task { @MainActor [weak self] in
+                self?.handleInterruption(type: type, shouldResume: shouldResume)
+            }
+        }
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            guard let rawValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: rawValue) else { return }
+            Task { @MainActor [weak self] in
+                self?.handleRouteChange(reason)
+            }
+        }
+    }
+
+    private func handleInterruption(type: AVAudioSession.InterruptionType, shouldResume: Bool) {
+        switch type {
+        case .began:
+            wasPlayingBeforeInterruption = isPlaying
+            if isPlaying {
+                pause()
+            }
+        case .ended:
+            let shouldContinue = shouldResume && wasPlayingBeforeInterruption && current != nil
+            wasPlayingBeforeInterruption = false
+            if shouldContinue {
+                resume()
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason) {
+        if reason == .oldDeviceUnavailable, isPlaying {
+            pause()
+        }
     }
 
     private func observePlayer() {
@@ -136,7 +198,14 @@ final class AudioPlayer: NSObject, ObservableObject {
         center.changePlaybackPositionCommand.isEnabled = true
 
         center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.resume() }
+            Task { @MainActor in
+                guard let self = self else { return }
+                if self.current == nil {
+                    self.togglePlayPause()
+                } else {
+                    self.resume()
+                }
+            }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
@@ -253,17 +322,28 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     func playTrack(_ track: TrackItem) {
+        let mediaId = "preview:track:\(track.id)"
         if let url = track.customClipURL ?? track.previewURL {
-            playPreview(url: url, title: track.title, artist: track.artist, artworkURL: track.coverURL)
+            playPreview(
+                url: url,
+                title: track.title,
+                artist: track.artist,
+                artworkURL: track.coverURL,
+                mediaId: mediaId
+            )
         } else {
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let full = try? await self.api.trackById(id: track.id)
                 let url = full?.customClipURL ?? full?.previewURL
                 if let url = url {
-                    await MainActor.run {
-                        self.playPreview(url: url, title: track.title, artist: track.artist, artworkURL: track.coverURL)
-                    }
+                    self.playPreview(
+                        url: url,
+                        title: track.title,
+                        artist: track.artist,
+                        artworkURL: track.coverURL,
+                        mediaId: mediaId
+                    )
                 }
             }
         }
@@ -284,6 +364,16 @@ final class AudioPlayer: NSObject, ObservableObject {
         }
     }
 
+    func playNextStation() {
+        guard current?.kind == .live else { return }
+        onNextStation?()
+    }
+
+    func playPreviousStation() {
+        guard current?.kind == .live else { return }
+        onPreviousStation?()
+    }
+
     func pause() {
         guard current != nil else { return }
         playIntent = false
@@ -295,6 +385,7 @@ final class AudioPlayer: NSObject, ObservableObject {
             metadataTask = nil
             player.replaceCurrentItem(with: nil)
         }
+        deactivateAudioSession()
         updateNowPlayingInfo()
     }
 
@@ -354,6 +445,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         artworkURL = nil
         artworkImage = nil
         errorMessage = nil
+        deactivateAudioSession()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
     }
@@ -398,6 +490,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         playIntent = true
         isPlaying = true
         isBuffering = true
+        configureAudioSession()
         updateNowPlayingInfo()
         loadTask = Task { @MainActor [weak self] in
             await self?.loadItem(descriptor: descriptor, urlString: urlString)
@@ -494,7 +587,7 @@ final class AudioPlayer: NSObject, ObservableObject {
             errorMessage = nil
             isBuffering = playIntent && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         case .failed:
-            errorMessage = message ?? "Ошибка воспроизведения"
+            errorMessage = message ?? "Не удалось запустить поток. Проверьте подключение и попробуйте ещё раз."
             if current?.kind == .live && playIntent {
                 scheduleReconnect()
             } else {
@@ -514,7 +607,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         if current?.kind == .live && playIntent {
             scheduleReconnect()
         } else {
-            errorMessage = "Не удалось воспроизвести аудио"
+            errorMessage = "Не удалось воспроизвести аудио. Попробуйте повторить позже."
             playIntent = false
             isPlaying = false
             isBuffering = false
@@ -587,7 +680,16 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     private func localChannelImage(_ channelId: String) -> UIImage? {
-        UIImage(named: channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved")
+        guard let logo = UIImage(named: channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved") else {
+            return nil
+        }
+        let size = logo.size
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            UIColor(red: 0.07, green: 0.07, blue: 0.07, alpha: 1).setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            logo.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 
     private func updateNowPlayingInfo() {
