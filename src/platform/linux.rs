@@ -120,11 +120,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                     controller.borrow_mut().select_quality_index(index);
                     area_press.queue_draw();
                 }
-                Some(UiHit::PresetMenu) => {
-                    controller.borrow_mut().toggle_preset_menu();
-                    area_press.queue_draw();
-                }
-                Some(UiHit::PresetOption(index)) => {
+                Some(UiHit::Preset(index)) => {
                     controller.borrow_mut().apply_equalizer_preset(index);
                     area_press.queue_draw();
                 }
@@ -239,7 +235,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
             let key = event.keyval();
             if key == gdk::keys::constants::Escape {
                 let mut ctrl = controller.borrow_mut();
-                if ctrl.state.quality_menu_open || ctrl.state.preset_menu_open {
+                if ctrl.state.quality_menu_open {
                     ctrl.close_menus();
                     drop(ctrl);
                     area_key.queue_draw();

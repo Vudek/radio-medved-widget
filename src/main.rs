@@ -93,11 +93,6 @@ fn render_previews(dir: &str) -> Result<(), String> {
     let mut equalizer_view = playing(false);
     equalizer_view.equalizer = equalizer::EqualizerSettings::preset("Bass Boost");
     equalizer_view.equalizer_open = true;
-    let mut equalizer_preset = playing(false);
-    equalizer_preset.equalizer = equalizer::EqualizerSettings::preset("Bass Boost");
-    equalizer_preset.equalizer_open = true;
-    equalizer_preset.preset_menu_open = true;
-    equalizer_preset.hover = Some(model::UiHit::PresetOption(4));
 
     let mut renderer = ui::Renderer::new()?;
     let previews = [
@@ -108,7 +103,6 @@ fn render_previews(dir: &str) -> Result<(), String> {
         ("desktop-volume.png", &volume),
         ("desktop-quality.png", &quality),
         ("desktop-equalizer.png", &equalizer_view),
-        ("desktop-equalizer-preset.png", &equalizer_preset),
     ];
     for (name, state) in previews {
         let png = renderer.render_png(state)?;
