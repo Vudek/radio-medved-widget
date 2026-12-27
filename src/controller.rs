@@ -8,8 +8,8 @@ use crate::metadata::{
     new_shared_station, set_shared_station, spawn_metadata_worker, SharedStation,
 };
 use crate::model::{
-    AppState, Config, MediaKey, Playback, TrayState, UiEvent, UiHit, OFFICIAL_SITE, STATIONS,
-    VOLUME_MAX,
+    AppState, Config, MediaKey, Playback, Shortcut, TrayState, UiEvent, UiHit, OFFICIAL_SITE,
+    STATIONS, VOLUME_MAX,
 };
 use crate::platform;
 use crate::ui;
@@ -244,6 +244,39 @@ impl Controller {
             (self.state.volume_anim - step).max(target)
         };
         true
+    }
+
+    /// Applies a keyboard shortcut from the desktop window.
+    pub fn handle_shortcut(&mut self, shortcut: Shortcut) {
+        match shortcut {
+            Shortcut::PlayPause => self.toggle_play_pause(),
+            Shortcut::Mute => self.toggle_mute(),
+            Shortcut::VolumeUp => self.nudge_volume(5),
+            Shortcut::VolumeDown => self.nudge_volume(-5),
+            Shortcut::SelectStation(index) => self.select_station_from_header(index),
+            Shortcut::CycleQuality => self.cycle_quality(),
+        }
+    }
+
+    fn nudge_volume(&mut self, delta: i32) {
+        let next = (self.state.volume as i32 + delta).clamp(0, VOLUME_MAX as i32) as u32;
+        self.state.volume = next;
+        self.state.muted = false;
+        self.audio.set_volume(self.state.effective_volume());
+        self.save_config();
+    }
+
+    fn cycle_quality(&mut self) {
+        let qualities = self.state.active_qualities();
+        if qualities.len() < 2 {
+            return;
+        }
+        let current_id = self.state.active_quality().id;
+        let current_index = qualities
+            .iter()
+            .position(|quality| quality.id == current_id)
+            .unwrap_or(0);
+        self.select_quality_index((current_index + 1) % qualities.len());
     }
 
     pub fn tray_state(&self) -> TrayState {

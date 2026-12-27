@@ -59,6 +59,9 @@ final class AudioPlayer: NSObject, ObservableObject {
     private var retryTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var playIntent = false
+    private var itemFailed = false
+    private var playbackEnded = false
+    private var itemMediaId: String?
     private var artworkImage: UIImage?
     private var loadedArtworkURL: String?
 
@@ -266,6 +269,9 @@ final class AudioPlayer: NSObject, ObservableObject {
         )
         metadataTitle = channel.name
         metadataArtist = "Прямой эфир"
+        artworkTask?.cancel()
+        artworkTask = nil
+        loadedArtworkURL = nil
         artworkURL = channel.logoURL
         artworkImage = localChannelImage(channel.id)
         loadAndPlay(descriptor: descriptor, urlString: url)
@@ -379,10 +385,15 @@ final class AudioPlayer: NSObject, ObservableObject {
         playIntent = false
         isPlaying = false
         isBuffering = false
+        loadTask?.cancel()
+        loadTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         player.pause()
         if current?.kind == .live {
             metadataTask?.cancel()
             metadataTask = nil
+            clearItemObservers()
             player.replaceCurrentItem(with: nil)
         }
         deactivateAudioSession()
@@ -410,11 +421,23 @@ final class AudioPlayer: NSObject, ObservableObject {
             )
             loadAndPlay(descriptor: updated, urlString: url)
             startMetadataPolling(channelId: channelId)
-        } else if player.currentItem != nil {
+        } else if let item = player.currentItem,
+                  itemMediaId == descriptor.mediaId,
+                  !itemFailed,
+                  !playbackEnded,
+                  item.status != .failed {
+            errorMessage = nil
             configureAudioSession()
             playIntent = true
             isPlaying = true
             isBuffering = true
+            let itemDuration = item.duration.seconds
+            let itemPosition = player.currentTime().seconds
+            if itemDuration.isFinite, itemDuration > 0,
+               itemPosition.isFinite, itemPosition >= itemDuration - 0.5 {
+                player.seek(to: CMTime(seconds: 0, preferredTimescale: 600))
+                position = 0
+            }
             player.play()
             updateNowPlayingInfo()
         } else {
@@ -422,16 +445,46 @@ final class AudioPlayer: NSObject, ObservableObject {
         }
     }
 
+    func updatePausedLiveQuality(channel: Channel, quality: String) {
+        let normalized = channel.id == "zoomer" ? "320" : quality
+        defaults.set(channel.id, forKey: "rm_last_channel")
+        defaults.set(normalized, forKey: "rm_last_quality")
+        guard let descriptor = current,
+              descriptor.kind == .live,
+              descriptor.channelId == channel.id,
+              !isPlaying,
+              descriptor.quality != normalized else { return }
+        let url = qualityStreamURL(channelId: channel.id, quality: normalized) +
+            "?t=\(Int(Date().timeIntervalSince1970 * 1000))"
+        current = PlaybackDescriptor(
+            kind: .live,
+            mediaId: "live:\(channel.id):\(normalized)",
+            url: url,
+            channelId: channel.id,
+            quality: normalized,
+            podcastId: nil,
+            episodeId: nil,
+            title: descriptor.title,
+            artist: descriptor.artist,
+            artworkURL: descriptor.artworkURL
+        )
+        updateNowPlayingInfo()
+    }
+
     func stop() {
         loadTask?.cancel()
         metadataTask?.cancel()
         retryTask?.cancel()
         artworkTask?.cancel()
+        clearItemObservers()
         loadTask = nil
         metadataTask = nil
         retryTask = nil
         artworkTask = nil
         playIntent = false
+        itemFailed = false
+        playbackEnded = false
+        itemMediaId = nil
         isPlaying = false
         isBuffering = false
         player.pause()
@@ -444,6 +497,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         metadataArtist = ""
         artworkURL = nil
         artworkImage = nil
+        loadedArtworkURL = nil
         errorMessage = nil
         deactivateAudioSession()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -455,6 +509,9 @@ final class AudioPlayer: NSObject, ObservableObject {
         let target = max(0, min(seconds, duration > 0 ? duration : seconds))
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
         position = target
+        if duration > 0, target < duration - 0.5 {
+            playbackEnded = false
+        }
         updateNowPlayingInfo()
     }
 
@@ -477,6 +534,7 @@ final class AudioPlayer: NSObject, ObservableObject {
     private func loadAndPlay(descriptor: PlaybackDescriptor, urlString: String) {
         loadTask?.cancel()
         retryTask?.cancel()
+        clearItemObservers()
         retryTask = nil
         if descriptor.kind != .live {
             metadataTask?.cancel()
@@ -513,7 +571,7 @@ final class AudioPlayer: NSObject, ObservableObject {
             audioTrack = nil
         }
         if Task.isCancelled { return }
-        guard current?.mediaId == descriptor.mediaId else { return }
+        guard playIntent, current?.mediaId == descriptor.mediaId else { return }
         let item = AVPlayerItem(asset: asset)
         if let track = audioTrack, let tap = EqualizerTapFactory.makeTap(dsp: dsp) {
             let parameters = AVMutableAudioMixInputParameters(track: track)
@@ -522,34 +580,48 @@ final class AudioPlayer: NSObject, ObservableObject {
             mix.inputParameters = [parameters]
             item.audioMix = mix
         }
+        itemFailed = false
+        playbackEnded = false
+        itemMediaId = descriptor.mediaId
         observeItem(item)
         player.replaceCurrentItem(with: item)
         configureAudioSession()
         player.volume = volume
         player.automaticallyWaitsToMinimizeStalling = true
         player.play()
+        let mediaId = descriptor.mediaId
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 400_000_000)
-            guard let self = self else { return }
+            guard let self = self, self.playIntent, self.current?.mediaId == mediaId else { return }
             self.isBuffering = self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
                 self.player.currentItem?.status == .unknown
         }
         updateNowPlayingInfo()
     }
 
-    private func observeItem(_ item: AVPlayerItem) {
+    private func clearItemObservers() {
         itemStatusObservation = nil
         if let token = itemFailureObserver {
             NotificationCenter.default.removeObserver(token)
+            itemFailureObserver = nil
         }
         if let token = itemEndObserver {
             NotificationCenter.default.removeObserver(token)
+            itemEndObserver = nil
         }
+    }
+
+    private func observeItem(_ item: AVPlayerItem) {
+        clearItemObservers()
+        let itemIdentifier = ObjectIdentifier(item)
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
             let message = item.error?.localizedDescription
             Task { @MainActor [weak self] in
-                self?.handleItemStatus(status, errorMessage: message)
+                guard let self = self,
+                      let currentItem = self.player.currentItem,
+                      ObjectIdentifier(currentItem) == itemIdentifier else { return }
+                self.handleItemStatus(status, errorMessage: message)
             }
         }
         itemFailureObserver = NotificationCenter.default.addObserver(
@@ -558,7 +630,10 @@ final class AudioPlayer: NSObject, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.handleItemFailure()
+                guard let self = self,
+                      let currentItem = self.player.currentItem,
+                      ObjectIdentifier(currentItem) == itemIdentifier else { return }
+                self.handleItemFailure()
             }
         }
         itemEndObserver = NotificationCenter.default.addObserver(
@@ -567,7 +642,9 @@ final class AudioPlayer: NSObject, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self = self else { return }
+                guard let self = self,
+                      let currentItem = self.player.currentItem,
+                      ObjectIdentifier(currentItem) == itemIdentifier else { return }
                 if self.current?.kind == .live && self.playIntent {
                     self.scheduleReconnect()
                 } else {
@@ -575,6 +652,7 @@ final class AudioPlayer: NSObject, ObservableObject {
                     self.isPlaying = false
                     self.isBuffering = false
                     self.position = self.duration
+                    self.playbackEnded = self.current?.kind != .live
                     self.updateNowPlayingInfo()
                 }
             }
@@ -588,6 +666,7 @@ final class AudioPlayer: NSObject, ObservableObject {
             isBuffering = playIntent && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         case .failed:
             errorMessage = message ?? "Не удалось запустить поток. Проверьте подключение и попробуйте ещё раз."
+            itemFailed = true
             if current?.kind == .live && playIntent {
                 scheduleReconnect()
             } else {
@@ -604,6 +683,7 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     private func handleItemFailure() {
+        itemFailed = true
         if current?.kind == .live && playIntent {
             scheduleReconnect()
         } else {
@@ -641,14 +721,20 @@ final class AudioPlayer: NSObject, ObservableObject {
         metadataTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self = self else { return }
-                if let now = try? await self.api.nowPlaying(channel: channelId) {
+                if let now = try? await self.api.nowPlaying(channel: channelId), !Task.isCancelled {
                     await MainActor.run {
-                        guard self.current?.kind == .live, self.current?.channelId == channelId else { return }
+                        guard self.current?.kind == .live,
+                              self.current?.channelId == channelId,
+                              self.playIntent else { return }
                         self.metadataTitle = now.title
                         self.metadataArtist = now.artist
-                        self.artworkURL = now.coverURL
-                        self.updateNowPlayingInfo()
+                        if let cover = now.coverURL, !cover.isEmpty {
+                            self.artworkURL = cover
+                        } else {
+                            self.artworkURL = self.current?.artworkURL
+                        }
                         self.loadArtwork(url: now.coverURL)
+                        self.updateNowPlayingInfo()
                     }
                 }
                 try? await Task.sleep(nanoseconds: 7_000_000_000)
@@ -658,8 +744,13 @@ final class AudioPlayer: NSObject, ObservableObject {
 
     private func loadArtwork(url: String?) {
         artworkTask?.cancel()
+        artworkTask = nil
         guard let url = url, !url.isEmpty else {
-            artworkImage = nil
+            if current?.kind == .live {
+                artworkImage = localChannelImage(current?.channelId ?? "medved")
+            } else {
+                artworkImage = nil
+            }
             loadedArtworkURL = nil
             updateNowPlayingInfo()
             return
@@ -671,16 +762,27 @@ final class AudioPlayer: NSObject, ObservableObject {
             if Task.isCancelled { return }
             let image = data.flatMap { UIImage(data: $0) }
             await MainActor.run {
-                guard self.artworkURL == url || self.loadedArtworkURL == nil || self.artworkURL == nil else { return }
-                self.artworkImage = image
-                self.loadedArtworkURL = image != nil ? url : nil
+                guard self.artworkURL == url else { return }
+                if let image = image {
+                    self.artworkImage = image
+                    self.loadedArtworkURL = url
+                } else if self.current?.kind == .live {
+                    self.artworkImage = self.localChannelImage(self.current?.channelId ?? "medved")
+                    self.loadedArtworkURL = nil
+                } else {
+                    self.artworkImage = nil
+                    self.loadedArtworkURL = nil
+                }
                 self.updateNowPlayingInfo()
             }
         }
     }
 
     private func localChannelImage(_ channelId: String) -> UIImage? {
-        guard let logo = UIImage(named: channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved") else {
+        let assetName = channelId == "medved" && NewYearEvent.isActive()
+            ? "NewYearLogo"
+            : (channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved")
+        guard let logo = UIImage(named: assetName) else {
             return nil
         }
         let size = logo.size

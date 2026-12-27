@@ -429,10 +429,11 @@ struct ChannelLogo: View {
     var size: CGFloat = 44
 
     var body: some View {
+        let newYear = channelId == "medved" && NewYearEvent.isActive()
         CoverArt(
-            url: url,
+            url: newYear ? nil : url,
             cornerRadius: max(8, size * 0.24),
-            fallbackAsset: channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved"
+            fallbackAsset: newYear ? "NewYearLogo" : (channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved")
         )
         .frame(width: size, height: size)
     }
@@ -513,7 +514,7 @@ struct SectionTitle: View {
                 Button(actionTitle, action: action)
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(rmAccentText)
-                    .frame(minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     .buttonStyle(.plain)
             }
@@ -523,13 +524,42 @@ struct SectionTitle: View {
 
 // MARK: - Status views
 
+enum LoadingEasterEgg {
+    private static var loadingCount = 0
+
+    /// Every tenth loading view shows a spinning cat instead of the usual spinner.
+    static func shouldShowCat() -> Bool {
+        loadingCount += 1
+        return loadingCount % 10 == 0
+    }
+}
+
 struct LoadingView: View {
     var text: String = "Загрузка…"
+    @State private var showCat: Bool?
+    @State private var catSpin = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 10) {
-            ProgressView()
-                .tint(rmAccentText)
+            if showCat == true {
+                Image("LoadingCat")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 58, height: 58)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(rmAccentFill, lineWidth: 2))
+                    .rotationEffect(.degrees(catSpin && !reduceMotion ? 360 : 0))
+                    .animation(
+                        reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false),
+                        value: catSpin
+                    )
+                    .onAppear { catSpin = true }
+                    .accessibilityHidden(true)
+            } else {
+                ProgressView()
+                    .tint(rmAccentText)
+            }
             Text(text)
                 .font(.subheadline)
                 .foregroundColor(rmTextSub)
@@ -537,6 +567,11 @@ struct LoadingView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
+        .onAppear {
+            if showCat == nil {
+                showCat = LoadingEasterEgg.shouldShowCat()
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 }

@@ -6,7 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-linux:
@@ -29,6 +29,7 @@ jobs:
         with:
           name: linux-x86_64
           path: dist/radio-medved-widget-linux-x86_64
+          if-no-files-found: error
 
   build-windows:
     runs-on: ubuntu-latest
@@ -52,6 +53,7 @@ jobs:
         with:
           name: windows-x86_64
           path: dist/radio-medved-widget-windows-x86_64.exe
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
@@ -61,6 +63,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: android/gradle/wrapper/gradle-wrapper.properties
       - uses: android-actions/setup-android@v3
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
@@ -77,6 +81,7 @@ jobs:
         with:
           name: android-apk
           path: dist/radio-medved-android.apk
+          if-no-files-found: error
 
   build-ios:
     runs-on: macos-latest
@@ -113,6 +118,7 @@ jobs:
         with:
           name: ios-ipa
           path: dist/radio-medved-ios.ipa
+          if-no-files-found: error
 
   publish:
     needs:
@@ -121,6 +127,8 @@ jobs:
       - build-android
       - build-ios
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

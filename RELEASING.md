@@ -7,14 +7,21 @@
 
 Workflow `.github/workflows/release.yml` запускается при пуше тега `v*`,
 собирает Linux, Windows, Android и iOS сборки, считает `SHA256SUMS` и создаёт
-Release. Отдельные workflow `.github/workflows/android.yml` (**Android APK**) и
-`.github/workflows/ios.yml` (**iOS IPA**) можно запустить вручную через
+Release. У сборок права только на чтение содержимого репозитория, а право
+`contents: write` выдаётся только заданию `publish`.
+
+Отдельные workflow `.github/workflows/android.yml` (**Android APK**, запускает
+`testDebugUnitTest` и `assembleRelease`) и `.github/workflows/ios.yml`
+(**iOS IPA**, собирает unsigned IPA) можно запустить вручную через
 **Actions → нужный workflow → Run workflow** — они соберут
 `radio-medved-android.apk` и `radio-medved-ios.ipa` как artifacts без создания
 релиза.
 
-1. Проверьте версию в `Cargo.toml` и обновите `Cargo.lock` (если менялись
-   зависимости):
+1. Проверьте и при необходимости обновите версию во всех местах:
+   `Cargo.toml` (и `Cargo.lock`, если менялись зависимости),
+   `android/app/build.gradle.kts` (`versionName` и `versionCode`) и
+   `ios/project.yml` (`MARKETING_VERSION` и `CURRENT_PROJECT_VERSION`).
+   Убедитесь, что зависимости Rust согласованы:
 
    ```sh
    cargo check --locked
@@ -23,14 +30,14 @@ Release. Отдельные workflow `.github/workflows/android.yml` (**Android 
 2. Закоммитьте изменения и создайте тег:
 
    ```sh
-   git tag -a v0.1.0 -m "Radio Medved Widget v0.1.0"
+   git tag -a v0.3.0 -m "Radio Medved Widget v0.3.0"
    ```
 
 3. Отправьте ветку и тег в GitHub:
 
    ```sh
    git push -u origin main
-   git push origin v0.1.0
+   git push origin v0.3.0
    ```
 
 4. Откройте вкладку **Actions** и дождитесь выполнения workflow **Release**.
@@ -45,17 +52,17 @@ Release. Отдельные workflow `.github/workflows/android.yml` (**Android 
 Проверка через GitHub CLI:
 
 ```sh
-gh release view v0.1.0
+gh release view v0.3.0
 ```
 
 Если релиз нужно переиздать с тем же тегом:
 
 ```sh
-gh release delete v0.1.0 --yes
-git tag -d v0.1.0
-git push origin :refs/tags/v0.1.0
-git tag -a v0.1.0 -m "Radio Medved Widget v0.1.0"
-git push origin v0.1.0
+gh release delete v0.3.0 --yes
+git tag -d v0.3.0
+git push origin :refs/tags/v0.3.0
+git tag -a v0.3.0 -m "Radio Medved Widget v0.3.0"
+git push origin v0.3.0
 ```
 
 ## Вариант 2 — вручную с локальной машины
@@ -65,10 +72,11 @@ git push origin v0.1.0
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
-Android APK собирается отдельно из каталога `android/`:
+Android APK собирается отдельно из каталога `android/` (юнит-тесты можно
+запустить локально через `./gradlew testDebugUnitTest`):
 
 ```sh
-cd android && ./gradlew assembleRelease
+cd android && ./gradlew testDebugUnitTest assembleRelease
 cp app/build/outputs/apk/release/app-release.apk ../dist/radio-medved-android.apk
 cd ..
 ```
@@ -100,13 +108,13 @@ cd ..
 `gh`):
 
 ```sh
-gh release create v0.1.0 \
+gh release create v0.3.0 \
   dist/radio-medved-widget-linux-x86_64 \
   dist/radio-medved-widget-windows-x86_64.exe \
   dist/radio-medved-android.apk \
   dist/radio-medved-ios.ipa \
   dist/SHA256SUMS \
-  --title "Radio Medved Widget v0.1.0" \
+  --title "Radio Medved Widget v0.3.0" \
   --generate-notes
 ```
 
@@ -120,8 +128,9 @@ gh release create v0.1.0 \
 - Windows-кросс-сборка: Rust stable + target `x86_64-pc-windows-gnu`,
   `x86_64-w64-mingw32-gcc` и `x86_64-w64-mingw32-windres` (пакет
   `gcc-mingw-w64-x86-64` в Debian/Ubuntu).
-- Android: JDK 17, Android SDK platform 35 и build-tools 35.0.0 (в CI
-  устанавливаются автоматически). Release APK подписывается ключом из
+- Android: полный JDK 17 (с `jlink`, например Temurin), Android SDK
+  platform 35 и build-tools 35.0.0 (в CI устанавливаются автоматически).
+  Release APK подписывается ключом из
   переменных `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, а без них — debug-ключом.
 - iOS: macOS с Xcode и XcodeGen. В CI собирается unsigned IPA (подпись

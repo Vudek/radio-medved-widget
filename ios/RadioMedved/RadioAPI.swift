@@ -80,7 +80,7 @@ final class RadioAPI {
         var request = URLRequest(url: buildURL(path, query: query))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("RadioMedvedIOS/0.2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
         if let jsonBody = jsonBody {
             request.httpBody = try? JSONSerialization.data(withJSONObject: jsonBody, options: [])
             request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
@@ -414,7 +414,7 @@ final class RadioAPI {
     func fetchData(_ urlString: String) async -> Data? {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
-        request.setValue("RadioMedvedIOS/0.2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
         let result = try? await session.data(for: request)
         return result?.0
     }

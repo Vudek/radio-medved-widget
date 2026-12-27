@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,9 +27,11 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,7 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,7 @@ import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
 import java.time.LocalDate
 import java.time.ZoneId
@@ -62,13 +65,16 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
     val scope = rememberCoroutineScope()
     var channelId by rememberSaveable { mutableStateOf("medved") }
     val zone = ZoneId.of("Europe/Moscow")
-    var dateIso by rememberSaveable { mutableStateOf(LocalDate.now(zone).toString()) }
-    val date = runCatching { LocalDate.parse(dateIso) }.getOrDefault(LocalDate.now(zone))
+    val today = LocalDate.now(zone)
+    var dateIso by rememberSaveable { mutableStateOf(today.toString()) }
+    val date = runCatching { LocalDate.parse(dateIso) }.getOrDefault(today)
+    val canGoForward = date < today
     var selectedHour by remember(channelId, dateIso) { mutableStateOf<Int?>(null) }
     var hours by remember { mutableStateOf<List<HourCount>>(emptyList()) }
     var items by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(channelId, dateIso) {
         selectedHour = null
@@ -76,7 +82,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
             .onSuccess { hours = it }
             .onFailure { hours = emptyList() }
     }
-    LaunchedEffect(channelId, dateIso, selectedHour) {
+    LaunchedEffect(channelId, dateIso, selectedHour, reloadKey) {
         loading = true
         error = null
         runCatching {
@@ -132,31 +138,45 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { dateIso = date.minusDays(1).toString() }) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Предыдущий день", tint = Color.White)
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Предыдущий день", tint = RmText)
                 }
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(relativeDayLabel(date), color = RmText, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    Text(dateIso, color = RmTextSub, fontSize = 10.sp)
+                    Text(dateIso, color = RmTextSub, fontSize = 12.sp)
                 }
-                IconButton(onClick = { dateIso = date.plusDays(1).toString() }) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Следующий день", tint = Color.White)
+                IconButton(
+                    onClick = { dateIso = date.plusDays(1).toString() },
+                    enabled = canGoForward,
+                ) {
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = "Следующий день",
+                        tint = if (canGoForward) RmText else RmTextMuted.copy(alpha = 0.5f),
+                    )
                 }
             }
         }
-        if (date != LocalDate.now(zone)) {
+        if (date != today) {
             item {
-                Row(
+                Box(
                     modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .clip(CircleShape)
-                        .background(RmOrange.copy(alpha = 0.14f))
-                        .clickable { dateIso = LocalDate.now(zone).toString() }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text("Вернуться к сегодняшнему дню", color = RmOrange, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(RmOrange.copy(alpha = 0.12f))
+                            .clickable(role = Role.Button) { dateIso = today.toString() }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Вернуться к сегодняшнему дню", color = RmOrange, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -187,7 +207,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
         item {
             Spacer(Modifier.height(14.dp))
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                if (error != null) ErrorBanner(error)
+                if (error != null) ErrorBanner(error, onRetry = { reloadKey += 1 })
                 if (loading) {
                     LoadingState("Загружаем историю...")
                 } else if (items.isEmpty() && error == null) {
@@ -202,7 +222,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
         items(items, key = { "${it.playedAt}-${it.id}" }) { item ->
             MediaRow(
                 title = item.title,
-                subtitle = "${item.artist} · ${formatTime(item.playedAt)}",
+                subtitle = item.artist,
                 coverUrl = item.coverUrl,
                 onClick = { navController.navigate("track/${item.id}") },
                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -210,7 +230,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                     Text(
                         text = formatTime(item.playedAt),
                         color = RmOrange,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 },
@@ -226,7 +246,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                             }
                         },
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Превью", tint = RmOrange, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Прослушать превью", tint = RmOrange, modifier = Modifier.size(24.dp))
                     }
                 },
             )

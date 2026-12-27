@@ -153,6 +153,7 @@ struct MiniPlayerBar: View {
             let subtitle = isLive
                 ? (player.metadataArtist.isEmpty ? current.artist : player.metadataArtist)
                 : current.artist
+            let accessibilityTitle = title.isEmpty ? (isLive ? "Прямой эфир" : "Без названия") : title
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button(action: onOpen) {
@@ -187,7 +188,8 @@ struct MiniPlayerBar: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Сейчас играет: \(title)")
+                    .accessibilityLabel("Сейчас играет: \(accessibilityTitle)")
+                    .accessibilityValue(miniPlayerAccessibilityValue(current: current, isLive: isLive, subtitle: subtitle))
                     .accessibilityHint("Открыть плеер")
 
                     if player.isBuffering {
@@ -222,5 +224,28 @@ struct MiniPlayerBar: View {
                 Divider()
             }
         }
+    }
+
+    private func miniPlayerAccessibilityValue(
+        current: PlaybackDescriptor,
+        isLive: Bool,
+        subtitle: String
+    ) -> String {
+        let state: String
+        if player.isBuffering {
+            state = "буферизация"
+        } else if player.isPlaying {
+            state = "играет"
+        } else {
+            state = "пауза"
+        }
+        var parts: [String] = []
+        let artist = subtitle.isEmpty ? (isLive ? "Прямой эфир" : "Без исполнителя") : subtitle
+        parts.append(artist)
+        if isLive, !current.title.isEmpty, current.title != artist {
+            parts.append(current.title)
+        }
+        parts.append(state)
+        return parts.joined(separator: ", ")
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,10 +29,11 @@ import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -41,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,8 +55,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,9 +74,12 @@ import ru.radiomedved.app.playback.PlaybackKind
 import ru.radiomedved.app.ui.theme.Figtree
 import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
-import ru.radiomedved.app.ui.theme.RmLive
+import ru.radiomedved.app.ui.theme.RmFillSubtle
+import ru.radiomedved.app.ui.theme.RmOnOrange
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextLive
+import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
 
 @Composable
@@ -82,8 +90,9 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
+    var retryKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, retryKey) {
         val text = query.trim()
         if (text.length < 2) {
             results = emptyList()
@@ -107,7 +116,7 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
         item {
             ScreenHeader(
                 title = "Поиск",
-                subtitle = "Найди любой трек",
+                subtitle = "Найдите любой трек",
             )
         }
         item {
@@ -115,7 +124,7 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
                 RmTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "Название трека или исполнитель...",
+                    placeholder = "Название трека или исполнитель…",
                     modifier = Modifier.fillMaxWidth(),
                     leadingIcon = Icons.Rounded.Search,
                     trailingIcon = if (query.isNotBlank()) {
@@ -131,19 +140,19 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
         item {
             Spacer(Modifier.height(12.dp))
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                if (error != null) ErrorBanner(error)
-                if (loading) LoadingState("Ищем треки...")
+                if (error != null) ErrorBanner(error, onRetry = { retryKey += 1 })
+                if (loading) LoadingState("Ищем треки…")
                 if (!loading && !searched && query.trim().length < 2) {
                     EmptyState(
-                        title = "Найди любой трек, звучавший на Радио Medved",
-                        subtitle = "Введи хотя бы 2 символа названия или исполнителя.",
+                        title = "Найдите трек из эфира",
+                        subtitle = "Введите хотя бы 2 символа названия или исполнителя.",
                         icon = Icons.Rounded.Search,
                     )
                 }
                 if (!loading && searched && results.isEmpty() && error == null) {
                     EmptyState(
                         title = "Ничего не найдено",
-                        subtitle = "Попробуйте изменить запрос.",
+                        subtitle = "Проверьте написание или попробуйте другой запрос.",
                         icon = Icons.Rounded.Search,
                     )
                 }
@@ -151,7 +160,7 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
                     Text(
                         text = "Найдено: ${results.size}",
                         color = RmTextSub,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
                     )
@@ -167,7 +176,7 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
                 modifier = Modifier.padding(horizontal = 12.dp),
                 trailing = {
                     IconButton(onClick = { container.playback.playTrack(track) }) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать", tint = RmOrange, modifier = Modifier.size(25.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать ${track.title}", tint = RmOrange, modifier = Modifier.size(25.dp))
                     }
                 },
             )
@@ -184,7 +193,7 @@ private fun shareTrack(context: Context, track: TrackItem) {
     runCatching { context.startActivity(Intent.createChooser(intent, "Поделиться треком")) }
 }
 
-private fun parseColorHex(value: String, fallback: Color = RmOrange): Color =
+private fun parseColorHex(value: String, fallback: Color): Color =
     runCatching { Color(android.graphics.Color.parseColor(value)) }.getOrDefault(fallback)
 
 @Composable
@@ -205,7 +214,7 @@ fun TrackDetailScreen(
     var comments by remember { mutableStateOf<List<Comment>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var reloadKey by remember { mutableStateOf(0) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
     var commentText by remember { mutableStateOf("") }
     var posting by remember { mutableStateOf(false) }
@@ -245,8 +254,8 @@ fun TrackDetailScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            RmOrange.copy(alpha = 0.32f),
-                            RmOrange.copy(alpha = 0.05f),
+                            RmOrange.copy(alpha = 0.22f),
+                            RmOrange.copy(alpha = 0.04f),
                             Color.Transparent,
                         ),
                     ),
@@ -264,7 +273,7 @@ fun TrackDetailScreen(
                     actions = {
                         if (track != null) {
                             IconButton(onClick = { shareTrack(context, track) }) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = Color.White)
+                                Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = RmText)
                             }
                         }
                     },
@@ -279,8 +288,8 @@ fun TrackDetailScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        EmptyState(title = "Трек не найден", subtitle = "Возможно, он был удалён или скрыт.", icon = Icons.Rounded.Comment)
-                        ErrorBanner(error)
+                        EmptyState(title = "Трек не найден", subtitle = "Возможно, он был удалён или скрыт.", icon = Icons.Rounded.MusicNote)
+                        ErrorBanner(error, onRetry = { reloadKey += 1 })
                         Spacer(Modifier.height(10.dp))
                         PrimaryPillButton("На главную", onClick = { navController.popBackStack() })
                     }
@@ -368,7 +377,7 @@ fun TrackDetailScreen(
                             Spacer(Modifier.height(10.dp))
                             if (comments.isEmpty()) {
                                 Text(
-                                    text = "Пока нет комментариев — будь первым",
+                                    text = "Пока нет комментариев. Напишите первым.",
                                     color = RmTextSub,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
@@ -410,7 +419,7 @@ fun TrackDetailScreen(
                                 RmTextField(
                                     value = commentText,
                                     onValueChange = { commentText = it },
-                                    placeholder = "Напиши, что думаешь о треке...",
+                                    placeholder = "Напишите, что думаете о треке…",
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = false,
                                     minLines = 2,
@@ -418,7 +427,7 @@ fun TrackDetailScreen(
                                 Spacer(Modifier.height(8.dp))
                                 PrimaryPillButton(
                                     text = "Отправить",
-                                    icon = Icons.Rounded.Send,
+                                    icon = Icons.AutoMirrored.Rounded.Send,
                                     loading = posting,
                                     enabled = commentText.trim().isNotEmpty(),
                                     onClick = {
@@ -457,7 +466,7 @@ fun TrackDetailScreen(
             onDismissRequest = { commentToDelete = null },
             containerColor = RmBgElev,
             title = { Text("Удалить комментарий?", color = RmText, fontWeight = FontWeight.Bold) },
-            text = { Text("Это действие нельзя отменить.", color = RmTextSub, fontSize = 13.sp) },
+            text = { Text("Это действие нельзя отменить.", color = RmTextSub, fontSize = 14.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     commentToDelete = null
@@ -466,7 +475,7 @@ fun TrackDetailScreen(
                             .onSuccess { comments = comments.filterNot { it.id == target.id } }
                             .onFailure { commentError = it.message }
                     }
-                }) { Text("Удалить", color = RmLive, fontWeight = FontWeight.Bold) }
+                }) { Text("Удалить", color = RmTextLive, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { commentToDelete = null }) { Text("Отмена", color = RmTextSub) }
@@ -480,21 +489,22 @@ private fun ExternalLinkChip(link: ExternalLink) {
     val context = LocalContext.current
     Row(
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(RmBgElev)
             .border(1.dp, RmBorder, CircleShape)
-            .clickable { openUrl(context, link.url) }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .clickable(role = Role.Button) { openUrl(context, link.url) }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(7.dp)
+                .size(8.dp)
                 .clip(CircleShape)
-                .background(parseColorHex(link.color)),
+                .background(parseColorHex(link.color, RmOrange)),
         )
-        Spacer(Modifier.width(6.dp))
-        Text(link.name, color = RmText, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+        Spacer(Modifier.width(7.dp))
+        Text(link.name, color = RmText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
     }
 }
 
@@ -516,7 +526,7 @@ private fun CommentCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(RmOrange.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center,
@@ -530,38 +540,46 @@ private fun CommentCard(
             }
             Spacer(Modifier.width(9.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(comment.username, color = RmText, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text(formatDateTime(comment.createdAt), color = RmTextSub.copy(alpha = 0.7f), fontSize = 10.sp)
+                Text(comment.username, color = RmText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(formatDateTime(comment.createdAt), color = RmTextMuted, fontSize = 11.sp)
             }
             if (canDelete) {
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Удалить", tint = RmLive, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Удалить комментарий", tint = RmTextLive, modifier = Modifier.size(18.dp))
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(comment.body, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp, lineHeight = 18.sp)
+        Text(comment.body, color = RmText, fontSize = 14.sp, lineHeight = 20.sp)
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Row(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(CircleShape)
-                    .background(if (comment.isLiked) RmLive.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.05f))
-                    .clickable(onClick = onLike)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .background(if (comment.isLiked) RmTextLive.copy(alpha = 0.14f) else RmFillSubtle)
+                    .clickable(role = Role.Button, onClick = onLike)
+                    .semantics {
+                        contentDescription = if (comment.isLiked) {
+                            "Убрать отметку «Нравится», ${comment.likesCount}"
+                        } else {
+                            "Нравится, ${comment.likesCount}"
+                        }
+                    }
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     imageVector = if (comment.isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Нравится",
-                    tint = if (comment.isLiked) RmLive else RmTextSub,
-                    modifier = Modifier.size(13.dp),
+                    contentDescription = null,
+                    tint = if (comment.isLiked) RmTextLive else RmTextSub,
+                    modifier = Modifier.size(16.dp),
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     text = "${comment.likesCount}",
-                    color = if (comment.isLiked) RmLive else RmTextSub,
-                    fontSize = 11.sp,
+                    color = if (comment.isLiked) RmTextLive else RmTextSub,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -581,8 +599,9 @@ fun FavoritesScreen(
     var items by remember { mutableStateOf<List<TrackItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(user?.id, favorites.size) {
+    LaunchedEffect(user?.id, favorites.size, reloadKey) {
         if (user == null) {
             items = emptyList()
             return@LaunchedEffect
@@ -628,19 +647,23 @@ fun FavoritesScreen(
                             .background(RmOrange),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Favorite, contentDescription = null, tint = Color.Black, modifier = Modifier.size(36.dp))
+                        Icon(Icons.Rounded.Favorite, contentDescription = null, tint = RmOnOrange, modifier = Modifier.size(36.dp))
                     }
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Плейлист", color = RmTextSub, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Плейлист", color = RmTextSub, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text("Избранное", color = RmText, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
-                        Text("${items.size} треков", color = RmTextSub, fontSize = 12.sp)
+                        Text(pluralRu(items.size, "трек", "трека", "треков"), color = RmTextSub, fontSize = 13.sp)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
             }
             if (error != null) {
-                item { Box(modifier = Modifier.padding(horizontal = 16.dp)) { ErrorBanner(error) } }
+                item {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        ErrorBanner(error, onRetry = { reloadKey += 1 })
+                    }
+                }
             }
             if (loading) item { LoadingState("Загружаем избранное...") }
             if (!loading && items.isEmpty() && error == null) {
@@ -662,7 +685,7 @@ fun FavoritesScreen(
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { container.playback.playTrack(track) }) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать", tint = RmOrange, modifier = Modifier.size(25.dp))
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать ${track.title}", tint = RmOrange, modifier = Modifier.size(25.dp))
                             }
                             IconButton(onClick = {
                                 scope.launch {
@@ -670,7 +693,7 @@ fun FavoritesScreen(
                                         .onSuccess { items = items.filterNot { it.id == track.id } }
                                 }
                             }) {
-                                Icon(Icons.Rounded.Favorite, contentDescription = "Убрать из избранного", tint = RmLive, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Favorite, contentDescription = "Убрать из избранного", tint = RmTextLive, modifier = Modifier.size(20.dp))
                             }
                         }
                     },

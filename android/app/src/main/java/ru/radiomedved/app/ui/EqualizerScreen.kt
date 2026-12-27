@@ -2,7 +2,6 @@ package ru.radiomedved.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -44,9 +43,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,9 +66,10 @@ import ru.radiomedved.app.audio.EQ_MIN_DB
 import ru.radiomedved.app.audio.EQ_PREAMP_MAX_DB
 import ru.radiomedved.app.audio.EQ_PREAMP_MIN_DB
 import ru.radiomedved.app.audio.EQ_PRESETS
-import ru.radiomedved.app.ui.theme.Figtree
-import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
+import ru.radiomedved.app.ui.theme.RmFillMedium
+import ru.radiomedved.app.ui.theme.RmFillStrong
+import ru.radiomedved.app.ui.theme.RmOnOrange
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmOrangeLight
 import ru.radiomedved.app.ui.theme.RmText
@@ -74,6 +80,7 @@ import java.util.Locale
 fun EqualizerScreen(container: AppContainer, navController: NavController) {
     val state by container.equalizer.state.collectAsStateWithLifecycle()
     val playback by container.playback.state.collectAsStateWithLifecycle()
+    val useScrollableBands = LocalDensity.current.fontScale > 1.3f
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -94,8 +101,10 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
             )
         }
         item {
-            GlassCard(
-                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+            RmCard(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth(),
                 contentPadding = 16.dp,
             ) {
                 Column {
@@ -104,14 +113,10 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                             modifier = Modifier
                                 .size(46.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(RmOrange, RmOrangeLight),
-                                    ),
-                                ),
+                                .background(Brush.linearGradient(listOf(RmOrange, RmOrangeLight))),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = Color.Black, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = RmOnOrange, modifier = Modifier.size(24.dp))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -124,19 +129,22 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                             Text(
                                 text = "Обработка звука в реальном времени для эфира, подкастов и превью",
                                 color = RmTextSub,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
                             )
                         }
                         Switch(
                             checked = state.enabled,
                             onCheckedChange = { container.equalizer.setEnabled(it) },
+                            modifier = Modifier.semantics {
+                                contentDescription = "Эквалайзер"
+                            },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.Black,
+                                checkedThumbColor = RmOnOrange,
                                 checkedTrackColor = RmOrange,
                                 uncheckedThumbColor = RmTextSub,
-                                uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
-                                uncheckedBorderColor = Color.Transparent,
+                                uncheckedTrackColor = RmFillMedium,
+                                uncheckedBorderColor = RmBorder,
                             ),
                         )
                     }
@@ -145,15 +153,19 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(if (playback.isPlaying) RmOrange else RmTextSub),
                             )
                             Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (playback.isPlaying) "Сейчас играет: ${playback.title.ifBlank { "эфир" }}" else "Плеер на паузе",
+                                text = if (playback.isPlaying) {
+                                    "Сейчас играет: ${playback.title.ifBlank { "эфир" }}"
+                                } else {
+                                    "Плеер на паузе"
+                                },
                                 color = RmTextSub,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                             )
                         }
@@ -167,13 +179,14 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                 title = "Пресеты",
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 EQ_PRESETS.forEach { preset ->
                     val selected = state.preset == preset.name &&
@@ -187,59 +200,55 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                 }
             }
             if (state.preset == "Custom") {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = "Пользовательская настройка",
                     color = RmOrange,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
         }
         item {
-            Spacer(Modifier.height(16.dp))
-            GlassCard(
-                modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth(),
+            Spacer(Modifier.height(12.dp))
+            RmCard(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .fillMaxWidth(),
                 contentPadding = 10.dp,
             ) {
                 Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        EQ_BAND_LABELS.forEachIndexed { index, label ->
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = formatDb(state.gains.getOrElse(index) { 0f }),
-                                    color = if (kotlin.math.abs(state.gains.getOrElse(index) { 0f }) > 0.05f) RmOrange else RmTextSub,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                VerticalEqSlider(
+                    if (useScrollableBands) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            EQ_BAND_LABELS.forEachIndexed { index, label ->
+                                EqBandColumn(
+                                    label = label,
                                     value = state.gains.getOrElse(index) { 0f },
-                                    range = EQ_MIN_DB..EQ_MAX_DB,
-                                    onChange = { value ->
-                                        container.equalizer.setBand(index, value)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(176.dp),
+                                    onChange = { container.equalizer.setBand(index, it) },
+                                    modifier = Modifier.width(54.dp),
                                 )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = label,
-                                    color = RmTextSub,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            EQ_BAND_LABELS.forEachIndexed { index, label ->
+                                EqBandColumn(
+                                    label = label,
+                                    value = state.gains.getOrElse(index) { 0f },
+                                    onChange = { container.equalizer.setBand(index, it) },
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
@@ -251,25 +260,33 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Предусилитель", color = RmTextSub, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(92.dp))
+                        Text(
+                            text = "Предусилитель",
+                            color = RmTextSub,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(98.dp),
+                        )
                         Slider(
                             value = state.preampDb,
                             onValueChange = { container.equalizer.setPreamp(it) },
                             valueRange = EQ_PREAMP_MIN_DB..EQ_PREAMP_MAX_DB,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { contentDescription = "Предусилитель" },
                             colors = SliderDefaults.colors(
                                 thumbColor = RmOrange,
                                 activeTrackColor = RmOrange,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.12f),
+                                inactiveTrackColor = RmFillStrong,
                             ),
                         )
                         Text(
                             text = formatDb(state.preampDb),
                             color = RmText,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.End,
-                            modifier = Modifier.width(44.dp),
+                            modifier = Modifier.width(48.dp),
                         )
                     }
                 }
@@ -280,12 +297,53 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text(
                     text = "Полосы: ${EQ_BANDS.joinToString(" / ")} Гц. Настройки сохраняются на устройстве и применяются ко всем аудиопотокам приложения.",
-                    color = RmTextSub.copy(alpha = 0.75f),
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp,
+                    color = RmTextSub,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun EqBandColumn(
+    label: String,
+    value: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val valueText = formatDb(value)
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = valueText,
+            color = if (kotlin.math.abs(value) > 0.05f) RmOrange else RmTextSub,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(4.dp))
+        VerticalEqSlider(
+            value = value,
+            range = EQ_MIN_DB..EQ_MAX_DB,
+            label = label,
+            valueText = valueText,
+            onChange = onChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(176.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            color = RmTextSub,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 
@@ -298,6 +356,8 @@ private fun formatDb(value: Float): String {
 private fun VerticalEqSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    label: String,
+    valueText: String,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -305,6 +365,9 @@ private fun VerticalEqSlider(
     val currentRange by rememberUpdatedState(range)
     val currentOnChange by rememberUpdatedState(onChange)
     val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    val accent = RmOrange
+    val onAccent = RmOnOrange
+    val trackColor = RmFillStrong
 
     fun updateFromY(y: Float) {
         val usableHeight = (heightPx - 16f).coerceAtLeast(1f)
@@ -316,6 +379,15 @@ private fun VerticalEqSlider(
     Box(
         modifier = modifier
             .onSizeChanged { heightPx = it.height.toFloat() }
+            .semantics {
+                contentDescription = "Полоса $label"
+                stateDescription = "$valueText дБ"
+                progressBarRangeInfo = ProgressBarRangeInfo(value, range)
+                setProgress { target ->
+                    currentOnChange(target)
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { offset -> updateFromY(offset.y) }
             }
@@ -334,7 +406,7 @@ private fun VerticalEqSlider(
             val trackWidth = 5.dp.toPx()
             val radius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.12f),
+                color = trackColor,
                 topLeft = Offset(cx - trackWidth / 2f, top),
                 size = Size(trackWidth, bottom - top),
                 cornerRadius = radius,
@@ -346,19 +418,19 @@ private fun VerticalEqSlider(
             val activeBottom = maxOf(y, zeroY)
             if (activeBottom - activeTop > 1f) {
                 drawRoundRect(
-                    color = RmOrange,
+                    color = accent,
                     topLeft = Offset(cx - trackWidth / 2f, activeTop),
                     size = Size(trackWidth, activeBottom - activeTop),
                     cornerRadius = radius,
                 )
             }
             drawCircle(
-                color = Color(0xFFFF8A00),
+                color = accent,
                 radius = 7.dp.toPx(),
                 center = Offset(cx, y),
             )
             drawCircle(
-                color = Color.Black.copy(alpha = 0.55f),
+                color = onAccent,
                 radius = 2.5.dp.toPx(),
                 center = Offset(cx, y),
             )

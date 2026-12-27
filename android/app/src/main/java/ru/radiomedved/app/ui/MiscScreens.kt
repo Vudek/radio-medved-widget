@@ -3,6 +3,9 @@ package ru.radiomedved.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,15 +27,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -44,7 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,21 +62,26 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import ru.radiomedved.app.AppContainer
+import ru.radiomedved.app.BuildConfig
+import ru.radiomedved.app.R
 import ru.radiomedved.app.data.Channel
 import ru.radiomedved.app.playback.PlaybackKind
 import ru.radiomedved.app.ui.theme.Figtree
 import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
+import ru.radiomedved.app.ui.theme.RmFillStrong
 import ru.radiomedved.app.ui.theme.RmLive
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
+
+const val DEVELOPER_TELEGRAM_URL = "https://t.me/vudekosu"
 
 @Composable
 fun PlayerScreen(container: AppContainer, navController: NavController) {
     val state by container.playback.state.collectAsStateWithLifecycle()
     val channels by container.site.channels.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -97,7 +111,12 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                     subtitle = "Включите прямой эфир Radio Medved или Zoomer Radio.",
                     icon = Icons.Rounded.Headphones,
                 )
-                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     PrimaryPillButton(
                         text = "Включить эфир",
                         icon = Icons.Rounded.PlayArrow,
@@ -125,7 +144,7 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                         .clip(RoundedCornerShape(28.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(RmOrange.copy(alpha = 0.35f), RmBgElev),
+                                listOf(RmOrange.copy(alpha = 0.22f), RmBgElev),
                             ),
                         )
                         .border(1.dp, RmBorder, RoundedCornerShape(28.dp)),
@@ -134,7 +153,11 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                     if (isLive && liveChannelId != null) {
                         ChannelCover(logoUrl = null, channelId = liveChannelId, size = 190.dp)
                     } else {
-                        CoverArt(url = state.artworkUrl, modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(28.dp))
+                        CoverArt(
+                            url = state.artworkUrl,
+                            modifier = Modifier.fillMaxSize(),
+                            shape = RoundedCornerShape(28.dp),
+                        )
                     }
                     if (isLive) {
                         Box(
@@ -145,7 +168,13 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                                 .background(RmLive)
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
-                            Text("В ЭФИРЕ", color = Color.White, fontWeight = FontWeight.Black, fontSize = 9.sp, letterSpacing = 1.sp)
+                            Text(
+                                text = "В ЭФИРЕ",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                letterSpacing = 0.6.sp,
+                            )
                         }
                     }
                 }
@@ -175,7 +204,7 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                     Text(
                         text = "${channel?.name ?: state.channelId} · AAC ${state.quality ?: "320"}",
                         color = RmOrange,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -185,15 +214,16 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                         value = state.positionMs.toFloat().coerceIn(0f, state.durationMs.toFloat()),
                         onValueChange = { container.playback.seekTo(it.toLong()) },
                         valueRange = 0f..state.durationMs.toFloat(),
+                        modifier = Modifier.semantics { contentDescription = "Позиция воспроизведения" },
                         colors = SliderDefaults.colors(
                             thumbColor = RmOrange,
                             activeTrackColor = RmOrange,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.12f),
+                            inactiveTrackColor = RmFillStrong,
                         ),
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatDurationMs(state.positionMs), color = RmTextSub, fontSize = 10.sp)
-                        Text(formatDurationMs(state.durationMs), color = RmTextSub, fontSize = 10.sp)
+                        Text(formatDurationMs(state.positionMs), color = RmTextSub, fontSize = 11.sp)
+                        Text(formatDurationMs(state.durationMs), color = RmTextSub, fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(10.dp))
                 }
@@ -203,35 +233,20 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                 ) {
                     if (!isLive) {
                         IconButton(onClick = { container.playback.seekTo((state.positionMs - 10_000).coerceAtLeast(0)) }) {
-                            Icon(Icons.Rounded.Replay10, contentDescription = "-10 секунд", tint = RmTextSub, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Rounded.Replay10, contentDescription = "Назад на 10 секунд", tint = RmTextSub, modifier = Modifier.size(28.dp))
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(RmOrange)
-                            .clickable { container.playback.togglePlayPause() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (state.isBuffering) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                color = Color.Black,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (state.isPlaying) "Пауза" else "Играть",
-                                tint = Color.Black,
-                                modifier = Modifier.size(42.dp),
-                            )
-                        }
-                    }
+                    CirclePlayButton(
+                        isPlaying = state.isPlaying,
+                        isBuffering = state.isBuffering,
+                        label = if (state.isPlaying) "Пауза" else "Воспроизвести",
+                        onClick = { container.playback.togglePlayPause() },
+                        visualSize = 72.dp,
+                        iconSize = 38.dp,
+                    )
                     if (!isLive) {
                         IconButton(onClick = { container.playback.seekTo(state.positionMs + 10_000) }) {
-                            Icon(Icons.Rounded.Forward10, contentDescription = "+10 секунд", tint = RmTextSub, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Rounded.Forward10, contentDescription = "Вперёд на 10 секунд", tint = RmTextSub, modifier = Modifier.size(28.dp))
                         }
                     } else {
                         IconButton(onClick = { container.playback.stop() }) {
@@ -248,7 +263,7 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                     )
                 }
                 Spacer(Modifier.height(20.dp))
-                GlassCard(
+                RmCard(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = 14.dp,
                 ) {
@@ -260,8 +275,8 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                                 },
                             ) {
                                 Icon(
-                                    imageVector = if (state.volume <= 0.01f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                    contentDescription = "Звук",
+                                    imageVector = if (state.volume <= 0.01f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = if (state.volume <= 0.01f) "Включить звук" else "Выключить звук",
                                     tint = RmTextSub,
                                     modifier = Modifier.size(21.dp),
                                 )
@@ -269,14 +284,22 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                             Slider(
                                 value = state.volume,
                                 onValueChange = { container.playback.setVolume(it) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { contentDescription = "Громкость радио" },
                                 colors = SliderDefaults.colors(
                                     thumbColor = RmOrange,
                                     activeTrackColor = RmOrange,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.12f),
+                                    inactiveTrackColor = RmFillStrong,
                                 ),
                             )
-                            Text("${(state.volume * 100).toInt()}%", color = RmTextSub, fontSize = 11.sp, modifier = Modifier.width(40.dp))
+                            Text(
+                                text = "${(state.volume * 100).toInt()}%",
+                                color = RmTextSub,
+                                fontSize = 12.sp,
+                                modifier = Modifier.width(44.dp),
+                                textAlign = TextAlign.End,
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                         SecondaryPillButton(
@@ -287,13 +310,19 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                         )
                     }
                 }
-                if (state.kind == PlaybackKind.LIVE && state.channelId != null) {
+                if (isLive && state.channelId != null) {
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         channels.forEach { channel ->
-                            SecondaryPillButton(
+                            ChipButton(
                                 text = channel.name,
-                                onClick = { container.playback.playLive(channel, if (channel.id == "zoomer") "320" else (state.quality ?: "320")) },
+                                selected = state.channelId == channel.id,
+                                onClick = {
+                                    container.playback.playLive(
+                                        channel,
+                                        if (channel.id == "zoomer") "320" else (state.quality ?: "320"),
+                                    )
+                                },
                             )
                         }
                     }
@@ -321,7 +350,7 @@ fun AboutScreen(container: AppContainer, navController: NavController) {
         }
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 18.dp) {
+                RmCard(modifier = Modifier.fillMaxWidth(), contentPadding = 18.dp) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             ChannelCover(logoUrl = null, channelId = "medved", size = 54.dp)
@@ -330,20 +359,26 @@ fun AboutScreen(container: AppContainer, navController: NavController) {
                                 Text(
                                     text = settings.infoAboutTitle.ifBlank { "Medved" },
                                     color = RmText,
+                                    fontFamily = Figtree,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 20.sp,
                                 )
-                                Text(settings.aboutText, color = RmTextSub, fontSize = 12.sp)
+                                Text(settings.aboutText, color = RmTextSub, fontSize = 13.sp, lineHeight = 18.sp)
                             }
                         }
                         if (settings.infoAboutText.isNotBlank()) {
                             Spacer(Modifier.height(14.dp))
-                            Text(settings.infoAboutText, color = Color.White.copy(alpha = 0.86f), fontSize = 13.sp, lineHeight = 19.sp)
+                            Text(
+                                text = settings.infoAboutText,
+                                color = RmText,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                            )
                         }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                GlassCard(
+                RmCard(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { openUrl(context, "https://www.radiomedved.ru") },
                     contentPadding = 14.dp,
@@ -351,43 +386,63 @@ fun AboutScreen(container: AppContainer, navController: NavController) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Официальный сайт", color = RmText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("radiomedved.ru", color = RmOrange, fontSize = 12.sp)
+                            Text("radiomedved.ru", color = RmOrange, fontSize = 13.sp)
                         }
                         Icon(Icons.Rounded.Headphones, contentDescription = null, tint = RmOrange)
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
                 SectionTitle("Контакты и связь")
-                Spacer(Modifier.height(8.dp))
                 if (settings.infoContactsText.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        settings.infoContactsText,
+                        text = settings.infoContactsText,
                         color = RmTextSub,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ContactChip("ВКонтакте", onClick = { openUrl(context, settings.infoVk) }, modifier = Modifier.weight(1f))
-                    ContactChip("Telegram", onClick = { openUrl(context, settings.infoTg) }, modifier = Modifier.weight(1f))
+                    ContactChip(
+                        text = "ВКонтакте",
+                        iconRes = R.drawable.ic_vk,
+                        onClick = { openUrl(context, settings.infoVk) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ContactChip(
+                        text = "Telegram",
+                        iconRes = R.drawable.ic_telegram,
+                        onClick = { openUrl(context, settings.infoTg) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 if (settings.infoEmail.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     ContactChip(
                         text = settings.infoEmail,
+                        icon = Icons.Rounded.Email,
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             clipboard?.setPrimaryClip(ClipData.newPlainText("email", settings.infoEmail))
+                            Toast.makeText(context, "Email скопирован", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth(),
                         subtitle = "Нажмите, чтобы скопировать",
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                ContactChip(
+                    text = "@vudekosu",
+                    iconRes = R.drawable.ic_telegram,
+                    onClick = { openUrl(context, DEVELOPER_TELEGRAM_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                    subtitle = "Разработчик · обновления и обратная связь",
+                )
                 if (settings.showDonation) {
-                    Spacer(Modifier.height(18.dp))
-                    GlassCard(
+                    Spacer(Modifier.height(16.dp))
+                    RmCard(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { openUrl(context, settings.donationUrl) },
                         contentPadding = 16.dp,
@@ -397,29 +452,36 @@ fun AboutScreen(container: AppContainer, navController: NavController) {
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Поддержать радио", color = RmText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text("dalink.to/radiomedved — сбор на аэрогриль для студии", color = RmTextSub, fontSize = 11.sp)
+                                Text(
+                                    text = "dalink.to/radiomedved — сбор на аэрогриль для студии",
+                                    color = RmTextSub,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
-                SectionTitle(settings.infoRightsTitle.ifBlank { "Правообладателям" })
-                Spacer(Modifier.height(8.dp))
                 if (settings.infoRightsText.isNotBlank()) {
+                    Spacer(Modifier.height(18.dp))
+                    SectionTitle(settings.infoRightsTitle.ifBlank { "Правообладателям" })
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        settings.infoRightsText,
+                        text = settings.infoRightsText,
                         color = RmTextSub,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
                 Text(
-                    text = "Radio Medved для Android · версия 0.2.0\nПотоки, метаданные, обложки, каталог и аккаунт — с официального сайта radiomedved.ru. Названия, логотипы, контент и аудиопотоки принадлежат их правообладателям.",
-                    color = RmTextSub.copy(alpha = 0.55f),
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp,
+                    text = "Radio Medved для Android · версия ${BuildConfig.VERSION_NAME}\n" +
+                        "Потоки, метаданные, обложки, каталог и аккаунт — с официального сайта radiomedved.ru. " +
+                        "Названия, логотипы, контент и аудиопотоки принадлежат их правообладателям.",
+                    color = RmTextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
@@ -433,18 +495,45 @@ private fun ContactChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    icon: ImageVector? = null,
+    @DrawableRes iconRes: Int? = null,
 ) {
-    Column(
+    Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(RmBgElev)
             .border(1.dp, RmBorder, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(text, color = RmText, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (subtitle != null) {
-            Text(subtitle, color = RmTextSub, fontSize = 10.sp)
+        when {
+            iconRes != null -> Image(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+            )
+            icon != null -> Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = RmOrange,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = text,
+                color = RmText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(subtitle, color = RmTextSub, fontSize = 11.sp, lineHeight = 15.sp)
+            }
         }
     }
 }

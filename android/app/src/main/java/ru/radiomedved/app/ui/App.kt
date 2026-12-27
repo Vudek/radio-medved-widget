@@ -96,13 +96,15 @@ fun RadioMedvedApp(container: AppContainer) {
                     .navigationBarsPadding()
                     .then(Modifier),
             ) {
-                MiniPlayerBar(
-                    state = playback,
-                    controller = container.playback,
-                    onOpen = {
-                        if (currentRoute != "player") navController.navigate("player")
-                    },
-                )
+                if (currentRoute != "player") {
+                    MiniPlayerBar(
+                        state = playback,
+                        controller = container.playback,
+                        onOpen = {
+                            if (currentRoute != "player") navController.navigate("player")
+                        },
+                    )
+                }
                 if (showBottomNav) {
                     NavigationBar(
                         containerColor = RmBgElev,
@@ -128,7 +130,7 @@ fun RadioMedvedApp(container: AppContainer) {
                                 label = {
                                     Text(
                                         text = tab.label,
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 },

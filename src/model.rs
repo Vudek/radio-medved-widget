@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +26,6 @@ pub struct Quality {
 pub struct Station {
     pub id: &'static str,
     pub name: &'static str,
-    pub description: &'static str,
     pub qualities: &'static [Quality],
     pub panel_png: &'static [u8],
     pub panel_ico: &'static [u8],
@@ -57,7 +57,6 @@ pub const STATIONS: [Station; 2] = [
     Station {
         id: "medved",
         name: "Radio Medved",
-        description: "Танцевальная музыка и главные хиты",
         qualities: MEDVED_QUALITIES,
         panel_png: include_bytes!("../assets/radio/panel-medved.png"),
         panel_ico: include_bytes!("../assets/radio/tray-medved.ico"),
@@ -65,7 +64,6 @@ pub const STATIONS: [Station; 2] = [
     Station {
         id: "zoomer",
         name: "Zoomer Radio",
-        description: "Зумерское радио",
         qualities: ZOOMER_QUALITIES,
         panel_png: include_bytes!("../assets/radio/panel-zoomer.png"),
         panel_ico: include_bytes!("../assets/radio/tray-zoomer.ico"),
@@ -76,6 +74,39 @@ pub const STATIONS: [Station; 2] = [
 pub const IDLE_PNG: &[u8] = include_bytes!("../assets/radio/panel-idle.png");
 #[allow(dead_code)]
 pub const IDLE_ICO: &[u8] = include_bytes!("../assets/radio/tray-idle.ico");
+
+/// Converts days since 1970-01-01 to (year, month, day), proleptic Gregorian.
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    if month <= 2 {
+        year += 1;
+    }
+    (year as i32, month, day)
+}
+
+/// New Year logo window: December 25 through January 8 inclusive, Moscow time
+/// (UTC+3, no daylight saving).
+pub fn is_new_year_event_at(unix_secs: u64) -> bool {
+    let moscow_secs = unix_secs as i64 + 3 * 3_600;
+    let days = moscow_secs.div_euclid(86_400);
+    let (_, month, day) = civil_from_days(days);
+    (month == 12 && day >= 25) || (month == 1 && day <= 8)
+}
+
+pub fn is_new_year_event() -> bool {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| is_new_year_event_at(duration.as_secs()))
+        .unwrap_or(false)
+}
 
 pub fn station_index(id: &str) -> Option<usize> {
     STATIONS.iter().position(|station| station.id == id)
@@ -155,6 +186,17 @@ pub enum MediaKey {
     Stop,
     Next,
     Previous,
+}
+
+/// Keyboard shortcut while the compact window has focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    PlayPause,
+    Mute,
+    VolumeUp,
+    VolumeDown,
+    SelectStation(usize),
+    CycleQuality,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -484,6 +526,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_year_event_uses_moscow_window() {
+        assert!(!is_new_year_event_at(1_798_145_999)); // 24.12.2026 23:59 MSK
+        assert!(is_new_year_event_at(1_798_146_000)); // 25.12.2026 00:00 MSK
+        assert!(is_new_year_event_at(1_799_441_999)); // 08.01.2027 23:59 MSK
+        assert!(!is_new_year_event_at(1_799_442_000)); // 09.01.2027 00:00 MSK
+    }
 
     #[test]
     fn muted_state_sends_zero_to_audio() {

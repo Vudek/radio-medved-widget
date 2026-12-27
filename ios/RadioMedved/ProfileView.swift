@@ -309,7 +309,7 @@ struct ProfileView: View {
                         .padding(.vertical, 2)
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(comment.title.isEmpty ? "Трек" : comment.title): \(comment.body)")
+                    .accessibilityLabel("\(comment.title.isEmpty ? "Трек" : comment.title): \(comment.body)\(comment.isHidden ? ", скрыт" : "")")
                 }
             }
         }

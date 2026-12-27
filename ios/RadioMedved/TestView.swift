@@ -6,6 +6,12 @@ private struct VerdictOption: Identifiable {
     let color: Color
 }
 
+private struct EligibilityMessage {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+}
+
 private let verdicts: [VerdictOption] = [
     VerdictOption(id: "love", label: "Люблю", color: rmLiveText),
     VerdictOption(id: "like", label: "Нравится", color: rmAccentText),
@@ -77,11 +83,7 @@ struct TestView: View {
                         if let track = currentTrack {
                             questionCard(session: session, track: track)
                         } else {
-                            EmptyStateView(
-                                title: "Нет треков для оценки",
-                                subtitle: "Попробуйте начать тест позже.",
-                                systemImage: "music.note.list"
-                            )
+                            emptySessionCard
                         }
                     } else {
                         introSection
@@ -130,10 +132,11 @@ struct TestView: View {
         if loadingEligibility {
             LoadingView(text: "Проверяем доступ…")
         } else if let eligibility = eligibility, !eligibility.allowed {
+            let info = eligibilityInfo(eligibility)
             EmptyStateView(
-                title: "Тест уже пройден",
-                subtitle: "Оценки сохранены. Посмотреть их можно в профиле.",
-                systemImage: "checkmark.seal.fill"
+                title: info.title,
+                subtitle: info.subtitle,
+                systemImage: info.systemImage
             )
             PrimaryPillButton(title: "Открыть профиль", icon: "person.crop.circle") {
                 selectTab(.profile)
@@ -175,6 +178,73 @@ struct TestView: View {
             .frame(maxWidth: .infinity)
             .rmCard(padding: 18)
         }
+    }
+
+    private var emptySessionCard: some View {
+        VStack(spacing: 14) {
+            EmptyStateView(
+                title: "Нет треков для оценки",
+                subtitle: "Не удалось получить треки для этого теста. Попробуйте начать заново.",
+                systemImage: "music.note.list"
+            )
+            VStack(spacing: 10) {
+                PrimaryPillButton(
+                    title: "Начать заново",
+                    icon: "arrow.clockwise",
+                    isLoading: starting,
+                    loadingTitle: "Запускаем…",
+                    isEnabled: !starting
+                ) {
+                    restartTest()
+                }
+                SecondaryPillButton(title: "На главную", icon: "house.fill") {
+                    selectTab(.home)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func eligibilityInfo(_ eligibility: TestEligibility) -> EligibilityMessage {
+        if eligibility.waitSec > 0 {
+            return EligibilityMessage(
+                title: "Тест пока недоступен",
+                subtitle: "Следующая попытка будет доступна через \(formatWaitTime(eligibility.waitSec)).",
+                systemImage: "hourglass"
+            )
+        }
+        if eligibility.cooldownHours > 0 {
+            return EligibilityMessage(
+                title: "Тест пока недоступен",
+                subtitle: "Следующая попытка будет доступна через \(rmCount(eligibility.cooldownHours, "час", "часа", "часов")).",
+                systemImage: "hourglass"
+            )
+        }
+        if eligibility.pendingSessionId != nil {
+            return EligibilityMessage(
+                title: "Тест не завершён",
+                subtitle: "У вас есть незавершённая попытка. Попробуйте открыть тест ещё раз позже.",
+                systemImage: "hourglass"
+            )
+        }
+        return EligibilityMessage(
+            title: "Тест уже пройден",
+            subtitle: "Оценки сохранены. Посмотреть их можно в профиле.",
+            systemImage: "checkmark.seal.fill"
+        )
+    }
+
+    private func formatWaitTime(_ seconds: Int) -> String {
+        if seconds < 60 {
+            return "\(seconds) с"
+        }
+        if seconds < 3600 {
+            let minutes = (seconds + 59) / 60
+            return rmCount(minutes, "минуту", "минуты", "минут")
+        }
+        let hours = (seconds + 3599) / 3600
+        return rmCount(hours, "час", "часа", "часов")
     }
 
     private var finishedCard: some View {
@@ -411,6 +481,16 @@ struct TestView: View {
             )
         }
         RmHaptics.impact(.light)
+    }
+
+    private func restartTest() {
+        error = nil
+        session = nil
+        currentIndex = 0
+        score = 0
+        verdict = nil
+        finished = false
+        startTest()
     }
 
     private func startTest() {
