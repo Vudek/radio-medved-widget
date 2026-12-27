@@ -42,12 +42,20 @@ private func rmDynamicColor(
     let darkColor = rmHexUIColor(dark)
     let lightHighColor = lightHigh.map(rmHexUIColor) ?? lightColor
     let darkHighColor = darkHigh.map(rmHexUIColor) ?? darkColor
-    return Color(uiColor: UIColor { traits in
+    let provider = UIColor(dynamicProvider: { traits in
+        let increased = traits.accessibilityContrast == .increased
         if traits.userInterfaceStyle == .dark {
-            return traits.accessibilityContrast == .increased ? darkHighColor : darkColor
+            if increased {
+                return darkHighColor
+            }
+            return darkColor
         }
-        return traits.accessibilityContrast == .increased ? lightHighColor : lightColor
+        if increased {
+            return lightHighColor
+        }
+        return lightColor
     })
+    return Color(uiColor: provider)
 }
 
 // Brand orange is used as a fill with black content (8.89:1), never as
