@@ -12,119 +12,106 @@ struct HistoryView: View {
     @State private var items: [HistoryItem] = []
     @State private var loading = true
     @State private var error: String?
+    @State private var actionError: String?
+    @State private var reloadToken = 0
 
     private var selectedDate: Date { parseDateKey(dateKeyString) }
-
     private var todayKey: String { dateKey(Date()) }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ScreenHeader(title: "История эфира", subtitle: "Что звучало")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(model.channels) { channel in
-                            ChipButton(title: channel.name, selected: channelId == channel.id) {
-                                channelId = channel.id
-                                selectedHour = nil
-                            }
-                        }
+        List {
+            Section {
+                Picker("Канал", selection: $channelId) {
+                    ForEach(model.channels) { channel in
+                        Text(channel.name).tag(channel.id)
                     }
-                    .padding(.horizontal, 16)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Канал")
+
                 dateNavigator
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                if dateKeyString != todayKey {
-                    Button {
-                        dateKeyString = todayKey
-                        selectedHour = nil
-                    } label: {
-                        Text("Вернуться к сегодняшнему дню")
-                            .font(rmFont(11, .bold))
-                            .foregroundColor(rmOrange)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(rmOrange.opacity(0.14)))
+
+                Picker("Время", selection: $selectedHour) {
+                    Text("Весь день").tag(Int?.none)
+                    ForEach(hours) { hour in
+                        Text(String(format: "%02d:00 · %d", hour.hour, hour.count))
+                            .tag(Optional(hour.hour))
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 8)
                 }
-                if !hours.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ChipButton(title: "Все часы", selected: selectedHour == nil) {
-                                selectedHour = nil
-                            }
-                            ForEach(hours) { hour in
-                                ChipButton(
-                                    title: String(format: "%02d:00 · %d", hour.hour, hour.count),
-                                    selected: selectedHour == hour.hour
-                                ) {
-                                    selectedHour = hour.hour
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                    }
-                    .padding(.top, 10)
+                .pickerStyle(.menu)
+                .tint(rmAccentText)
+            } footer: {
+                if hours.isEmpty {
+                    Text("Выберите канал и день, чтобы увидеть, что звучало в эфире.")
+                } else if !items.isEmpty {
+                    Text(rmCount(items.count, "трек", "трека", "треков"))
                 }
-                VStack(spacing: 6) {
-                    if let error = error {
+            }
+
+            if let actionError = actionError {
+                Section {
+                    ErrorBannerView(message: actionError)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            Section {
+                if loading {
+                    LoadingView(text: "Загружаем историю…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if let error = error {
+                    VStack(alignment: .leading, spacing: 10) {
                         ErrorBannerView(message: error)
+                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+                            reloadToken += 1
+                            RmHaptics.selection()
+                        }
                     }
-                    if loading {
-                        LoadingView(text: "Загружаем историю...")
-                    } else if items.isEmpty && error == nil {
-                        EmptyStateView(
-                            title: "В этот час ничего не найдено",
-                            subtitle: "Попробуйте выбрать другое время или день.",
-                            systemImage: "clock.arrow.circlepath"
-                        )
-                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if items.isEmpty {
+                    EmptyStateView(
+                        title: "В это время ничего не найдено",
+                        subtitle: "Выберите другой час или день.",
+                        systemImage: "clock.arrow.circlepath"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
                     ForEach(items) { item in
                         MediaRow(
                             title: item.title,
-                            subtitle: "\(item.artist) · \(formatTime(item.playedAt))",
+                            subtitle: item.artist,
                             coverURL: item.coverURL,
                             onTap: { navigate(.track(item.id)) },
                             leading: AnyView(
                                 Text(formatTime(item.playedAt))
-                                    .font(rmFont(11, .bold))
-                                    .foregroundColor(rmOrange)
+                                    .font(.footnote.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundColor(rmAccentText)
+                                    .frame(minWidth: 40, alignment: .leading)
                             ),
                             trailing: AnyView(
-                                Button {
-                                    Task {
-                                        if let track = try? await model.api.trackById(id: item.id),
-                                           let url = track.customClipURL ?? track.previewURL {
-                                            await MainActor.run {
-                                                player.playPreview(
-                                                    url: url,
-                                                    title: item.title,
-                                                    artist: item.artist,
-                                                    artworkURL: item.coverURL
-                                                )
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    Image(systemName: "play.fill")
-                                        .font(.system(size: 16, weight: .bold))
-                                        .foregroundColor(rmOrange)
-                                        .frame(width: 34, height: 34)
+                                RmIconButton(
+                                    systemName: "play.fill",
+                                    accessibilityLabel: "Слушать \(item.title)",
+                                    tint: rmAccentText
+                                ) {
+                                    play(item)
                                 }
-                                .buttonStyle(.plain)
-                            )
+                            ),
+                            showsDisclosure: true
                         )
-                        .padding(.horizontal, 10)
                     }
                 }
-                .padding(.top, 12)
-                .padding(.bottom, 24)
             }
         }
-        .scrollIndicators(.hidden)
+        .listStyle(.insetGrouped)
+        .navigationTitle("История")
+        .navigationBarTitleDisplayMode(.large)
         .task(id: "\(channelId)-\(dateKeyString)") {
             selectedHour = nil
             if let result = try? await model.api.historyHours(channel: channelId, date: dateKeyString) {
@@ -133,7 +120,7 @@ struct HistoryView: View {
                 hours = []
             }
         }
-        .task(id: "\(channelId)-\(dateKeyString)-\(selectedHour ?? -1)") {
+        .task(id: "\(channelId)-\(dateKeyString)-\(selectedHour ?? -1)-\(reloadToken)") {
             loading = true
             error = nil
             do {
@@ -143,56 +130,78 @@ struct HistoryView: View {
                     hour: selectedHour,
                     limit: 250
                 )
-                items = loaded
+                if !Task.isCancelled {
+                    items = loaded
+                    loading = false
+                }
             } catch {
                 if !Task.isCancelled {
                     self.error = error.localizedDescription
                     items = []
+                    loading = false
                 }
             }
-            loading = false
         }
     }
 
     private var dateNavigator: some View {
-        HStack {
-            Button {
-                if let previous = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
-                    dateKeyString = dateKey(previous)
-                    selectedHour = nil
-                }
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 40, height: 40)
+        HStack(spacing: 8) {
+            RmIconButton(systemName: "chevron.left", accessibilityLabel: "Предыдущий день") {
+                changeDay(-1)
             }
-            .buttonStyle(.plain)
             VStack(spacing: 2) {
                 Text(relativeDayLabel(selectedDate))
-                    .font(rmFont(15, .heavy))
-                    .foregroundColor(.white)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(rmText)
                 Text(dateKeyString)
-                    .font(rmFont(10, .regular))
+                    .font(.caption)
                     .foregroundColor(rmTextSub)
+                if dateKeyString != todayKey {
+                    Button("Вернуться к сегодня") {
+                        dateKeyString = todayKey
+                        selectedHour = nil
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                }
             }
             .frame(maxWidth: .infinity)
-            Button {
-                if let next = Calendar.current.date(byAdding: .day, value: 1, to: selectedDate) {
-                    dateKeyString = dateKey(next)
-                    selectedHour = nil
-                }
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 40, height: 40)
+            RmIconButton(systemName: "chevron.right", accessibilityLabel: "Следующий день") {
+                changeDay(1)
             }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 16).fill(rmBgElev))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(rmBorder, lineWidth: 1))
+    }
+
+    private func changeDay(_ offset: Int) {
+        if let date = Calendar.current.date(byAdding: .day, value: offset, to: selectedDate) {
+            dateKeyString = dateKey(date)
+            selectedHour = nil
+        }
+    }
+
+    private func play(_ item: HistoryItem) {
+        actionError = nil
+        RmHaptics.impact(.light)
+        Task {
+            do {
+                guard let track = try await model.api.trackById(id: item.id),
+                      let url = track.customClipURL ?? track.previewURL else {
+                    actionError = "Для этого трека пока нет превью."
+                    RmHaptics.error()
+                    return
+                }
+                player.playPreview(
+                    url: url,
+                    title: item.title,
+                    artist: item.artist,
+                    artworkURL: item.coverURL
+                )
+            } catch {
+                actionError = error.localizedDescription
+                RmHaptics.error()
+            }
+        }
     }
 }

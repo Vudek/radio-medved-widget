@@ -1,12 +1,12 @@
 import SwiftUI
 import WebKit
 
-private enum AuthMode {
-    case code
-    case password
+private enum AuthMode: String, CaseIterable, Hashable {
+    case code = "Код на почту"
+    case password = "Пароль"
 }
 
-private enum CodeStep {
+private enum CodeStep: Hashable {
     case email
     case verify
 }
@@ -26,276 +26,307 @@ struct AuthView: View {
     @State private var cooldown = 0
     @State private var loading = false
     @State private var error: String?
-    @State private var success: String?
     @State private var passwordVisible = false
     @State private var vkEnabled = false
     @State private var showVK = false
 
     var body: some View {
-        ZStack {
-            rmBg.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(titleText)
-                                .font(rmFont(24, .black))
-                                .foregroundColor(.white)
-                            Text(subtitleText)
-                                .font(rmFont(12, .regular))
-                                .foregroundColor(rmTextSub)
-                        }
-                        Spacer()
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(rmTextSub)
-                                .frame(width: 32, height: 32)
-                                .background(Circle().fill(Color.white.opacity(0.06)))
-                        }
-                        .buttonStyle(.plain)
+        NavigationStack {
+            Form {
+                if let error = error {
+                    Section {
+                        ErrorBannerView(message: error)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
-                    ErrorBannerView(message: error)
-                    SuccessBannerView(message: success)
-
-                    if mode == .code {
-                        if step == .email {
-                            Text("Ваш адрес электронной почты")
-                                .font(rmFont(12, .semibold))
-                                .foregroundColor(rmTextSub)
-                            RmTextField(
-                                placeholder: "name@example.com",
-                                text: $email,
-                                keyboard: .emailAddress,
-                                leadingSystemImage: "envelope"
-                            )
-                            PrimaryPillButton(
-                                title: "Получить код",
-                                isLoading: loading,
-                                isEnabled: !email.trimmingCharacters(in: .whitespaces).isEmpty
-                            ) {
-                                sendCode(email)
-                            }
-                        } else {
-                            HStack {
-                                Text("Отправлено на \(email)")
-                                    .font(rmFont(11, .regular))
-                                    .foregroundColor(rmTextSub)
-                                    .lineLimit(1)
-                                Spacer()
-                                Button("Изменить") {
-                                    step = .email
-                                    error = nil
-                                    success = nil
-                                }
-                                .font(rmFont(11, .bold))
-                                .foregroundColor(rmOrange)
-                                .buttonStyle(.plain)
-                            }
-                            RmTextField(
-                                placeholder: "••••••",
-                                text: Binding(
-                                    get: { code },
-                                    set: { code = String($0.filter { $0.isNumber }.prefix(6)) }
-                                ),
-                                keyboard: .numberPad,
-                                leadingSystemImage: "lock"
-                            )
-                            if isNew {
-                                Text("Ваш пол *")
-                                    .font(rmFont(12, .semibold))
-                                    .foregroundColor(rmTextSub)
-                                HStack(spacing: 8) {
-                                    ChipButton(title: "Мужской", selected: gender == "male") { gender = "male" }
-                                    ChipButton(title: "Женский", selected: gender == "female") { gender = "female" }
-                                    ChipButton(title: "Другой", selected: gender == "other") { gender = "other" }
-                                }
-                                Text("Имя или ник (необязательно)")
-                                    .font(rmFont(12, .semibold))
-                                    .foregroundColor(rmTextSub)
-                                RmTextField(
-                                    placeholder: "Как к вам обращаться",
-                                    text: Binding(get: { username }, set: { username = String($0.prefix(50)) })
-                                )
-                            }
-                            PrimaryPillButton(
-                                title: "Войти",
-                                isLoading: loading,
-                                isEnabled: code.count == 6 && (!isNew || !gender.isEmpty)
-                            ) {
-                                verifyCode()
-                            }
-                            HStack {
-                                Spacer()
-                                if cooldown > 0 {
-                                    Text("Повторный код через \(cooldown / 60):\(String(format: "%02d", cooldown % 60))")
-                                        .font(rmFont(11, .regular))
-                                        .foregroundColor(rmTextSub.opacity(0.7))
-                                } else {
-                                    Button("Отправить код повторно") {
-                                        sendCode(email)
-                                    }
-                                    .font(rmFont(12, .bold))
-                                    .foregroundColor(rmOrange)
-                                    .buttonStyle(.plain)
-                                }
-                                Spacer()
-                            }
-                        }
-                    } else {
-                        RmTextField(
-                            placeholder: "Email",
-                            text: $email,
-                            keyboard: .emailAddress,
-                            leadingSystemImage: "envelope"
-                        )
-                        RmTextField(
-                            placeholder: "Пароль",
-                            text: $password,
-                            secure: !passwordVisible,
-                            keyboard: .default,
-                            leadingSystemImage: "lock",
-                            trailing: AnyView(
-                                Button {
-                                    passwordVisible.toggle()
-                                } label: {
-                                    Image(systemName: passwordVisible ? "eye.slash" : "eye")
-                                        .foregroundColor(rmTextSub)
-                                }
-                                .buttonStyle(.plain)
-                            )
-                        )
-                        PrimaryPillButton(
-                            title: "Войти",
-                            isLoading: loading,
-                            isEnabled: !email.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty
-                        ) {
-                            loginWithPassword()
-                        }
-                    }
-
-                    if vkEnabled {
-                        HStack {
-                            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                            Text("или")
-                                .font(rmFont(11, .regular))
-                                .foregroundColor(rmTextSub.opacity(0.6))
-                            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                        }
-                        .padding(.top, 4)
-                        Button {
-                            showVK = true
-                        } label: {
-                            Text("Войти через ВКонтакте")
-                                .font(rmFont(12, .bold))
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(Capsule().fill(Color(hex: "#0077FF")))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    HStack {
-                        Spacer()
-                        Button(mode == .code ? "Войти по паролю" : "Войти по коду на почту") {
-                            mode = mode == .code ? .password : .code
-                            step = .email
-                            error = nil
-                            success = nil
-                        }
-                        .font(rmFont(12, .bold))
-                        .foregroundColor(mode == .code ? rmTextSub : rmOrange)
-                        .buttonStyle(.plain)
-                        Spacer()
-                    }
-                    .padding(.top, 8)
                 }
-                .padding(22)
+
+                Section {
+                    Picker("Способ входа", selection: $mode) {
+                        ForEach(AuthMode.allCases, id: \.self) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityLabel("Способ входа")
+                    .onChange(of: mode) { _ in
+                        step = .email
+                        error = nil
+                    }
+                }
+
+                if mode == .code {
+                    codeSections
+                } else {
+                    passwordSections
+                }
+
+                if vkEnabled {
+                    vkSection
+                }
             }
-        }
-        .preferredColorScheme(.dark)
-        .task {
-            email = model.persistedEmail()
-            if let config = try? await model.api.vkConfig() {
-                vkEnabled = config.enabled
-            }
-        }
-        .task(id: cooldown) {
-            if cooldown > 0 {
-                while cooldown > 0 && !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    if !Task.isCancelled {
-                        cooldown -= 1
+            .navigationTitle(titleText)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") {
+                        dismiss()
                     }
                 }
             }
-        }
-        .sheet(isPresented: $showVK) {
-            VKLoginView(
-                urlString: model.api.vkLoginURL,
-                api: model.api,
-                onFinish: {
+            .navigationDestination(isPresented: $showVK) {
+                VKLoginView(urlString: model.api.vkLoginURL, api: model.api) {
                     Task { @MainActor in
                         showVK = false
                         model.importWebViewSession()
                         dismiss()
                     }
-                },
-                onClose: {
-                    Task { @MainActor in
-                        showVK = false
-                    }
                 }
-            )
+            }
+            .task {
+                email = model.persistedEmail()
+                if let config = try? await model.api.vkConfig() {
+                    vkEnabled = config.enabled
+                }
+            }
+            .task(id: cooldown) {
+                guard cooldown > 0 else { return }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if !Task.isCancelled, cooldown > 0 {
+                    cooldown -= 1
+                }
+            }
         }
+        .presentationDragIndicator(.visible)
     }
 
     private var titleText: String {
         if mode == .password { return "Вход по паролю" }
-        return step == .email ? "Вход по почте" : "Подтверждение"
+        return step == .email ? "Вход" : "Подтверждение"
     }
 
-    private var subtitleText: String {
-        if mode == .password { return "Для пользователей со старым паролем" }
-        return step == .email
-            ? "Без паролей: вышлем 6-значный код на email"
-            : "Введите код, отправленный на почту"
+    @ViewBuilder
+    private var codeSections: some View {
+        if step == .email {
+            Section {
+                TextField("name@example.com", text: $email)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.continue)
+                    .onSubmit {
+                        sendCode(email)
+                    }
+            } header: {
+                Text("Электронная почта")
+            } footer: {
+                Text("Отправим 6-значный код для входа или регистрации.")
+            }
+
+            Section {
+                PrimaryPillButton(
+                    title: "Получить код",
+                    isLoading: loading,
+                    loadingTitle: "Отправляем…",
+                    isEnabled: !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
+                    sendCode(email)
+                }
+                .listRowBackground(Color.clear)
+            }
+        } else {
+            Section {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Код отправлен на")
+                            .font(.caption)
+                            .foregroundColor(rmTextSub)
+                        Text(email)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(rmText)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Изменить") {
+                        step = .email
+                        error = nil
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                }
+                TextField(
+                    "6-значный код",
+                    text: Binding(
+                        get: { code },
+                        set: { code = String($0.filter { $0.isNumber }.prefix(6)) }
+                    )
+                )
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .font(.title3.monospacedDigit())
+            } header: {
+                Text("Код из письма")
+            } footer: {
+                Text("Введите код из письма. Если письма нет, проверьте папку «Спам».")
+            }
+
+            if isNew {
+                Section {
+                    Picker("Пол", selection: $gender) {
+                        Text("Не выбран").tag("")
+                        Text("Мужской").tag("male")
+                        Text("Женский").tag("female")
+                        Text("Другой").tag("other")
+                    }
+                    .pickerStyle(.menu)
+                    TextField(
+                        "Имя или ник (необязательно)",
+                        text: Binding(get: { username }, set: { username = String($0.prefix(50)) })
+                    )
+                    .textInputAutocapitalization(.words)
+                } header: {
+                    Text("Регистрация")
+                } footer: {
+                    Text("Пол нужен для завершения регистрации, имя можно указать позже.")
+                }
+            }
+
+            Section {
+                PrimaryPillButton(
+                    title: "Войти",
+                    isLoading: loading,
+                    loadingTitle: "Проверяем…",
+                    isEnabled: code.count == 6 && (!isNew || !gender.isEmpty)
+                ) {
+                    verifyCode()
+                }
+                .listRowBackground(Color.clear)
+                if cooldown > 0 {
+                    Text("Отправить код повторно можно через \(cooldown) с")
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                } else {
+                    Button("Отправить код повторно") {
+                        sendCode(email)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var passwordSections: some View {
+        Section {
+            TextField("Email", text: $email)
+                .keyboardType(.emailAddress)
+                .textContentType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.next)
+            HStack(spacing: 8) {
+                Group {
+                    if passwordVisible {
+                        TextField("Пароль", text: $password)
+                            .textContentType(.password)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    } else {
+                        SecureField("Пароль", text: $password)
+                            .textContentType(.password)
+                    }
+                }
+                Button {
+                    passwordVisible.toggle()
+                } label: {
+                    Image(systemName: passwordVisible ? "eye.slash" : "eye")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmTextSub)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(passwordVisible ? "Скрыть пароль" : "Показать пароль")
+            }
+        } footer: {
+            Text("Для пользователей, которые входят по старому паролю.")
+        }
+
+        Section {
+            PrimaryPillButton(
+                title: "Войти",
+                isLoading: loading,
+                loadingTitle: "Проверяем…",
+                isEnabled: !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+            ) {
+                loginWithPassword()
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var vkSection: some View {
+        Section {
+            Button {
+                showVK = true
+            } label: {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Text("Войти через ВКонтакте")
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(Capsule().fill(Color(hex: "#0066CC")))
+            }
+            .buttonStyle(ScaleButtonStyle())
+            .listRowBackground(Color.clear)
+            .accessibilityLabel("Войти через ВКонтакте")
+        } footer: {
+            Text("Откроется страница ВКонтакте для подтверждения входа.")
+        }
     }
 
     private func sendCode(_ target: String) {
-        let address = target.trimmingCharacters(in: .whitespaces)
+        let address = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard address.contains("@"), address.count >= 3 else {
-            error = "Введите корректный email"
+            error = "Введите корректный адрес почты, например name@example.com."
+            RmHaptics.error()
             return
         }
         loading = true
         error = nil
-        success = nil
         Task {
             do {
                 let result = try await model.sendAuthCode(email: address)
                 cooldown = result.cooldown
                 isNew = result.isNew
-                success = "Код отправлен на \(address)"
                 step = .verify
                 code = ""
+                RmHaptics.success()
             } catch {
                 self.error = error.localizedDescription
+                RmHaptics.error()
             }
             loading = false
         }
     }
 
     private func verifyCode() {
-        let cleanCode = code.trimmingCharacters(in: .whitespaces)
+        let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanCode.count == 6 else {
-            error = "Введите 6-значный код из письма"
+            error = "Введите 6-значный код из письма."
             return
         }
         guard !isNew || !gender.isEmpty else {
-            error = "Выберите пол для завершения регистрации"
+            error = "Выберите пол для завершения регистрации."
             return
         }
         loading = true
@@ -303,32 +334,41 @@ struct AuthView: View {
         Task {
             do {
                 _ = try await model.verifyAuthCode(
-                    email: email.trimmingCharacters(in: .whitespaces),
+                    email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                     code: cleanCode,
-                    username: username.trimmingCharacters(in: .whitespaces).isEmpty ? nil : username,
+                    username: username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : username.trimmingCharacters(in: .whitespacesAndNewlines),
                     gender: gender.isEmpty ? nil : gender
                 )
+                RmHaptics.success()
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
+                RmHaptics.error()
             }
             loading = false
         }
     }
 
     private func loginWithPassword() {
-        guard !email.trimmingCharacters(in: .whitespaces).isEmpty, !password.isEmpty else {
-            error = "Введите email и пароль"
+        guard !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !password.isEmpty else {
+            error = "Введите email и пароль."
             return
         }
         loading = true
         error = nil
         Task {
             do {
-                _ = try await model.login(email: email.trimmingCharacters(in: .whitespaces), password: password)
+                _ = try await model.login(
+                    email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+                    password: password
+                )
+                RmHaptics.success()
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
+                RmHaptics.error()
             }
             loading = false
         }
@@ -339,41 +379,21 @@ struct VKLoginView: View {
     let urlString: String
     let api: RadioAPI
     let onFinish: () -> Void
-    let onClose: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Вход через ВКонтакте")
-                    .font(rmFont(16, .bold))
-                    .foregroundColor(.white)
-                Spacer()
+        VKWebView(urlString: urlString) { cookies in
+            api.importCookies(cookies)
+            onFinish()
+        }
+        .navigationTitle("Вход через ВКонтакте")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
                 Button("Готово") {
                     finish()
                 }
-                .font(rmFont(13, .bold))
-                .foregroundColor(rmOrange)
-                .buttonStyle(.plain)
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(rmTextSub)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(rmBgElev)
-            VKWebView(urlString: urlString) { cookies in
-                api.importCookies(cookies)
-                onFinish()
             }
         }
-        .background(Color.black.ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
 
     private func finish() {

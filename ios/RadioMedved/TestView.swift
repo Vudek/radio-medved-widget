@@ -7,18 +7,17 @@ private struct VerdictOption: Identifiable {
 }
 
 private let verdicts: [VerdictOption] = [
-    VerdictOption(id: "love", label: "Люблю", color: rmLive),
-    VerdictOption(id: "like", label: "Нравится", color: rmOrange),
-    VerdictOption(id: "neutral", label: "Норм", color: .white),
-    VerdictOption(id: "tired", label: "Надоел", color: Color(hex: "#999999")),
-    VerdictOption(id: "unknown", label: "Не знаю", color: Color(hex: "#777777")),
+    VerdictOption(id: "love", label: "Люблю", color: rmLiveText),
+    VerdictOption(id: "like", label: "Нравится", color: rmAccentText),
+    VerdictOption(id: "neutral", label: "Нормально", color: rmTextSub),
+    VerdictOption(id: "tired", label: "Надоел", color: rmTextMuted),
+    VerdictOption(id: "unknown", label: "Не знаю", color: rmTextMuted),
 ]
 
 struct TestView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
-    let onBack: () -> Void
-    let navigate: (AppRoute) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let selectTab: (AppTab) -> Void
 
     @State private var eligibility: TestEligibility?
@@ -49,63 +48,75 @@ struct TestView: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ScreenHeader(title: "Тест треков", subtitle: "Оцени треки", onBack: onBack)
-                if model.user == nil {
-                    EmptyStateView(
-                        title: "Тест треков",
-                        subtitle: "Помоги составить лучший плейлист — оцени короткие фрагменты треков. Доступно после входа.",
-                        systemImage: "music.note.list"
-                    )
-                    PrimaryPillButton(title: "Войти и начать") {
-                        model.requestAuth()
-                    }
-                    .padding(.horizontal, 40)
-                } else if !model.settings.testActive {
-                    EmptyStateView(
-                        title: "Тест треков сейчас отключён",
-                        subtitle: "Раздел появится, когда редакция включит тест. Следите за анонсами в Telegram.",
-                        systemImage: "music.note.list"
-                    )
-                } else if finished {
-                    finishedCard
-                } else if let session = session {
-                    if let track = currentTrack {
-                        questionCard(session: session, track: track)
+        RmBackground {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    if model.user == nil {
+                        EmptyStateView(
+                            title: "Тест треков",
+                            subtitle: "Оценивайте короткие фрагменты треков — ответы помогают редакции составить эфир. Раздел доступен после входа.",
+                            systemImage: "music.note.list"
+                        )
+                        PrimaryPillButton(title: "Войти и начать", icon: "person.crop.circle") {
+                            model.requestAuth()
+                        }
+                    } else if !model.settings.testActive {
+                        EmptyStateView(
+                            title: "Тест треков сейчас недоступен",
+                            subtitle: "Раздел появится, когда редакция включит тест. Следите за анонсами в Telegram.",
+                            systemImage: "music.note.list"
+                        )
+                        if !model.settings.infoTg.isEmpty {
+                            SecondaryPillButton(title: "Открыть Telegram", icon: "paperplane.fill") {
+                                openExternalURL(model.settings.infoTg)
+                            }
+                        }
+                    } else if finished {
+                        finishedCard
+                    } else if let session = session {
+                        if let track = currentTrack {
+                            questionCard(session: session, track: track)
+                        } else {
+                            EmptyStateView(
+                                title: "Нет треков для оценки",
+                                subtitle: "Попробуйте начать тест позже.",
+                                systemImage: "music.note.list"
+                            )
+                        }
                     } else {
-                        EmptyStateView(title: "Нет треков для оценки", subtitle: "Попробуйте начать тест позже.")
+                        introSection
                     }
-                } else {
-                    introSection
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.bottom, 24)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
+        .navigationTitle("Тест треков")
+        .navigationBarTitleDisplayMode(.large)
         .task(id: "\(model.user?.id ?? -1)-\(model.settings.testActive)") {
             guard model.user != nil else {
                 eligibility = nil
+                eligibilityError = nil
+                loadingEligibility = false
                 return
             }
             loadingEligibility = true
             eligibilityError = nil
             do {
-                eligibility = try await model.api.testEligibility()
+                let loaded = try await model.api.testEligibility()
+                if !Task.isCancelled {
+                    eligibility = loaded
+                    loadingEligibility = false
+                }
             } catch {
-                if !Task.isCancelled { eligibilityError = error.localizedDescription }
+                if !Task.isCancelled {
+                    eligibilityError = error.localizedDescription
+                    loadingEligibility = false
+                }
             }
-            loadingEligibility = false
-        }
-        .task(id: currentTrack?.id) {
-            guard let track = currentTrack, let mediaId = previewMediaId, let url = track.clipURL else { return }
-            player.playPreview(
-                url: url,
-                title: track.title,
-                artist: track.artist,
-                artworkURL: track.coverURL,
-                mediaId: mediaId
-            )
         }
         .onDisappear {
             if player.current?.mediaId?.hasPrefix("preview:test:") == true {
@@ -114,212 +125,311 @@ struct TestView: View {
         }
     }
 
+    @ViewBuilder
     private var introSection: some View {
-        VStack(spacing: 12) {
-            if loadingEligibility {
-                LoadingView(text: "Проверяем доступ...")
-            } else if let eligibility = eligibility, !eligibility.allowed {
-                EmptyStateView(
-                    title: "Тест уже пройден",
-                    subtitle: "Спасибо за оценки — они помогают редактору эфира. Посмотреть их можно в профиле.",
-                    systemImage: "checkmark.seal.fill"
-                )
-                PrimaryPillButton(title: "Мои оценки") {
-                    selectTab(.profile)
-                }
-            } else {
-                ErrorBannerView(message: eligibilityError)
-                    .padding(.horizontal, 16)
-                VStack(spacing: 12) {
-                    Image(systemName: "music.note.list")
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundColor(rmOrange)
-                    Text("Послушай несколько коротких фрагментов")
-                        .font(rmFont(16, .bold))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
-                    Text("Для каждого трека поставь оценку от 1 до 5 и выбери реакцию. Результаты помогут редактору эфира.")
-                        .font(rmFont(13, .regular))
-                        .foregroundColor(rmTextSub)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(2)
-                    ErrorBannerView(message: error)
-                    PrimaryPillButton(title: starting ? "Загрузка..." : "Начать", isLoading: starting) {
-                        startTest()
-                    }
-                }
-                .glassCard(padding: 20)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
+        if loadingEligibility {
+            LoadingView(text: "Проверяем доступ…")
+        } else if let eligibility = eligibility, !eligibility.allowed {
+            EmptyStateView(
+                title: "Тест уже пройден",
+                subtitle: "Оценки сохранены. Посмотреть их можно в профиле.",
+                systemImage: "checkmark.seal.fill"
+            )
+            PrimaryPillButton(title: "Открыть профиль", icon: "person.crop.circle") {
+                selectTab(.profile)
             }
+            if !model.settings.infoTg.isEmpty {
+                SecondaryPillButton(title: "Новости в Telegram", icon: "paperplane.fill") {
+                    openExternalURL(model.settings.infoTg)
+                }
+            }
+        } else {
+            ErrorBannerView(message: eligibilityError)
+            VStack(spacing: 14) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 64, height: 64)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmFieldFill))
+                    .accessibilityHidden(true)
+                Text("Оцените треки в эфире")
+                    .font(rmFont(22, .heavy))
+                    .foregroundColor(rmText)
+                    .multilineTextAlignment(.center)
+                Text("Прослушайте короткие фрагменты, поставьте оценку от 1 до 5 и выберите реакцию. Ответы помогут редакции составить эфир.")
+                    .font(.subheadline)
+                    .foregroundColor(rmTextSub)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                ErrorBannerView(message: error)
+                PrimaryPillButton(
+                    title: "Начать тест",
+                    isLoading: starting,
+                    loadingTitle: "Запускаем…",
+                    isEnabled: !starting
+                ) {
+                    startTest()
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .rmCard(padding: 18)
         }
     }
 
     private var finishedCard: some View {
         VStack(spacing: 12) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundColor(rmOrange)
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 32, weight: .semibold))
+                .foregroundColor(rmGreen)
                 .frame(width: 64, height: 64)
-                .background(Circle().fill(rmOrange.opacity(0.15)))
-            Text("Спасибо!")
+                .background(Circle().fill(rmFieldFill))
+                .accessibilityHidden(true)
+            Text("Спасибо за оценки")
                 .font(rmFont(24, .heavy))
-                .foregroundColor(rmOrange)
-            Text("Твои оценки сохранены")
-                .font(rmFont(13, .regular))
+                .foregroundColor(rmText)
+                .multilineTextAlignment(.center)
+            Text("Ответы сохранены. Они помогают редакции эфира.")
+                .font(.subheadline)
                 .foregroundColor(rmTextSub)
-            HStack(spacing: 10) {
-                SecondaryPillButton(title: "Мои оценки") { selectTab(.profile) }
-                PrimaryPillButton(title: "На главную") { onBack() }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 10) {
+                PrimaryPillButton(title: "На главную", icon: "house.fill") {
+                    selectTab(.home)
+                }
+                SecondaryPillButton(title: "Оценки в профиле", icon: "person.crop.circle") {
+                    selectTab(.profile)
+                }
             }
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
-        .glassCard(padding: 22)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .rmCard(padding: 20)
     }
 
     private func questionCard(session: TestSession, track: TestTrack) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Трек \(currentIndex + 1) из \(session.tracks.count)")
-                    .font(rmFont(12, .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundColor(rmTextSub)
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.1))
-                        Capsule()
-                            .fill(rmOrange)
-                            .frame(width: proxy.size.width * CGFloat(currentIndex + 1) / CGFloat(max(session.tracks.count, 1)))
-                    }
-                }
-                .frame(height: 4)
+                ProgressView(value: Double(currentIndex + 1), total: Double(max(session.tracks.count, 1)))
+                    .tint(rmAccentText)
+                    .accessibilityLabel("Пройдено \(currentIndex + 1) из \(session.tracks.count)")
             }
-            ErrorBannerView(message: error)
-            HStack(alignment: .center, spacing: 16) {
-                ZStack {
-                    CoverArt(url: track.coverURL, cornerRadius: 18)
-                    Color.black.opacity(0.35)
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
-                    if isPreviewPlaying && player.isBuffering {
-                        ProgressView().tint(rmOrange).scaleEffect(1.1)
-                    } else {
-                        Image(systemName: isPreviewPlaying && player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 38, weight: .bold))
-                            .foregroundColor(.white)
-                    }
-                    if isPreviewPlaying && player.duration > 0 {
-                        VStack {
-                            Spacer()
-                            GeometryReader { proxy in
-                                ZStack(alignment: .leading) {
-                                    Color.white.opacity(0.2)
-                                    rmOrange.frame(width: proxy.size.width * min(max(player.position / player.duration, 0), 1))
-                                }
-                            }
-                            .frame(height: 4)
-                        }
-                    }
-                }
-                .frame(width: 148, height: 148)
-                .contentShape(Rectangle())
-                .onTapGesture { player.togglePlayPause() }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(track.title)
-                        .font(rmFont(20, .heavy))
-                        .foregroundColor(.white)
-                        .lineLimit(3)
-                    Text(track.artist)
-                        .font(rmFont(13, .semibold))
-                        .foregroundColor(rmTextSub)
-                        .lineLimit(2)
-                    Spacer(minLength: 2)
-                    Text("Оценка *")
-                        .font(rmFont(11, .semibold))
-                        .foregroundColor(rmTextSub)
-                    HStack(spacing: 4) {
-                        ForEach(1..<6, id: \.self) { value in
-                            Button {
-                                score = value
-                            } label: {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundColor(value <= score ? .black : Color.white.opacity(0.4))
-                                    .frame(width: 32, height: 32)
-                                    .background(Circle().fill(value <= score ? rmOrange : Color.white.opacity(0.06)))
-                            }
-                            .buttonStyle(.plain)
+            ErrorBannerView(message: error)
+
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .center, spacing: 12) {
+                    testArtwork(track)
+                    trackInfo(track)
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(alignment: .center, spacing: 16) {
+                    testArtwork(track)
+                    trackInfo(track)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Оценка")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmText)
+                HStack(spacing: 4) {
+                    ForEach(1..<6, id: \.self) { value in
+                        Button {
+                            score = value
+                            RmHaptics.selection()
+                        } label: {
+                            Image(systemName: value <= score ? "star.fill" : "star")
+                                .font(.title2.weight(.semibold))
+                                .foregroundColor(value <= score ? rmAccentText : rmTextSub)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Оценка \(value) из 5")
+                        .accessibilityAddTraits(value == score ? .isSelected : [])
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+
             VStack(alignment: .leading, spacing: 8) {
-                Text("Реакция *")
-                    .font(rmFont(12, .semibold))
-                    .foregroundColor(rmTextSub)
-                HStack(spacing: 6) {
+                Text("Реакция")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmText)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 104), spacing: 8)],
+                    spacing: 8
+                ) {
                     ForEach(verdicts) { option in
                         let selected = verdict == option.id
                         Button {
                             verdict = option.id
+                            RmHaptics.selection()
                         } label: {
-                            VStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Circle()
                                     .fill(option.color)
                                     .frame(width: 8, height: 8)
+                                    .accessibilityHidden(true)
                                 Text(option.label)
-                                    .font(rmFont(9, .bold))
-                                    .foregroundColor(selected ? option.color : rmTextSub)
-                                    .lineLimit(1)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(rmText)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundColor(rmAccentText)
+                                        .accessibilityHidden(true)
+                                }
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 13).fill(selected ? rmOrange.opacity(0.12) : Color.white.opacity(0.05)))
-                            .overlay(RoundedRectangle(cornerRadius: 13).stroke(selected ? rmOrange : Color.white.opacity(0.08), lineWidth: 1))
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected ? rmAccentFill.opacity(0.14) : rmFieldFill)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(selected ? rmAccentText : rmBorder, lineWidth: 1)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ScaleButtonStyle())
+                        .accessibilityLabel("Реакция: \(option.label)")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
+
             PrimaryPillButton(
                 title: buttonTitle(session: session),
                 isLoading: submitting,
-                isEnabled: score > 0 && verdict != nil
+                loadingTitle: "Сохраняем…",
+                isEnabled: score > 0 && verdict != nil && !submitting
             ) {
                 submitAnswer(session: session, track: track)
             }
         }
-        .glassCard(padding: 16)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .rmCard(padding: 16)
+    }
+
+    private func testArtwork(_ track: TestTrack) -> some View {
+        Button {
+            togglePreview(track)
+        } label: {
+            ZStack(alignment: .bottom) {
+                ZStack {
+                    CoverArt(url: track.coverURL, cornerRadius: 20)
+                    Color.black.opacity(0.25)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    if isPreviewPlaying && player.isBuffering {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(1.1)
+                    } else {
+                        Circle()
+                            .fill(Color.black.opacity(0.55))
+                            .frame(width: 56, height: 56)
+                        Image(systemName: isPreviewPlaying && player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                }
+                .frame(width: 156, height: 156)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                if isPreviewPlaying && player.duration > 0 {
+                    ProgressView(value: min(max(player.position, 0), player.duration), total: player.duration)
+                        .progressViewStyle(.linear)
+                        .tint(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+                }
+            }
+            .frame(width: 156, height: 156)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityLabel(isPreviewPlaying && player.isPlaying ? "Пауза" : "Слушать фрагмент трека")
+        .accessibilityHint("Фрагмент можно включать и ставить на паузу")
+    }
+
+    private func trackInfo(_ track: TestTrack) -> some View {
+        let centered = dynamicTypeSize.isAccessibilitySize
+        return VStack(alignment: centered ? .center : .leading, spacing: 6) {
+            Text(track.title)
+                .font(.title3.weight(.semibold))
+                .foregroundColor(rmText)
+                .lineLimit(3)
+                .multilineTextAlignment(centered ? .center : .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(track.artist)
+                .font(.subheadline)
+                .foregroundColor(rmTextSub)
+                .lineLimit(2)
+            Text(isPreviewPlaying && player.isPlaying
+                 ? "Фрагмент воспроизводится"
+                 : "Нажмите на обложку, чтобы прослушать фрагмент")
+                .font(.footnote)
+                .foregroundColor(isPreviewPlaying && player.isPlaying ? rmAccentText : rmTextSub)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
     }
 
     private func buttonTitle(session: TestSession) -> String {
-        if submitting { return "Сохранение..." }
-        if score == 0 { return "Поставь оценку" }
-        if verdict == nil { return "Выбери реакцию" }
+        if score == 0 { return "Поставьте оценку" }
+        if verdict == nil { return "Выберите реакцию" }
         return currentIndex + 1 >= session.tracks.count ? "Завершить тест" : "Следующий трек"
+    }
+
+    private func togglePreview(_ track: TestTrack) {
+        guard let url = track.clipURL else {
+            error = "Для этого трека нет фрагмента."
+            RmHaptics.error()
+            return
+        }
+        error = nil
+        if isPreviewPlaying {
+            player.togglePlayPause()
+        } else {
+            player.playPreview(
+                url: url,
+                title: track.title,
+                artist: track.artist,
+                artworkURL: track.coverURL,
+                mediaId: previewMediaId
+            )
+        }
+        RmHaptics.impact(.light)
     }
 
     private func startTest() {
         starting = true
         error = nil
-        player.stop()
         Task {
             do {
                 let started = try await model.api.testStart(limit: model.settings.testTracksPerSession)
-                await MainActor.run {
-                    session = started
-                    currentIndex = min(max(started.answered, 0), max(started.tracks.count - 1, 0))
-                    score = 0
-                    verdict = nil
-                }
+                session = started
+                currentIndex = min(max(started.answered, 0), max(started.tracks.count - 1, 0))
+                score = 0
+                verdict = nil
+                finished = false
+                RmHaptics.impact(.light)
             } catch {
-                await MainActor.run { self.error = error.localizedDescription }
+                self.error = error.localizedDescription
+                RmHaptics.error()
             }
-            await MainActor.run { starting = false }
+            starting = false
         }
     }
 
@@ -337,21 +447,25 @@ struct TestView: View {
                 )
                 if currentIndex + 1 >= session.tracks.count {
                     _ = try? await model.api.testFinish(sessionId: session.sessionId)
-                    await MainActor.run {
+                    if player.current?.mediaId?.hasPrefix("preview:test:") == true {
                         player.stop()
-                        finished = true
                     }
+                    finished = true
+                    RmHaptics.success()
                 } else {
-                    await MainActor.run {
-                        currentIndex += 1
-                        score = 0
-                        verdict = nil
+                    if player.current?.mediaId?.hasPrefix("preview:test:") == true {
+                        player.stop()
                     }
+                    currentIndex += 1
+                    score = 0
+                    verdict = nil
+                    RmHaptics.selection()
                 }
             } catch {
-                await MainActor.run { self.error = error.localizedDescription }
+                self.error = error.localizedDescription
+                RmHaptics.error()
             }
-            await MainActor.run { submitting = false }
+            submitting = false
         }
     }
 }

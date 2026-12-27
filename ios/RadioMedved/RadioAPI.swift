@@ -97,14 +97,14 @@ final class RadioAPI {
             defer { persistCookies() }
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw APIError(status: 0, message: "Некорректный ответ сервера")
+                throw APIError(status: 0, message: "Сервер вернул неожиданный ответ. Повторите попытку позже.")
             }
             if !(200...299).contains(http.statusCode) {
                 var parsed: JSONDict?
                 if let object = try? JSONSerialization.jsonObject(with: data) {
                     parsed = object as? JSONDict
                 }
-                let message = parsed?.strOrNil("error", "message") ?? "HTTP \(http.statusCode)"
+                let message = parsed?.strOrNil("error", "message") ?? "Ошибка сервера (код \(http.statusCode)). Попробуйте ещё раз."
                 throw APIError(status: http.statusCode, message: message)
             }
             if http.statusCode == 204 || data.isEmpty { return nil }
@@ -112,7 +112,7 @@ final class RadioAPI {
         } catch let error as APIError {
             throw error
         } catch {
-            throw APIError(status: 0, message: "Нет соединения с сервером")
+            throw APIError(status: 0, message: "Нет подключения к интернету. Проверьте сеть и повторите попытку.")
         }
     }
 
@@ -138,7 +138,7 @@ final class RadioAPI {
 
     func nowPlaying(channel: String) async throws -> NowPlaying {
         guard let root = try await get("api/now-playing", query: [("channel", channel)]) else {
-            throw APIError(status: 0, message: "Пустой ответ now-playing")
+            throw APIError(status: 0, message: "Сервер не прислал данные о том, что сейчас в эфире.")
         }
         return parseNowPlaying(root, channelId: channel)
     }
@@ -215,7 +215,7 @@ final class RadioAPI {
         if let gender = gender, !gender.isEmpty { body["gender"] = gender }
         guard let root = try await post("api/auth/verify-code", body: body),
               let userObj = root.obj("user") else {
-            throw APIError(status: 0, message: "Не удалось прочитать профиль")
+            throw APIError(status: 0, message: "Не удалось загрузить профиль. Повторите попытку.")
         }
         return AuthResult(user: parseUser(userObj), isNew: root.bool("isNew"))
     }
@@ -223,7 +223,7 @@ final class RadioAPI {
     func login(email: String, password: String) async throws -> AuthResult {
         guard let root = try await post("api/auth/login", body: ["email": email, "password": password]),
               let userObj = root.obj("user") else {
-            throw APIError(status: 0, message: "Не удалось прочитать профиль")
+            throw APIError(status: 0, message: "Не удалось загрузить профиль. Повторите попытку.")
         }
         return AuthResult(user: parseUser(userObj), isNew: false)
     }
@@ -362,7 +362,7 @@ final class RadioAPI {
 
     func testStart(limit: Int) async throws -> TestSession {
         guard let root = try await post("api/test/start", body: ["limit": limit]) else {
-            throw APIError(status: 0, message: "Пустой ответ теста")
+            throw APIError(status: 0, message: "Сервер не прислал вопросы теста. Попробуйте ещё раз.")
         }
         let tracks = root.objects("tracks").map { item in
             TestTrack(

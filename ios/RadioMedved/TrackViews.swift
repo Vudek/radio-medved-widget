@@ -10,52 +10,55 @@ struct SearchView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var searched = false
+    @State private var actionError: String?
+    @State private var reloadToken = 0
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ScreenHeader(title: "Поиск", subtitle: "Найди любой трек")
-                RmTextField(
-                    placeholder: "Название трека или исполнитель...",
-                    text: $query,
-                    leadingSystemImage: "magnifyingglass",
-                    trailing: query.isEmpty ? nil : AnyView(
-                        Button {
-                            query = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(rmTextSub)
-                        }
-                        .buttonStyle(.plain)
+        List {
+            if let actionError = actionError {
+                Section {
+                    ErrorBannerView(message: actionError)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            Section {
+                if trimmedQuery.count < 2 {
+                    EmptyStateView(
+                        title: "Поиск по эфиру",
+                        subtitle: "Введите название трека или исполнителя — покажем, что звучало на Radio Medved.",
+                        systemImage: "magnifyingglass"
                     )
-                )
-                .padding(.horizontal, 16)
-                VStack(spacing: 8) {
-                    if let error = error {
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if loading {
+                    LoadingView(text: "Ищем треки…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if let error = error {
+                    VStack(alignment: .leading, spacing: 10) {
                         ErrorBannerView(message: error)
+                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+                            reloadToken += 1
+                            RmHaptics.selection()
+                        }
                     }
-                    if loading {
-                        LoadingView(text: "Ищем треки...")
-                    } else if !searched && query.trimmingCharacters(in: .whitespaces).count < 2 {
-                        EmptyStateView(
-                            title: "Найди любой трек, звучавший на Радио Medved",
-                            subtitle: "Введи хотя бы 2 символа названия или исполнителя.",
-                            systemImage: "magnifyingglass"
-                        )
-                    } else if searched && results.isEmpty && error == nil {
-                        EmptyStateView(
-                            title: "Ничего не найдено",
-                            subtitle: "Попробуйте изменить запрос.",
-                            systemImage: "magnifyingglass"
-                        )
-                    }
-                    if !loading && !results.isEmpty {
-                        Text("Найдено: \(results.count)")
-                            .font(rmFont(11, .semibold))
-                            .foregroundColor(rmTextSub)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 4)
-                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if searched && results.isEmpty {
+                    EmptyStateView(
+                        title: "Ничего не найдено",
+                        subtitle: "Проверьте написание или попробуйте другой запрос.",
+                        systemImage: "magnifyingglass"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if !results.isEmpty {
                     ForEach(results) { track in
                         MediaRow(
                             title: track.title,
@@ -63,28 +66,34 @@ struct SearchView: View {
                             coverURL: track.coverURL,
                             onTap: { navigate(.track(track.id)) },
                             trailing: AnyView(
-                                Button {
-                                    player.playTrack(track)
-                                } label: {
-                                    Image(systemName: "play.fill")
-                                        .font(.system(size: 16, weight: .bold))
-                                        .foregroundColor(rmOrange)
-                                        .frame(width: 34, height: 34)
+                                RmIconButton(
+                                    systemName: "play.fill",
+                                    accessibilityLabel: "Слушать \(track.title)",
+                                    tint: rmAccentText
+                                ) {
+                                    playTrack(track)
                                 }
-                                .buttonStyle(.plain)
-                            )
+                            ),
+                            showsDisclosure: true
                         )
-                        .padding(.horizontal, 10)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+            } footer: {
+                if !loading && !results.isEmpty {
+                    Text("Найдено: \(results.count)")
+                }
             }
         }
-        .scrollIndicators(.hidden)
-        .task(id: query) {
-            let text = query.trimmingCharacters(in: .whitespaces)
+        .listStyle(.plain)
+        .navigationTitle("Поиск")
+        .searchable(
+            text: $query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "Треки и исполнители"
+        )
+        .task(id: "\(query)-\(reloadToken)") {
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            actionError = nil
             if text.count < 2 {
                 results = []
                 searched = false
@@ -92,39 +101,48 @@ struct SearchView: View {
                 error = nil
                 return
             }
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            if Task.isCancelled { return }
             loading = true
             error = nil
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if Task.isCancelled { return }
             do {
                 let loaded = try await model.api.searchTracks(text)
                 if !Task.isCancelled {
                     results = loaded
                     searched = true
+                    loading = false
                 }
             } catch {
                 if !Task.isCancelled {
                     self.error = error.localizedDescription
                     self.searched = true
                     self.results = []
+                    self.loading = false
                 }
             }
-            loading = false
         }
+    }
+
+    private func playTrack(_ track: TrackItem) {
+        actionError = nil
+        player.playTrack(track)
+        RmHaptics.impact(.light)
     }
 }
 
 struct TrackDetailView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let trackId: Int
-    let onBack: () -> Void
     let navigate: (AppRoute) -> Void
 
     @State private var details: TrackDetails?
     @State private var comments: [CommentItem] = []
     @State private var loading = true
     @State private var error: String?
+    @State private var reloadToken = 0
+    @State private var actionError: String?
     @State private var commentText = ""
     @State private var posting = false
     @State private var commentError: String?
@@ -134,71 +152,56 @@ struct TrackDetailView: View {
     private var track: TrackItem? { details?.track }
     private var isFavorite: Bool { model.favorites.contains(trackId) }
     private var isThisPreview: Bool {
-        guard let track = track else { return false }
-        return player.current?.kind == .preview &&
-            player.current?.title == track.title &&
-            player.current?.artist == track.artist
+        player.current?.kind == .preview && player.current?.mediaId == "preview:track:\(trackId)"
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            LinearGradient(
-                colors: [rmOrange.opacity(0.32), rmOrange.opacity(0.05), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 340)
-            .ignoresSafeArea(edges: .top)
-
+        RmBackground {
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ScreenHeader(title: "", onBack: onBack) {
-                        if let track = track {
-                            ShareLink(item: "\(track.artist) — \(track.title) | Radio Medved\nhttps://www.radiomedved.ru/track/\(track.id)") {
-                                Image(systemName: "square.and.arrow.up")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundColor(.white)
-                                    .frame(width: 38, height: 38)
-                            }
-                        }
-                    }
+                LazyVStack(alignment: .leading, spacing: 16) {
                     if loading {
-                        LoadingView(text: "Загружаем трек...")
+                        LoadingView(text: "Загружаем трек…")
                     }
                     if let error = error, !loading {
-                        VStack(spacing: 10) {
+                        VStack(spacing: 12) {
                             EmptyStateView(
                                 title: "Трек не найден",
                                 subtitle: "Возможно, он был удалён или скрыт.",
                                 systemImage: "music.note"
                             )
                             ErrorBannerView(message: error)
-                                .padding(.horizontal, 16)
-                            PrimaryPillButton(title: "На главную", action: onBack)
-                                .padding(.horizontal, 40)
+                            PrimaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+                                reloadToken += 1
+                            }
+                            .frame(maxWidth: 280)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 20)
                     }
                     if let track = track {
                         trackContent(track)
                         commentsContent
                     }
                 }
+                .padding(.top, 8)
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
         }
-        .task(id: trackId) {
-            loading = true
-            error = nil
-            do {
-                let loaded = try await model.api.trackDetails(id: trackId)
-                details = loaded
-                comments = loaded?.comments ?? []
-                if loaded == nil { error = "Трек не найден" }
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+        .navigationTitle("Трек")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if let track = track {
+                    ShareLink(item: "\(track.artist) — \(track.title) | Radio Medved\nhttps://www.radiomedved.ru/track/\(track.id)") {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Поделиться треком")
+                }
             }
-            loading = false
+        }
+        .task(id: "\(trackId)-\(reloadToken)") {
+            await loadTrack()
         }
         .alert(
             "Удалить комментарий?",
@@ -215,52 +218,45 @@ struct TrackDetailView: View {
             }
             Button("Отмена", role: .cancel) { commentToDelete = nil }
         } message: {
-            Text("Это действие нельзя отменить.")
+            Text("Комментарий исчезнет без возможности восстановления.")
         }
     }
 
     private func trackContent(_ track: TrackItem) -> some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 12) {
             CoverArt(url: track.coverURL, cornerRadius: 24)
-                .frame(width: 200, height: 200)
-            Spacer().frame(height: 16)
+                .frame(width: 220, height: 220)
             Text(track.title)
                 .font(rmFont(26, .heavy))
-                .foregroundColor(.white)
+                .foregroundColor(rmText)
                 .multilineTextAlignment(.center)
-            Spacer().frame(height: 5)
+                .fixedSize(horizontal: false, vertical: true)
             Text(track.artist)
-                .font(rmFont(15, .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundColor(rmTextSub)
-            Spacer().frame(height: 8)
-            Text("♥ \(track.likeCount) · ▶ \(formatCount(track.playCount))")
-                .font(rmFont(11, .regular))
-                .foregroundColor(rmTextSub)
-            Spacer().frame(height: 16)
-            HStack(spacing: 10) {
-                PrimaryPillButton(
-                    title: isThisPreview && player.isPlaying ? "Пауза" : "Слушать превью",
-                    icon: isThisPreview && player.isPlaying ? "pause.fill" : "play.fill",
-                    isLoading: isThisPreview && player.isBuffering
-                ) {
-                    if isThisPreview {
-                        player.togglePlayPause()
-                    } else {
-                        player.playTrack(track)
-                    }
+                .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Label("\(track.likeCount)", systemImage: "heart")
+                Label(formatCount(track.playCount), systemImage: "play.fill")
+            }
+            .font(.footnote)
+            .foregroundColor(rmTextSub)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(track.likeCount) отметок «Нравится», \(track.playCount) прослушиваний")
+            if let actionError = actionError {
+                ErrorBannerView(message: actionError)
+            }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 10) {
+                    previewButton(track)
+                    favoriteButton(track)
                 }
-                SecondaryPillButton(
-                    title: isFavorite ? "В избранном" : "В избранное",
-                    icon: isFavorite ? "heart.fill" : "heart"
-                ) {
-                    if model.user == nil {
-                        model.requestAuth()
-                    } else {
-                        Task { _ = try? await model.toggleFavorite(trackId: trackId) }
-                    }
+            } else {
+                HStack(spacing: 10) {
+                    previewButton(track)
+                    favoriteButton(track)
                 }
             }
-            .padding(.horizontal, 18)
             if let links = details?.links, !links.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -268,23 +264,49 @@ struct TrackDetailView: View {
                             ExternalLinkChip(link: link)
                         }
                     }
-                    .padding(.horizontal, 18)
                 }
-                .padding(.top, 16)
+                .padding(.top, 4)
             }
         }
-        .padding(.top, 2)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+    }
+
+    private func previewButton(_ track: TrackItem) -> some View {
+        PrimaryPillButton(
+            title: isThisPreview && player.isPlaying ? "Пауза" : "Слушать превью",
+            icon: isThisPreview && player.isPlaying ? "pause.fill" : "play.fill",
+            isLoading: isThisPreview && player.isBuffering
+        ) {
+            actionError = nil
+            if isThisPreview {
+                player.togglePlayPause()
+            } else {
+                player.playTrack(track)
+                RmHaptics.impact(.light)
+            }
+        }
+    }
+
+    private func favoriteButton(_ track: TrackItem) -> some View {
+        SecondaryPillButton(
+            title: isFavorite ? "В избранном" : "В избранное",
+            icon: isFavorite ? "heart.fill" : "heart"
+        ) {
+            toggleFavorite(track.id)
+        }
+        .accessibilityLabel(isFavorite ? "Убрать трек из избранного" : "Добавить трек в избранное")
     }
 
     private var commentsContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if model.settings.commentsEnabled {
                 SectionTitle(title: "Комментарии (\(comments.count))")
                 if comments.isEmpty {
-                    Text("Пока нет комментариев — будь первым")
-                        .font(rmFont(12, .regular))
+                    Text("Пока нет комментариев. Напишите первым.")
+                        .font(.subheadline)
                         .foregroundColor(rmTextSub)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 4)
                 }
                 ForEach(comments) { comment in
                     CommentCardView(
@@ -297,35 +319,80 @@ struct TrackDetailView: View {
                 ErrorBannerView(message: commentError)
                 SuccessBannerView(message: commentSuccess)
                 if model.user == nil {
-                    SecondaryPillButton(title: "Войти, чтобы оставить комментарий") {
+                    SecondaryPillButton(title: "Войти, чтобы оставить комментарий", icon: "person.crop.circle") {
                         model.requestAuth()
                     }
                     .frame(maxWidth: .infinity)
                 } else {
-                    TextField("Напиши, что думаешь о треке...", text: $commentText, axis: .vertical)
-                        .font(rmFont(14, .regular))
-                        .foregroundColor(.white)
-                        .lineLimit(2...4)
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.32)))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 1))
-                    PrimaryPillButton(
-                        title: "Отправить",
-                        icon: "paperplane.fill",
-                        isLoading: posting,
-                        isEnabled: !commentText.trimmingCharacters(in: .whitespaces).isEmpty
-                    ) {
-                        postComment()
+                    VStack(alignment: .trailing, spacing: 10) {
+                        TextField("Поделитесь впечатлением о треке…", text: $commentText, axis: .vertical)
+                            .font(.body)
+                            .foregroundColor(rmText)
+                            .lineLimit(3...6)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(rmFieldFill))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(rmBorder, lineWidth: 1))
+                            .textInputAutocapitalization(.sentences)
+                        PrimaryPillButton(
+                            title: "Отправить",
+                            icon: "paperplane.fill",
+                            isLoading: posting,
+                            loadingTitle: "Отправляем…",
+                            isEnabled: !commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ) {
+                            postComment()
+                        }
                     }
                 }
             } else {
                 Text("Комментарии отключены")
-                    .font(rmFont(12, .regular))
+                    .font(.subheadline)
                     .foregroundColor(rmTextSub)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 24)
+        .padding(.top, 4)
+    }
+
+    private func loadTrack() async {
+        loading = true
+        error = nil
+        actionError = nil
+        do {
+            let loaded = try await model.api.trackDetails(id: trackId)
+            if !Task.isCancelled {
+                details = loaded
+                comments = loaded?.comments ?? []
+                if loaded == nil { error = "Трек не найден" }
+                loading = false
+            }
+        } catch {
+            if !Task.isCancelled {
+                self.error = error.localizedDescription
+                loading = false
+            }
+        }
+    }
+
+    private func toggleFavorite(_ trackId: Int) {
+        if model.user == nil {
+            model.requestAuth()
+            return
+        }
+        actionError = nil
+        Task {
+            do {
+                let favorited = try await model.toggleFavorite(trackId: trackId)
+                if favorited {
+                    RmHaptics.success()
+                } else {
+                    RmHaptics.selection()
+                }
+            } catch {
+                actionError = error.localizedDescription
+                RmHaptics.error()
+            }
+        }
     }
 
     private func postComment() {
@@ -342,9 +409,12 @@ struct TrackDetailView: View {
                 } else if let comment = result.comment {
                     comments.insert(comment, at: 0)
                     commentText = ""
+                    commentSuccess = "Комментарий опубликован"
                 }
+                RmHaptics.success()
             } catch {
                 commentError = error.localizedDescription
+                RmHaptics.error()
             }
             posting = false
         }
@@ -355,6 +425,7 @@ struct TrackDetailView: View {
             model.requestAuth()
             return
         }
+        commentError = nil
         Task {
             do {
                 let result = try await model.api.likeComment(trackId: trackId, commentId: comment.id)
@@ -371,19 +442,26 @@ struct TrackDetailView: View {
                         avatarURL: old.avatarURL
                     )
                 }
+                RmHaptics.selection()
             } catch {
                 commentError = error.localizedDescription
+                RmHaptics.error()
             }
         }
     }
 
     private func deleteComment(_ comment: CommentItem) {
+        commentError = nil
+        commentSuccess = nil
         Task {
             do {
                 try await model.api.deleteComment(trackId: trackId, commentId: comment.id)
                 comments.removeAll(where: { $0.id == comment.id })
+                commentSuccess = "Комментарий удалён"
+                RmHaptics.success()
             } catch {
                 commentError = error.localizedDescription
+                RmHaptics.error()
             }
         }
     }
@@ -399,17 +477,21 @@ private struct ExternalLinkChip: View {
             HStack(spacing: 6) {
                 Circle()
                     .fill(Color(hex: link.color))
-                    .frame(width: 7, height: 7)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
                 Text(link.name)
-                    .font(rmFont(11, .semibold))
-                    .foregroundColor(.white)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmText)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(rmBgElev))
+            .frame(minHeight: 44)
+            .background(Capsule().fill(rmFieldFill))
             .overlay(Capsule().stroke(rmBorder, lineWidth: 1))
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityLabel("Открыть \(link.name)")
     }
 }
 
@@ -421,173 +503,202 @@ private struct CommentCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 9) {
+            HStack(alignment: .center, spacing: 10) {
                 Text(String(comment.username.prefix(1)).uppercased())
-                    .font(rmFont(14, .heavy))
-                    .foregroundColor(rmOrange)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(rmOrange.opacity(0.18)))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(rmFieldFill))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(comment.username)
-                        .font(rmFont(12, .bold))
-                        .foregroundColor(.white)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(rmText)
                     Text(formatDateTime(comment.createdAt))
-                        .font(rmFont(10, .regular))
-                        .foregroundColor(rmTextSub.opacity(0.7))
+                        .font(.caption)
+                        .foregroundColor(rmTextSub)
                 }
                 Spacer()
                 if canDelete {
-                    Button(action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(rmLive)
-                            .frame(width: 30, height: 30)
+                    RmIconButton(
+                        systemName: "trash",
+                        accessibilityLabel: "Удалить комментарий",
+                        size: 15,
+                        tint: rmLiveText
+                    ) {
+                        onDelete()
                     }
-                    .buttonStyle(.plain)
                 }
             }
             Text(comment.body)
-                .font(rmFont(13, .regular))
-                .foregroundColor(.white.opacity(0.88))
+                .font(.body)
+                .foregroundColor(rmText)
                 .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button(action: onLike) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: comment.isLiked ? "heart.fill" : "heart")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.footnote.weight(.semibold))
                         Text("\(comment.likesCount)")
-                            .font(rmFont(11, .bold))
+                            .font(.footnote.weight(.semibold))
+                            .monospacedDigit()
                     }
-                    .foregroundColor(comment.isLiked ? rmLive : rmTextSub)
+                    .foregroundColor(comment.isLiked ? rmLiveText : rmTextSub)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule().fill(comment.isLiked ? rmLive.opacity(0.15) : Color.white.opacity(0.05))
-                    )
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(comment.isLiked ? rmLive.opacity(0.12) : rmFieldFill))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(comment.isLiked ? "Убрать отметку «Нравится»" : "Отметить «Нравится»")
+                .accessibilityValue("\(comment.likesCount)")
+                .accessibilityAddTraits(comment.isLiked ? .isSelected : [])
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16).fill(rmBgElev))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(rmBorder, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rmBgElev))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(rmBorder, lineWidth: 1))
     }
 }
 
 struct FavoritesView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
-    let onBack: () -> Void
     let navigate: (AppRoute) -> Void
 
     @State private var items: [TrackItem] = []
-    @State private var loading = false
+    @State private var loading = true
     @State private var error: String?
+    @State private var actionError: String?
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ScreenHeader(title: "Избранное", subtitle: "Плейлист", onBack: onBack)
-                if model.user == nil {
-                    EmptyStateView(
-                        title: "Избранное",
-                        subtitle: "Войдите, чтобы видеть избранные треки и слушать их одной кнопкой.",
-                        systemImage: "heart.fill"
-                    )
-                    PrimaryPillButton(title: "Войти") {
-                        model.requestAuth()
-                    }
-                    .padding(.horizontal, 40)
-                } else {
-                    HStack(spacing: 14) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 32, weight: .bold))
-                            .foregroundColor(.black)
-                            .frame(width: 78, height: 78)
-                            .background(RoundedRectangle(cornerRadius: 18).fill(rmOrange))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Плейлист")
-                                .font(rmFont(11, .bold))
-                                .foregroundColor(rmTextSub)
-                            Text("Избранное")
-                                .font(rmFont(26, .heavy))
-                                .foregroundColor(.white)
-                            Text("\(items.count) треков")
-                                .font(rmFont(12, .regular))
-                                .foregroundColor(rmTextSub)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
-                    if let error = error {
-                        ErrorBannerView(message: error)
-                            .padding(.horizontal, 16)
-                    }
-                    if loading {
-                        LoadingView(text: "Загружаем избранное...")
-                    } else if items.isEmpty && error == nil {
+        Group {
+            if model.user == nil {
+                RmBackground {
+                    VStack(spacing: 16) {
                         EmptyStateView(
-                            title: "Пока пусто",
-                            subtitle: "Добавляйте треки в избранное со страницы трека.",
+                            title: "Избранное",
+                            subtitle: "Войдите, чтобы сохранять треки и слушать их с одной кнопки.",
                             systemImage: "heart.fill"
                         )
+                        PrimaryPillButton(title: "Войти", icon: "person.crop.circle") {
+                            model.requestAuth()
+                        }
+                        .frame(maxWidth: 300)
                     }
-                    ForEach(items) { track in
-                        MediaRow(
-                            title: track.title,
-                            subtitle: track.artist,
-                            coverURL: track.coverURL,
-                            onTap: { navigate(.track(track.id)) },
-                            trailing: AnyView(
-                                HStack(spacing: 4) {
-                                    Button {
-                                        player.playTrack(track)
-                                    } label: {
-                                        Image(systemName: "play.fill")
-                                            .font(.system(size: 16, weight: .bold))
-                                            .foregroundColor(rmOrange)
-                                            .frame(width: 32, height: 32)
-                                    }
-                                    .buttonStyle(.plain)
-                                    Button {
-                                        Task {
-                                            if (try? await model.toggleFavorite(trackId: track.id)) != nil {
-                                                items.removeAll(where: { $0.id == track.id })
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+            } else {
+                List {
+                    if let actionError = actionError {
+                        Section {
+                            ErrorBannerView(message: actionError)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                    }
+                    Section {
+                        if loading {
+                            LoadingView(text: "Загружаем избранное…")
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        } else if let error = error {
+                            ErrorBannerView(message: error)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        } else if items.isEmpty {
+                            EmptyStateView(
+                                title: "В избранном пока пусто",
+                                subtitle: "Отмечайте треки сердечком на странице трека — они появятся здесь.",
+                                systemImage: "heart.fill"
+                            )
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        } else {
+                            ForEach(items) { track in
+                                MediaRow(
+                                    title: track.title,
+                                    subtitle: track.artist,
+                                    coverURL: track.coverURL,
+                                    onTap: { navigate(.track(track.id)) },
+                                    trailing: AnyView(
+                                        HStack(spacing: 0) {
+                                            RmIconButton(
+                                                systemName: "play.fill",
+                                                accessibilityLabel: "Слушать \(track.title)",
+                                                tint: rmAccentText
+                                            ) {
+                                                player.playTrack(track)
+                                                RmHaptics.impact(.light)
+                                            }
+                                            RmIconButton(
+                                                systemName: "heart.fill",
+                                                accessibilityLabel: "Убрать \(track.title) из избранного",
+                                                tint: rmLiveText
+                                            ) {
+                                                removeFavorite(track)
                                             }
                                         }
-                                    } label: {
-                                        Image(systemName: "heart.fill")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundColor(rmLive)
-                                            .frame(width: 32, height: 32)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            )
-                        )
-                        .padding(.horizontal, 10)
+                                    )
+                                )
+                            }
+                        }
+                    } footer: {
+                        if !items.isEmpty && !loading && error == nil {
+                            Text(rmCount(items.count, "трек", "трека", "треков"))
+                        }
                     }
                 }
+                .listStyle(.insetGrouped)
             }
-            .padding(.bottom, 24)
         }
-        .scrollIndicators(.hidden)
+        .navigationTitle("Избранное")
+        .navigationBarTitleDisplayMode(.large)
         .task(id: "\(model.user?.id ?? -1)-\(model.favorites.count)") {
-            guard model.user != nil else {
-                items = []
-                return
-            }
-            loading = true
-            error = nil
-            do {
-                items = try await model.api.favorites()
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
-            }
+            await load()
+        }
+    }
+
+    private func load() async {
+        guard model.user != nil else {
+            items = []
             loading = false
+            error = nil
+            actionError = nil
+            return
+        }
+        loading = true
+        error = nil
+        actionError = nil
+        do {
+            let loaded = try await model.api.favorites()
+            if !Task.isCancelled {
+                items = loaded
+                loading = false
+            }
+        } catch {
+            if !Task.isCancelled {
+                self.error = error.localizedDescription
+                loading = false
+            }
+        }
+    }
+
+    private func removeFavorite(_ track: TrackItem) {
+        actionError = nil
+        Task {
+            do {
+                let favorited = try await model.toggleFavorite(trackId: track.id)
+                if !favorited {
+                    items.removeAll(where: { $0.id == track.id })
+                    RmHaptics.selection()
+                }
+            } catch {
+                actionError = error.localizedDescription
+                RmHaptics.error()
+            }
         }
     }
 }

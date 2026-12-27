@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Color tokens
+
 extension Color {
     init(hex: String, fallback: Color = Color(red: 1, green: 0.54, blue: 0)) {
         var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,13 +18,55 @@ extension Color {
     }
 }
 
-let rmBg = Color(hex: "#121212")
-let rmBgElev = Color(hex: "#181818")
-let rmBgElev2 = Color(hex: "#282828")
+private func rmHexUIColor(_ hex: String) -> UIColor {
+    var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.hasPrefix("#") { value.removeFirst() }
+    guard value.count == 6, let int = UInt64(value, radix: 16) else {
+        return .label
+    }
+    return UIColor(
+        red: CGFloat((int >> 16) & 0xFF) / 255.0,
+        green: CGFloat((int >> 8) & 0xFF) / 255.0,
+        blue: CGFloat(int & 0xFF) / 255.0,
+        alpha: 1
+    )
+}
+
+private func rmDynamicColor(
+    light: String,
+    dark: String,
+    lightHigh: String? = nil,
+    darkHigh: String? = nil
+) -> Color {
+    let lightColor = rmHexUIColor(light)
+    let darkColor = rmHexUIColor(dark)
+    let lightHighColor = lightHigh.map(rmHexUIColor) ?? lightColor
+    let darkHighColor = darkHigh.map(rmHexUIColor) ?? darkColor
+    return Color(uiColor: UIColor { traits in
+        if traits.userInterfaceStyle == .dark {
+            return traits.accessibilityContrast == .increased ? darkHighColor : darkColor
+        }
+        return traits.accessibilityContrast == .increased ? lightHighColor : lightColor
+    })
+}
+
+// Brand orange is used as a fill with black content (8.89:1), never as
+// small text on light surfaces. Text/control tint has adaptive variants.
 let rmOrange = Color(hex: "#FF8A00")
-let rmOrangeLight = Color(hex: "#FFA12E")
+// Filled brand controls: deep accessible orange with white text in Light Mode
+// (6.1:1) and the signature bright orange with black text in Dark Mode (8.89:1).
+let rmAccentFill = rmDynamicColor(
+    light: "#A84200", dark: "#FF8A00",
+    lightHigh: "#7A2F00", darkHigh: "#FFA12E"
+)
+let rmOnAccent = rmDynamicColor(light: "#FFFFFF", dark: "#000000")
+let rmAccentText = rmDynamicColor(
+    light: "#A84200", dark: "#FFA12E",
+    lightHigh: "#7A2F00", darkHigh: "#FFC078"
+)
+let rmOrangeLight = rmAccentText
 let rmOrangeGradient = LinearGradient(
-    colors: [rmOrange, rmOrangeLight],
+    colors: [Color(hex: "#FF8A00"), Color(hex: "#FFB454")],
     startPoint: .topLeading,
     endPoint: .bottomTrailing
 )
@@ -31,23 +75,69 @@ let rmOrangeButtonGradient = LinearGradient(
     startPoint: .leading,
     endPoint: .trailing
 )
-let rmLive = Color(hex: "#FF2D55")
-let rmGreen = Color(hex: "#00D97A")
-let rmTextSub = Color(hex: "#B3B3B3")
-let rmTextMuted = Color(hex: "#6A6A6A")
-let rmBorder = Color.white.opacity(0.07)
 
+let rmBg = rmDynamicColor(light: "#F2F2F7", dark: "#121212", lightHigh: "#FFFFFF", darkHigh: "#0A0A0A")
+let rmBgElev = rmDynamicColor(light: "#FFFFFF", dark: "#1C1C1E", lightHigh: "#FFFFFF", darkHigh: "#242426")
+let rmBgElev2 = rmDynamicColor(light: "#E5E5EA", dark: "#2C2C2E", lightHigh: "#D1D1D6", darkHigh: "#3A3A3C")
+let rmText = rmDynamicColor(light: "#000000", dark: "#FFFFFF")
+let rmTextSub = rmDynamicColor(
+    light: "#595960", dark: "#B8B8BF",
+    lightHigh: "#3C3C43", darkHigh: "#E5E5EA"
+)
+let rmTextMuted = rmDynamicColor(
+    light: "#6B6B72", dark: "#9A9AA2",
+    lightHigh: "#4A4A52", darkHigh: "#C7C7CC"
+)
+
+// Live/status red: fills always carry white bold text (>= 4.65:1);
+// rmLiveText is the accessible variant for text and icons on surfaces.
+let rmLive = rmDynamicColor(
+    light: "#C4002B", dark: "#E0244A",
+    lightHigh: "#90001F", darkHigh: "#C4002B"
+)
+let rmLiveText = rmDynamicColor(
+    light: "#B00026", dark: "#FF6B7F",
+    lightHigh: "#86001B", darkHigh: "#FFA3B0"
+)
+let rmGreen = rmDynamicColor(
+    light: "#006B33", dark: "#3CD67C",
+    lightHigh: "#004D25", darkHigh: "#7BEBA7"
+)
+let rmBorder = Color(uiColor: .separator)
+let rmFieldFill = Color(uiColor: .tertiarySystemFill)
+
+// MARK: - Typography
+
+private func rmTextStyle(for size: CGFloat) -> Font.TextStyle {
+    if size < 12 { return .caption2 }
+    if size < 13 { return .caption }
+    if size < 15 { return .footnote }
+    if size < 16 { return .subheadline }
+    if size < 18 { return .body }
+    if size < 22 { return .title3 }
+    if size < 26 { return .title2 }
+    if size < 32 { return .title }
+    return .largeTitle
+}
+
+/// Figtree is reserved for brand headings, display copy and the equalizer.
+/// Sizes never fall below Apple's 11 pt iOS minimum and scale with Dynamic Type.
 func rmFont(_ size: CGFloat, _ weight: Font.Weight = .regular, italic: Bool = false) -> Font {
     let face: String
-    switch weight {
-    case .thin: face = "Light"
-    case .light: face = "Light"
-    case .medium: face = "Medium"
-    case .semibold: face = "SemiBold"
-    case .bold: face = "Bold"
-    case .heavy: face = "ExtraBold"
-    case .black: face = "Black"
-    default: face = "Regular"
+    if weight == .black {
+        face = "Black"
+    } else if weight == .heavy {
+        face = "ExtraBold"
+    } else if weight == .bold {
+        face = "Bold"
+    } else if weight == .semibold {
+        face = "SemiBold"
+    } else if weight == .medium {
+        face = "Medium"
+    } else if weight == .light || weight == .thin || weight == .ultraLight {
+        face = "Light"
+    } else {
+        face = "Regular"
     }
     let postScriptName: String
     if italic {
@@ -55,10 +145,48 @@ func rmFont(_ size: CGFloat, _ weight: Font.Weight = .regular, italic: Bool = fa
     } else {
         postScriptName = face == "Regular" ? "Figtree-Regular" : "Figtree-\(face)"
     }
-    return Font.custom(postScriptName, size: size)
+    return Font.custom(postScriptName, size: max(11, size), relativeTo: rmTextStyle(for: size))
 }
 
+func rmPlural(_ count: Int, one: String, few: String, many: String) -> String {
+    let n = abs(count) % 100
+    if n >= 11 && n <= 19 { return many }
+    switch n % 10 {
+    case 1: return one
+    case 2, 3, 4: return few
+    default: return many
+    }
+}
+
+func rmCount(_ count: Int, _ one: String, _ few: String, _ many: String) -> String {
+    "\(count) \(rmPlural(count, one: one, few: few, many: many))"
+}
+
+// MARK: - Haptics
+
+@MainActor
+enum RmHaptics {
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    static func error() {
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
+}
+
+// MARK: - Surfaces
+
 struct RmBackground<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -69,25 +197,29 @@ struct RmBackground<Content: View>: View {
         ZStack {
             rmBg.ignoresSafeArea()
             RadialGradient(
-                colors: [rmOrange.opacity(0.16), rmOrange.opacity(0.03), .clear],
+                colors: [
+                    rmOrange.opacity(colorScheme == .dark ? 0.16 : 0.08),
+                    rmOrange.opacity(colorScheme == .dark ? 0.03 : 0.02),
+                    .clear,
+                ],
                 center: UnitPoint(x: 0.5, y: -0.05),
                 startRadius: 10,
-                endRadius: 460
+                endRadius: 420
             )
             .ignoresSafeArea()
             content
         }
-        .preferredColorScheme(.dark)
     }
 }
 
-struct GlassCardModifier: ViewModifier {
+struct RmCardModifier: ViewModifier {
     var padding: CGFloat = 16
     var cornerRadius: CGFloat = 20
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(rmBgElev)
@@ -100,77 +232,261 @@ struct GlassCardModifier: ViewModifier {
 }
 
 extension View {
-    func glassCard(padding: CGFloat = 16, cornerRadius: CGFloat = 20) -> some View {
-        modifier(GlassCardModifier(padding: padding, cornerRadius: cornerRadius))
+    func rmCard(padding: CGFloat = 16, cornerRadius: CGFloat = 20) -> some View {
+        modifier(RmCardModifier(padding: padding, cornerRadius: cornerRadius))
     }
 }
+
+// MARK: - Button styles
 
 struct ScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.76 : 1)
     }
 }
 
-struct ScreenHeader<Trailing: View>: View {
-    let title: String
-    var subtitle: String? = nil
-    var onBack: (() -> Void)? = nil
-    let trailing: () -> Trailing
-
-    init(
-        title: String,
-        subtitle: String? = nil,
-        onBack: (() -> Void)? = nil,
-        @ViewBuilder trailing: @escaping () -> Trailing
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.onBack = onBack
-        self.trailing = trailing
+struct RmRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(configuration.isPressed ? rmFieldFill : Color.clear)
+            )
+            .opacity(configuration.isPressed ? 0.86 : 1)
     }
+}
+
+struct RmIconButton: View {
+    let systemName: String
+    let accessibilityLabel: String
+    var size: CGFloat = 18
+    var tint: Color = rmText
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let onBack = onBack {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 38, height: 38)
-                }
-                .buttonStyle(.plain)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                if let subtitle = subtitle, !subtitle.isEmpty {
-                    Text(subtitle.uppercased())
-                        .font(rmFont(10, .bold))
-                        .tracking(1.2)
-                        .foregroundColor(rmOrange)
-                }
-                Text(title)
-                    .font(rmFont(28, .heavy))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            Spacer(minLength: 6)
-            trailing()
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(tint)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
     }
 }
 
-extension ScreenHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil, onBack: (() -> Void)? = nil) {
-        self.title = title
-        self.subtitle = subtitle
-        self.onBack = onBack
-        self.trailing = { EmptyView() }
+struct PrimaryPillButton: View {
+    let title: String
+    var icon: String? = nil
+    var isLoading: Bool = false
+    var loadingTitle: String? = nil
+    var isEnabled: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if isLoading {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: rmOnAccent))
+                        .scaleEffect(0.85)
+                } else if let icon = icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .bold))
+                }
+                Text(isLoading ? (loadingTitle ?? title) : title)
+                    .font(.headline)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundColor(isEnabled ? rmOnAccent : rmTextSub)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(
+                Capsule().fill(isEnabled ? rmAccentFill : rmFieldFill)
+            )
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .disabled(!isEnabled || isLoading)
+        .accessibilityLabel(isLoading ? (loadingTitle ?? title) : title)
+    }
+}
+
+struct SecondaryPillButton: View {
+    let title: String
+    var icon: String? = nil
+    var isLoading: Bool = false
+    var loadingTitle: String? = nil
+    var isEnabled: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if isLoading {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: rmText))
+                        .scaleEffect(0.75)
+                } else if let icon = icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(isLoading ? (loadingTitle ?? title) : title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundColor(isEnabled ? rmText : rmTextSub)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(
+                Capsule().fill(isEnabled ? rmFieldFill : rmFieldFill.opacity(0.6))
+            )
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .disabled(!isEnabled || isLoading)
+        .accessibilityLabel(isLoading ? (loadingTitle ?? title) : title)
+    }
+}
+
+struct ChipButton: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(selected ? rmOnAccent : rmText)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(
+                    Capsule().fill(selected ? rmAccentFill : rmFieldFill)
+                )
+                .overlay(
+                    Capsule().stroke(selected ? Color.clear : rmBorder, lineWidth: 1)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: - Media components
+
+struct CoverArt: View {
+    let url: String?
+    var cornerRadius: CGFloat = 12
+    var fallbackAsset: String = "RadioLogo"
+
+    var body: some View {
+        GeometryReader { proxy in
+            AsyncImage(url: url.flatMap { URL(string: $0) }) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFill()
+                case .failure:
+                    fallback
+                case .empty:
+                    ZStack {
+                        rmFieldFill
+                        ProgressView().tint(rmAccentText)
+                    }
+                @unknown default:
+                    fallback
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+        }
+        .background(rmFieldFill)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private var fallback: some View {
+        ZStack {
+            // Brand logo assets are white on transparent; keep them on the
+            // dark brand tile in both appearance modes.
+            Color(hex: "#121212")
+            Image(fallbackAsset)
+                .resizable()
+                .scaledToFit()
+                .padding(6)
+        }
+    }
+}
+
+struct ChannelLogo: View {
+    let channelId: String
+    let url: String?
+    var size: CGFloat = 44
+
+    var body: some View {
+        CoverArt(
+            url: url,
+            cornerRadius: max(8, size * 0.24),
+            fallbackAsset: channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved"
+        )
+        .frame(width: size, height: size)
+    }
+}
+
+struct MediaRow: View {
+    let title: String
+    let subtitle: String
+    let coverURL: String?
+    let onTap: () -> Void
+    var leading: AnyView? = nil
+    var trailing: AnyView? = nil
+    var showsDisclosure: Bool = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onTap) {
+                HStack(spacing: 12) {
+                    if let leading = leading {
+                        leading.frame(minWidth: 28)
+                    }
+                    CoverArt(url: coverURL, cornerRadius: 10)
+                        .frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title.isEmpty ? "Без названия" : title)
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(rmText)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundColor(rmTextSub)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(title.isEmpty ? "Без названия" : title)
+            .accessibilityValue(subtitle)
+            if let trailing = trailing {
+                trailing
+            }
+            if showsDisclosure {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmTextMuted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -186,212 +502,42 @@ struct SectionTitle: View {
     }
 
     var body: some View {
-        HStack {
+        HStack(alignment: .center, spacing: 8) {
             Text(title)
                 .font(rmFont(20, .heavy))
-                .foregroundColor(.white)
-            Spacer()
+                .foregroundColor(rmText)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             if let actionTitle = actionTitle {
                 Button(actionTitle, action: action)
-                    .font(rmFont(12, .bold))
-                    .foregroundColor(rmOrange)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                     .buttonStyle(.plain)
             }
         }
     }
 }
 
-struct PrimaryPillButton: View {
-    let title: String
-    var icon: String? = nil
-    var isLoading: Bool = false
-    var isEnabled: Bool = true
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .black))
-                        .scaleEffect(0.75)
-                } else if let icon = icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .bold))
-                }
-                Text(title)
-                    .font(rmFont(14, .heavy))
-            }
-            .foregroundColor(isEnabled ? .black : .white.opacity(0.35))
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .padding(.horizontal, 18)
-            .background(
-                Capsule().fill(isEnabled ? rmOrange : Color.white.opacity(0.08))
-            )
-        }
-        .buttonStyle(ScaleButtonStyle())
-        .disabled(!isEnabled || isLoading)
-    }
-}
-
-struct SecondaryPillButton: View {
-    let title: String
-    var icon: String? = nil
-    var isLoading: Bool = false
-    var isEnabled: Bool = true
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        .scaleEffect(0.7)
-                } else if let icon = icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                Text(title)
-                    .font(rmFont(13, .bold))
-            }
-            .foregroundColor(isEnabled ? .white : .white.opacity(0.3))
-            .frame(minHeight: 42)
-            .padding(.horizontal, 16)
-            .background(
-                Capsule().fill(Color.white.opacity(isEnabled ? 0.08 : 0.04))
-            )
-        }
-        .buttonStyle(ScaleButtonStyle())
-        .disabled(!isEnabled || isLoading)
-    }
-}
-
-struct ChipButton: View {
-    let title: String
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(rmFont(12, .bold))
-                .foregroundColor(selected ? .black : rmTextSub)
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(
-                    Capsule().fill(selected ? rmOrange : Color.white.opacity(0.06))
-                )
-                .overlay(
-                    Capsule().stroke(selected ? rmOrange : Color.white.opacity(0.08), lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct CoverArt: View {
-    let url: String?
-    var cornerRadius: CGFloat = 14
-    var fallbackAsset: String = "RadioLogo"
-
-    var body: some View {
-        GeometryReader { proxy in
-            AsyncImage(url: URL(string: url ?? "")) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                case .failure:
-                    fallback
-                case .empty:
-                    ZStack {
-                        Color.white.opacity(0.04)
-                        ProgressView().tint(rmOrange).scaleEffect(0.7)
-                    }
-                @unknown default:
-                    fallback
-                }
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .clipped()
-        }
-        .background(Color.white.opacity(0.04))
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    }
-
-    private var fallback: some View {
-        Image(fallbackAsset)
-            .resizable()
-            .scaledToFill()
-    }
-}
-
-struct ChannelLogo: View {
-    let channelId: String
-    let url: String?
-    var size: CGFloat = 44
-
-    var body: some View {
-        CoverArt(
-            url: url,
-            cornerRadius: max(8, size * 0.26),
-            fallbackAsset: channelId == "zoomer" ? "ChannelZoomer" : "ChannelMedved"
-        )
-        .frame(width: size, height: size)
-    }
-}
-
-struct MediaRow: View {
-    let title: String
-    let subtitle: String
-    let coverURL: String?
-    let onTap: () -> Void
-    var leading: AnyView? = nil
-    var trailing: AnyView? = nil
-
-    var body: some View {
-        HStack(spacing: 11) {
-            if let leading = leading {
-                leading.frame(width: 38)
-            }
-            CoverArt(url: coverURL, cornerRadius: 12)
-                .frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title.isEmpty ? "Без названия" : title)
-                    .font(rmFont(14, .semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(rmFont(12, .regular))
-                    .foregroundColor(rmTextSub)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if let trailing = trailing {
-                trailing
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-    }
-}
+// MARK: - Status views
 
 struct LoadingView: View {
-    var text: String = "Загрузка..."
+    var text: String = "Загрузка…"
 
     var body: some View {
         VStack(spacing: 10) {
             ProgressView()
-                .tint(rmOrange)
+                .tint(rmAccentText)
             Text(text)
-                .font(rmFont(13, .regular))
+                .font(.subheadline)
                 .foregroundColor(rmTextSub)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 30)
+        .padding(.vertical, 28)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -401,28 +547,30 @@ struct EmptyStateView: View {
     var systemImage: String = "radio"
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: 28, weight: .medium))
-                .foregroundColor(.white.opacity(0.32))
-                .frame(width: 62, height: 62)
-                .background(RoundedRectangle(cornerRadius: 20).fill(rmBgElev))
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(rmBorder, lineWidth: 1))
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundColor(rmAccentText)
+                .frame(width: 64, height: 64)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmFieldFill))
+                .accessibilityHidden(true)
             Text(title)
-                .font(rmFont(16, .bold))
-                .foregroundColor(.white)
+                .font(.title3.weight(.semibold))
+                .foregroundColor(rmText)
                 .multilineTextAlignment(.center)
-            if let subtitle = subtitle {
+            if let subtitle = subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(rmFont(13, .regular))
+                    .font(.subheadline)
                     .foregroundColor(rmTextSub)
                     .multilineTextAlignment(.center)
                     .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 28)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 24)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -431,14 +579,23 @@ struct ErrorBannerView: View {
 
     var body: some View {
         if let message = message, !message.isEmpty {
-            Text(message)
-                .font(rmFont(12, .semibold))
-                .foregroundColor(rmLive)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 13).fill(rmLive.opacity(0.12)))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(rmLive.opacity(0.28), lineWidth: 1))
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmLiveText)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(rmLiveText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(rmLive.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(rmLive.opacity(0.28), lineWidth: 1))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Ошибка: \(message)")
         }
     }
 }
@@ -448,56 +605,28 @@ struct SuccessBannerView: View {
 
     var body: some View {
         if let message = message, !message.isEmpty {
-            Text(message)
-                .font(rmFont(12, .semibold))
-                .foregroundColor(rmGreen)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 13).fill(rmGreen.opacity(0.10)))
-                .overlay(RoundedRectangle(cornerRadius: 13).stroke(rmGreen.opacity(0.25), lineWidth: 1))
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmGreen)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundColor(rmGreen)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(rmGreen.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(rmGreen.opacity(0.28), lineWidth: 1))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Готово: \(message)")
         }
     }
 }
 
-struct RmTextField: View {
-    let placeholder: String
-    @Binding var text: String
-    var secure: Bool = false
-    var keyboard: UIKeyboardType = .default
-    var leadingSystemImage: String? = nil
-    var trailing: AnyView? = nil
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let icon = leadingSystemImage {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.white.opacity(0.35))
-            }
-            Group {
-                if secure {
-                    SecureField(placeholder, text: $text)
-                } else {
-                    TextField(placeholder, text: $text)
-                }
-            }
-            .font(rmFont(14, .regular))
-            .foregroundColor(.white)
-            .textFieldStyle(.plain)
-            .keyboardType(keyboard)
-            .disableAutocorrection(true)
-            .autocapitalization(keyboard == .emailAddress ? .none : .sentences)
-            if let trailing = trailing {
-                trailing
-            }
-        }
-        .padding(.horizontal, 13)
-        .frame(minHeight: 48)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.32)))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 1))
-    }
-}
+// MARK: - Helpers
 
 @MainActor
 func openExternalURL(_ urlString: String?) {

@@ -1,17 +1,29 @@
 # Radio Medved для iOS
 
 Нативное iOS-приложение (SwiftUI, AVFoundation, MediaPlayer) — зеркало
-Android-версии в стилистике официального сайта `radiomedved.ru`.
+Android-версии, оформленное по Apple Human Interface Guidelines с сохранением
+бренда Radio Medved (оранжевый акцент, Figtree в заголовках, тёмная и светлая
+тема). Дизайн-токены, контрастность и результаты аудита собраны в
+[`DESIGN.md`](DESIGN.md).
 
 ## Возможности
 
 - **Прямой эфир**: Radio Medved (AAC 320 / 128) и Zoomer Radio (AAC 320),
-  метаданные и обложки каждые 7 секунд, выбор качества, громкость.
+  метаданные и обложки каждые 7 секунд, выбор качества и уровня радио.
+- **Нативный интерфейс**: `TabView` с пятью вкладками, отдельный
+  `NavigationStack` в каждой, системные заголовки/тулбары, свайп назад, лист
+  входа с VK-переходом внутри, `.searchable`-поиск, `Form`/`List` в профиле и
+  списках.
+- **Доступность**: Dynamic Type, светлая/тёмная тема и Increase Contrast,
+  контраст текста ≥ 4.5:1, зоны нажатия ≥ 44×44 pt, подписи VoiceOver,
+  adjustable-ползунки эквалайзера, тактильная обратная связь, отсутствие
+  автовоспроизведения в тесте.
 - **Фон и системное управление**: AVAudioSession `.playback`,
   `UIBackgroundModes: audio`, Now Playing (`MPNowPlayingInfoCenter`) с
   обложкой, экран блокировки, пульт и гарнитура (`MPRemoteCommandCenter`:
-  play/pause/toggle/stop/next/previous/seek), автопереподключение живого
-  потока при обрыве.
+  play/pause/toggle/stop/next/previous/seek), выбор аудиовыхода
+  (`AVRoutePickerView`), пауза при прерывании/отключении наушников,
+  автопереподключение живого потока при обрыве.
 - **10-полосный эквалайзер**: собственный biquad-DSP (32 Гц…16 кГц, ±12 дБ),
   предусилитель, пресеты (Flat, Bass Boost, Club, Electronic, Pop, Rock,
   Vocal, Acoustic, Lo-fi), включение/выключение и сохранение настроек.
@@ -52,6 +64,7 @@ ios/
     Info.plist                фоновая аудиосессия, шрифты
     Resources/                Figtree.ttf / Figtree-Italic.ttf
     Assets.xcassets           иконка и логотипы
+  DESIGN.md                   дизайн-система, токены и аудит по Apple HIG
   README.md
 ```
 
@@ -95,6 +108,8 @@ Apple ID, либо собрать подписанную версию в Xcode, 
 
 - MTAudioProcessingTap работает с аудиодорожкой AVPlayer; если поток не отдаёт
   дорожку для обработки, воспроизведение продолжается без эквалайзера.
+  В `Equalizer.swift` учтены обе сигнатуры `MTAudioProcessingTapCreate`:
+  старая (`Unmanaged`) и новая из Xcode 26 / Swift 6.2 (`MTAudioProcessingTap?`).
 - Поток живой, без перемотки; пауза эфира останавливает соединение, продолжение
   переподключается к актуальному эфиру.
 - Админ-панель сайта в приложение не входит.
