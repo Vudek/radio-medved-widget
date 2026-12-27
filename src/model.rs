@@ -1,0 +1,491 @@
+//! Domain model: stations, broadcast qualities, UI hit targets, tray state and
+//! persisted configuration.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// Compact horizontal desktop window.
+pub const WINDOW_W: u16 = 360;
+pub const WINDOW_H: u16 = 130;
+pub const VOLUME_MAX: u32 = 100;
+pub const API_NOW_PLAYING: &str = "https://www.radiomedved.ru/api/now-playing?channel=";
+pub const WEB_BASE: &str = "https://www.radiomedved.ru";
+pub const OFFICIAL_SITE: &str = "https://www.radiomedved.ru/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quality {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub bitrate: u32,
+    pub url: &'static str,
+}
+
+pub struct Station {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub qualities: &'static [Quality],
+    pub panel_png: &'static [u8],
+    pub panel_ico: &'static [u8],
+}
+
+pub const MEDVED_QUALITIES: &[Quality] = &[
+    Quality {
+        id: "320",
+        label: "AAC 320",
+        bitrate: 320,
+        url: "https://air.radiomedved.ru/rm320_main",
+    },
+    Quality {
+        id: "128",
+        label: "AAC 128",
+        bitrate: 128,
+        url: "https://air.radiomedved.ru/rm128_main",
+    },
+];
+
+pub const ZOOMER_QUALITIES: &[Quality] = &[Quality {
+    id: "320",
+    label: "AAC 320",
+    bitrate: 320,
+    url: "https://air.radiomedved.ru/mzr320_main",
+}];
+
+pub const STATIONS: [Station; 2] = [
+    Station {
+        id: "medved",
+        name: "Radio Medved",
+        description: "Танцевальная музыка и главные хиты",
+        qualities: MEDVED_QUALITIES,
+        panel_png: include_bytes!("../assets/radio/panel-medved.png"),
+        panel_ico: include_bytes!("../assets/radio/tray-medved.ico"),
+    },
+    Station {
+        id: "zoomer",
+        name: "Zoomer Radio",
+        description: "Зумерское радио",
+        qualities: ZOOMER_QUALITIES,
+        panel_png: include_bytes!("../assets/radio/panel-zoomer.png"),
+        panel_ico: include_bytes!("../assets/radio/tray-zoomer.ico"),
+    },
+];
+
+#[allow(dead_code)]
+pub const IDLE_PNG: &[u8] = include_bytes!("../assets/radio/panel-idle.png");
+#[allow(dead_code)]
+pub const IDLE_ICO: &[u8] = include_bytes!("../assets/radio/tray-idle.ico");
+
+pub fn station_index(id: &str) -> Option<usize> {
+    STATIONS.iter().position(|station| station.id == id)
+}
+
+impl Station {
+    pub fn quality_by_id(&self, id: &str) -> Option<&'static Quality> {
+        self.qualities.iter().find(|quality| quality.id == id)
+    }
+
+    pub fn default_quality(&self) -> &'static Quality {
+        &self.qualities[0]
+    }
+}
+
+pub fn normalize_cover_url(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw.to_string();
+    }
+    if raw.starts_with('/') {
+        format!("{WEB_BASE}{raw}")
+    } else {
+        format!("{WEB_BASE}/{raw}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    pub cover_url: String,
+}
+
+impl Track {
+    pub fn display_artist(&self, station_index: usize) -> String {
+        if self.artist.trim().is_empty() {
+            STATIONS[station_index].name.to_string()
+        } else {
+            self.artist.clone()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiHit {
+    Station(usize),
+    PlayPause,
+    Quality,
+    QualityOption(usize),
+    DismissMenu,
+    Close,
+    Website,
+    VolumeMute,
+    VolumeSlider,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    Show,
+    PlayStation(usize),
+    Stop,
+    SetQuality(&'static str),
+    OpenWebsite,
+    Exit,
+}
+
+#[derive(Clone, Debug)]
+pub enum UiEvent {
+    Media {
+        station: String,
+        track: Track,
+    },
+    MediaError {
+        station: String,
+        message: String,
+    },
+    Cover {
+        station: String,
+        cover_url: String,
+        png: Vec<u8>,
+    },
+    AudioStatus {
+        station: String,
+        error: Option<String>,
+    },
+    #[allow(dead_code)]
+    TrayAction(TrayAction),
+    #[allow(dead_code)]
+    TrayClick,
+    #[allow(dead_code)]
+    TrayContextMenu,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QualityMenuEntry {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub checked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayState {
+    pub icon: TrayIconKind,
+    pub tooltip: String,
+    pub track_label: String,
+    pub qualities: Vec<QualityMenuEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayIconKind {
+    Idle,
+    Station(usize),
+}
+
+#[allow(dead_code)]
+impl TrayIconKind {
+    pub fn png_bytes(self) -> &'static [u8] {
+        match self {
+            TrayIconKind::Idle => IDLE_PNG,
+            TrayIconKind::Station(index) => STATIONS[index].panel_png,
+        }
+    }
+
+    pub fn ico_bytes(self) -> &'static [u8] {
+        match self {
+            TrayIconKind::Idle => IDLE_ICO,
+            TrayIconKind::Station(index) => STATIONS[index].panel_ico,
+        }
+    }
+
+    pub fn resource_id(self) -> u16 {
+        match self {
+            TrayIconKind::Idle => 1,
+            TrayIconKind::Station(0) => 2,
+            TrayIconKind::Station(_) => 3,
+        }
+    }
+}
+
+pub struct AppState {
+    pub selected: Option<usize>,
+    pub last_station: usize,
+    pub paused: bool,
+    pub track: Option<Track>,
+    pub cover_png: Option<Vec<u8>>,
+    pub cover_version: u64,
+    pub volume: u32,
+    pub muted: bool,
+    pub volume_open: bool,
+    pub volume_anim: f32,
+    pub dragging_volume: bool,
+    pub quality_id: String,
+    pub quality_menu_open: bool,
+    pub hover: Option<UiHit>,
+    pub error: Option<String>,
+}
+
+impl AppState {
+    pub fn new(volume: u32, quality_id: String) -> Self {
+        Self {
+            selected: None,
+            last_station: 0,
+            paused: false,
+            track: None,
+            cover_png: None,
+            cover_version: 0,
+            volume: volume.min(VOLUME_MAX),
+            muted: false,
+            volume_open: false,
+            volume_anim: 0.0,
+            dragging_volume: false,
+            quality_id: quality_id.trim().to_string(),
+            quality_menu_open: false,
+            hover: None,
+            error: None,
+        }
+    }
+
+    /// Volume actually sent to the audio engine (zero while muted).
+    pub fn effective_volume(&self) -> u32 {
+        if self.muted {
+            0
+        } else {
+            self.volume
+        }
+    }
+
+    pub fn clear_media(&mut self) {
+        self.track = None;
+        self.cover_png = None;
+        self.cover_version = self.cover_version.wrapping_add(1);
+    }
+
+    pub fn active_station_index(&self) -> usize {
+        self.selected
+            .unwrap_or(self.last_station)
+            .min(STATIONS.len() - 1)
+    }
+
+    pub fn active_station(&self) -> &'static Station {
+        &STATIONS[self.active_station_index()]
+    }
+
+    /// Selected quality for a station (falls back to the station's default 320
+    /// when the saved quality is not offered by that station).
+    pub fn quality_for_station(&self, station_index: usize) -> &'static Quality {
+        let station = &STATIONS[station_index.min(STATIONS.len() - 1)];
+        station
+            .quality_by_id(&self.quality_id)
+            .unwrap_or_else(|| station.default_quality())
+    }
+
+    pub fn active_qualities(&self) -> &'static [Quality] {
+        self.active_station().qualities
+    }
+
+    pub fn active_quality(&self) -> &'static Quality {
+        self.quality_for_station(self.active_station_index())
+    }
+
+    pub fn quality_menu_entries(&self) -> Vec<QualityMenuEntry> {
+        let station_index = self.active_station_index();
+        let active = self.quality_for_station(station_index).id;
+        STATIONS[station_index]
+            .qualities
+            .iter()
+            .map(|quality| QualityMenuEntry {
+                id: quality.id,
+                label: quality.label,
+                checked: quality.id == active,
+            })
+            .collect()
+    }
+
+    pub fn tray_state(&self) -> TrayState {
+        let icon = self
+            .selected
+            .map(TrayIconKind::Station)
+            .unwrap_or(TrayIconKind::Idle);
+        let station_name = self.active_station().name;
+        let tooltip = match (self.selected, &self.track) {
+            (Some(_), Some(track)) => {
+                let state = if self.paused {
+                    "пауза"
+                } else {
+                    station_name
+                };
+                format!(
+                    "Radio Medved — {} — {} — {}",
+                    state, track.artist, track.title
+                )
+            }
+            (Some(_), None) => format!(
+                "Radio Medved — {} — {}",
+                station_name,
+                if self.paused {
+                    "пауза"
+                } else {
+                    "подключение…"
+                }
+            ),
+            _ => "Radio Medved — остановлено".to_string(),
+        };
+        let track_label = match (self.selected, &self.track) {
+            (Some(_), Some(track)) => {
+                let text = if track.artist.trim().is_empty() {
+                    track.title.clone()
+                } else {
+                    format!("{} — {}", track.artist, track.title)
+                };
+                format!(
+                    "Сейчас: {text}{}",
+                    if self.paused { " (пауза)" } else { "" }
+                )
+            }
+            (Some(_), None) => "Сейчас: подключение…".to_string(),
+            _ => "Сейчас: эфир остановлен".to_string(),
+        };
+        TrayState {
+            icon,
+            tooltip,
+            track_label,
+            qualities: self.quality_menu_entries(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default = "default_volume")]
+    pub volume: u32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "default_quality")]
+    pub quality: String,
+}
+
+fn default_volume() -> u32 {
+    100
+}
+
+fn default_quality() -> String {
+    "320".to_string()
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            volume: 100,
+            muted: false,
+            quality: "320".to_string(),
+        }
+    }
+}
+
+impl Config {
+    pub fn path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("radio-medved-widget")
+            .join("config.json")
+    }
+
+    pub fn load() -> Self {
+        fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
+            .map(|mut config| {
+                config.volume = config.volume.min(VOLUME_MAX);
+                if config.quality.trim().is_empty() {
+                    config.quality = default_quality();
+                }
+                config
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let Ok(text) = serde_json::to_string_pretty(self) else {
+            return;
+        };
+        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+        if fs::write(&tmp, text.as_bytes()).is_ok() && fs::rename(&tmp, &path).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn muted_state_sends_zero_to_audio() {
+        let mut state = AppState::new(80, "320".into());
+        assert_eq!(state.effective_volume(), 80);
+        state.muted = true;
+        assert_eq!(state.effective_volume(), 0);
+        state.volume = 35;
+        assert_eq!(state.effective_volume(), 0);
+        state.muted = false;
+        assert_eq!(state.effective_volume(), 35);
+    }
+
+    #[test]
+    fn cover_url_normalization() {
+        assert_eq!(
+            normalize_cover_url("/uploads/covers/a.jpg"),
+            "https://www.radiomedved.ru/uploads/covers/a.jpg"
+        );
+        assert_eq!(
+            normalize_cover_url("https://example.test/cover.webp"),
+            "https://example.test/cover.webp"
+        );
+        assert_eq!(normalize_cover_url("  "), "");
+    }
+
+    #[test]
+    fn tray_state_reflects_playback_and_quality() {
+        let mut state = AppState::new(80, "128".into());
+        let idle = state.tray_state();
+        assert_eq!(idle.icon, TrayIconKind::Idle);
+        assert!(idle.tooltip.contains("остановлено"));
+        assert_eq!(idle.qualities.len(), 2);
+        assert!(idle.qualities[1].checked);
+        state.selected = Some(1); // Zoomer has only AAC 320
+        let zoomer = state.tray_state();
+        assert_eq!(zoomer.icon, TrayIconKind::Station(1));
+        assert_eq!(zoomer.qualities.len(), 1);
+        assert_eq!(zoomer.qualities[0].id, "320");
+        assert_eq!(state.active_quality().label, "AAC 320");
+        state.track = Some(Track {
+            title: "Title".into(),
+            artist: "Artist".into(),
+            cover_url: String::new(),
+        });
+        let playing = state.tray_state();
+        assert!(playing.tooltip.contains("Artist"));
+        assert!(playing.tooltip.contains("Title"));
+        assert_eq!(TrayIconKind::Station(0).resource_id(), 2);
+        assert_eq!(TrayIconKind::Station(1).resource_id(), 3);
+        assert_eq!(TrayIconKind::Idle.resource_id(), 1);
+    }
+}

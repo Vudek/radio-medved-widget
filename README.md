@@ -1,0 +1,211 @@
+<p align="center">
+  <img src="docs/images/radio-medved-logo.png" width="128" alt="Radio Medved logo">
+</p>
+
+<h1 align="center">Radio Medved Widget</h1>
+
+<p align="center">
+  Автономный виджет-плеер <b>Radio Medved / Zoomer Radio</b> для системного трея
+  Windows и Linux: минималистичное окно 360×130, встроенный AAC-декодер, выбор
+  качества вещания, пауза, mute и выезжающий ползунок громкости.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2021-orange?logo=rust" alt="Rust 2021"></a>
+  <a href="#сборки"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-blue" alt="Platforms: Windows, Linux"></a>
+  <a href="#ai-assisted"><img src="https://img.shields.io/badge/AI--assisted-yes-purple" alt="AI-assisted"></a>
+</p>
+
+<p align="center">
+  <img src="docs/images/screenshot-main.png" width="720" alt="Окно Radio Medved Widget">
+</p>
+
+<p align="center">
+  <sub>Без mpd, mpv, ffmpeg, curl и внешних демонов — поток AAC декодируется и
+  воспроизводится внутри приложения.</sub>
+</p>
+
+## Возможности
+
+- **Компактное окно 360×130**:
+  - сверху слева — кликабельные названия станций **Radio Medved - Zoomer
+    Radio** (переключение станции);
+  - сверху справа — кнопка **radiomedved.ru** (открывает официальный сайт
+    `https://www.radiomedved.ru/`) и крестик **×** (скрыть в трей);
+  - слева — обложка трека 82×82;
+  - по центру — исполнитель и название трека из API;
+  - справа — круглая кнопка **плей/пауза**;
+  - внизу справа — выбор качества **AAC 320 / AAC 128** с выпадающим меню и
+    иконка **динамика**: клик включает/выключает mute, при наведении слева
+    плавно выезжает ползунок громкости радио.
+- **Системный трей**:
+  - Windows — нативная иконка `Shell_NotifyIconW`, левый клик открывает/скрывает
+    окно, правый — меню: «Открыть Radio Medved», текущий трек, станции,
+    подменю **«Качество вещания»**, «Остановить эфир», «Открыть
+    radiomedved.ru», «Выход»;
+  - Linux — AppIndicator (`libappindicator` / `libayatana-appindicator3`) + GTK3
+    с таким же меню.
+- **Встроенное аудио**: поток ADTS/AAC-LC 48 кГц стерео принимается через
+  `ureq` (rustls), декодируется `symphonia` и выводится через
+  `rodio`/`cpal`: WASAPI на Windows, ALSA/Pulse на Linux. При обрыве сети —
+  автопереподключение.
+- **Метаданные**: исполнитель, название и обложка WebP/JPEG/PNG через
+  `https://www.radiomedved.ru/api/now-playing?channel=...` раз в 7 секунд;
+  обложка уменьшается до 82×82 и кэшируется до смены трека.
+- **Настройки** сохраняются в JSON-конфиг: громкость, mute и качество
+  вещания.
+
+## Скриншоты
+
+Скриншоты сделаны с реального приложения (Linux/GTK3) во время воспроизведения
+эфира: основной вид, выезжающий ползунок громкости при наведении на динамик и
+меню выбора качества вещания.
+
+| Громкость по наведению | Выбор качества вещания |
+|:---:|:---:|
+| <img src="docs/images/screenshot-volume.png" width="360" alt="Ползунок громкости"> | <img src="docs/images/screenshot-quality.png" width="360" alt="Выбор качества вещания"> |
+
+## Качество вещания
+
+| Станция | Качество | Поток |
+|---|---|---|
+| Radio Medved | AAC 320 | `https://air.radiomedved.ru/rm320_main` |
+| Radio Medved | AAC 128 | `https://air.radiomedved.ru/rm128_main` |
+| Zoomer Radio | AAC 320 | `https://air.radiomedved.ru/mzr320_main` |
+
+Выбор качества доступен в окне и в подменю трея «Качество вещания».
+У Zoomer Radio доступен только AAC 320.
+
+## Управление
+
+- **Станция**: клик по `Radio Medved` или `Zoomer Radio` сверху.
+- **Плей / пауза**: круглая кнопка справа. Пауза останавливает поток;
+  продолжение переподключается к эфиру.
+- **Качество**: клик по `AAC 320 ▾` (или `AAC 128 ▾`) внизу справа.
+- **Громкость**: наведите на иконку динамика — слева выедет полоска
+  громкости; перетаскивайте бегунок. Клик по динамику — mute/unmute.
+- **Официальный сайт**: клик по `radiomedved.ru` в окне или пункт меню трея.
+- **Скрыть в трей**: крестик `×`, `Esc` (на Windows также потеря фокуса).
+- **Выход**: пункт «Выход» в меню трея; на Linux также `Ctrl+Q` при фокусе окна.
+
+## Сборки
+
+Готовые бинарники публикуются в разделе **Releases** этого репозитория:
+
+- `radio-medved-widget-windows-x86_64.exe` — Windows x86_64, portable GUI-файл;
+  зависит только от системных DLL Windows.
+- `radio-medved-widget-linux-x86_64` — Linux x86_64, динамически линкуется с
+  GTK3, AppIndicator и звуковым стеком дистрибутива.
+- `SHA256SUMS` — контрольные суммы SHA-256.
+
+Каталог `dist/` не коммитится в Git (см. `.gitignore`). Инструкция по
+публикации новых релизов — в [RELEASING.md](RELEASING.md).
+
+### Сборка из исходников
+
+Нужен Rust stable. Для Windows-кросс-сборки — target
+`x86_64-pc-windows-gnu`, `gcc-mingw-w64-x86-64` и
+`x86_64-w64-mingw32-windres`. Для Linux — GTK3,
+`libayatana-appindicator3-dev`, ALSA/Pulse dev-пакеты и `pkg-config`.
+
+```sh
+# Linux
+cargo build --release --locked
+# Windows x86_64 (GNU, из Linux)
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --locked --target x86_64-pc-windows-gnu
+# Обе платформы + dist/SHA256SUMS
+./build-release.sh --offline   # --offline опционально, если всё в кэше cargo
+```
+
+`build.rs` на Windows встраивает `.ico` в ресурсы `.exe` через `windres`
+(ID 1 — idle, 2 — Medved, 3 — Zoomer) — они же используются для иконки трея.
+Шрифты Noto Sans (OFL 1.1), логотипы каналов и иконки встроены в бинарник
+через `include_bytes!`, установка ассетов на машине не нужна.
+
+## Конфигурация
+
+Файл настроек:
+
+- Linux: `~/.config/radio-medved-widget/config.json`
+- Windows: `%APPDATA%\radio-medved-widget\config.json`
+
+Пример:
+
+```json
+{
+  "volume": 80,
+  "muted": false,
+  "quality": "128"
+}
+```
+
+`volume` — громкость радио 0–100, `muted` — состояние mute, `quality` —
+предпочитаемое качество (`"320"` или `"128"`; для станции без выбранного
+качества используется AAC 320). Настройки сохраняются автоматически.
+
+## Диагностические команды
+
+```sh
+radio-medved-widget --help
+radio-medved-widget --version
+radio-medved-widget --decode-test medved 3 128  # декодировать 3 с потока AAC 128
+radio-medved-widget --decode-test zoomer 3      # поток по умолчанию (320)
+radio-medved-widget --metadata-test zoomer      # проверить API + обложку
+radio-medved-widget --audio-test                # открыть системный аудиовыход
+radio-medved-widget --play-test medved 3        # прогнать поток через аудиовыход
+radio-medved-widget --hidden                    # стартовать сразу в трей
+```
+
+## Структура проекта
+
+```
+src/
+  main.rs             CLI и точка входа
+  model.rs            станции, качества, состояние UI/трея, конфиг
+  controller.rs       выбор станции/качества, плей/пауза, громкость/mute
+  audio.rs            ADTS-парсер, AAC-декодер, очередь PCM, rodio-выход
+  metadata.rs         now-playing API и обложки
+  ui.rs               раскладка 360×130, hit-test, отрисовка tiny-skia
+  platform/
+    mod.rs            абстракция платформ и открытие URL
+    linux.rs          GTK3-окно + AppIndicator
+    windows.rs        winit/softbuffer + Win32-трей и меню
+assets/
+  fonts/              Noto Sans (Medium/Regular/Bold), OFL 1.1
+  radio/              PNG/ICO логотипы станций и иконки трея
+  app.rc              Windows-ресурсы иконок
+docs/
+  images/             логотип с сайта radiomedved.ru и скриншоты приложения
+```
+
+## Ограничения
+
+- Windows `.exe` не подписан: SmartScreen может предупредить при первом
+  запуске. Установщика нет, приложение portable.
+- Linux-бинарник требует стандартные библиотеки рабочего стола (GTK3,
+  AppIndicator, ALSA/Pulse); полностью статической сборки GTK нет.
+- Поток живой, без перемотки. Пауза останавливает поток, продолжение
+  переподключается к эфиру.
+- Аудио идёт через системное устройство вывода по умолчанию; выбор
+  конкретного устройства и запись эфира не предусмотрены.
+- Для работы нужен интернет к `radiomedved.ru` и `air.radiomedved.ru`.
+- Визуальная приёмка интерфейса выполняется вручную на целевой ОС;
+  автоматические проверки — unit-тесты, декодирование, метаданные,
+  аудиовыход и функциональные клики под Xvfb/Wine.
+
+## AI-assisted
+
+Проект разрабатывался с существенной помощью AI-ассистента (OpenCode /
+DeepSeek Flash): архитектура, код, документация и упаковка релизов. Все
+изменения проверяются и поддерживаются автором репозитория; подробности — в
+[NOTICE](NOTICE).
+
+## Лицензия
+
+Исходный код и документация распространяются по лицензии **MIT** — см.
+[LICENSE](LICENSE). Названия, логотипы, контент сайта, API и аудиопотоки
+Radio Medved / Zoomer Radio принадлежат их правообладателям и не покрываются
+лицензией MIT; шрифты Noto Sans распространяются по SIL OFL 1.1. Подробнее —
+в [NOTICE](NOTICE).

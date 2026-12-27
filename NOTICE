@@ -1,0 +1,23 @@
+# NOTICE
+
+## AI-assisted project
+
+This repository was created and is maintained with substantial assistance from
+AI coding tools (OpenCode / DeepSeek Flash). AI assisted with architecture,
+implementation, documentation and release packaging. The project maintainer
+reviews changes and is responsible for the repository and its releases.
+
+## Third-party components and assets
+
+- **Noto Sans** fonts in `assets/fonts/` are licensed under the SIL Open Font
+  License 1.1 (`OFL-1.1`).
+- Rust dependencies are listed in `Cargo.lock`; their licenses and attribution
+  belong to the respective crate authors.
+- The names, logos and icons of **Radio Medved** and **Zoomer Radio**, their
+  website content, API and audio streams belong to their respective owners.
+  The logo in `docs/images/radio-medved-logo.png` is taken from the official
+  website `radiomedved.ru`; the screenshots in `docs/images/` show the
+  application UI and may include live broadcast metadata/cover art. The MIT
+  license in `LICENSE` covers the source code and documentation of this
+  project and does not grant rights to third-party trademarks, logos or
+  broadcast content.
