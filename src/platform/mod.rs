@@ -3,6 +3,10 @@
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+mod mpris;
+#[cfg(target_os = "windows")]
+mod smtc;
 #[cfg(target_os = "windows")]
 pub mod windows;
 

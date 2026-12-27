@@ -8,7 +8,8 @@ use crate::metadata::{
     new_shared_station, set_shared_station, spawn_metadata_worker, SharedStation,
 };
 use crate::model::{
-    AppState, Config, TrayState, UiEvent, UiHit, OFFICIAL_SITE, STATIONS, VOLUME_MAX,
+    AppState, Config, MediaKey, Playback, TrayState, UiEvent, UiHit, OFFICIAL_SITE, STATIONS,
+    VOLUME_MAX,
 };
 use crate::platform;
 use crate::ui;
@@ -91,6 +92,26 @@ impl Controller {
                 self.state.quality_menu_open = false;
             }
             None => self.play_station(self.state.last_station),
+        }
+    }
+
+    pub fn handle_media_key(&mut self, key: MediaKey) {
+        let playback = self.state.playback();
+        match key {
+            MediaKey::PlayPause => self.toggle_play_pause(),
+            MediaKey::Play if playback != Playback::Playing => self.toggle_play_pause(),
+            MediaKey::Pause if playback == Playback::Playing => self.toggle_play_pause(),
+            MediaKey::Stop if playback != Playback::Stopped => self.stop(),
+            MediaKey::Next => self.switch_station(1),
+            MediaKey::Previous => self.switch_station(STATIONS.len() - 1),
+            MediaKey::Play | MediaKey::Pause | MediaKey::Stop => {}
+        }
+    }
+
+    /// Moves `offset` stations forward (wrapping); does nothing while stopped.
+    fn switch_station(&mut self, offset: usize) {
+        if let Some(index) = self.state.selected {
+            self.play_station((index + offset) % STATIONS.len());
         }
     }
 
@@ -301,6 +322,10 @@ impl Controller {
                     }
                     None => self.state.error.take().is_some(),
                 }
+            }
+            UiEvent::MediaKey(key) => {
+                self.handle_media_key(key);
+                true
             }
             UiEvent::TrayAction(_) | UiEvent::TrayClick | UiEvent::TrayContextMenu => false,
         }

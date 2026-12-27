@@ -12,6 +12,7 @@ use libappindicator::{AppIndicator, AppIndicatorStatus};
 
 use crate::controller::Controller;
 use crate::model::{TrayAction, TrayIconKind, TrayState, UiEvent, UiHit, WINDOW_H, WINDOW_W};
+use crate::platform::mpris::MediaKeys;
 use crate::ui::{self, Renderer};
 
 pub fn run(show_initially: bool) -> Result<(), String> {
@@ -296,6 +297,11 @@ pub fn run(show_initially: bool) -> Result<(), String> {
         &mut last_tray,
     );
 
+    // Optional: without a D-Bus session the widget works, just without media keys.
+    let mut media_keys = MediaKeys::new(tx.clone(), &controller.borrow().state)
+        .map_err(|err| eprintln!("radio-medved-widget: {err}"))
+        .ok();
+
     let window_for_poll = window.clone();
     let area_for_poll = area.clone();
     let controller_for_poll = controller.clone();
@@ -361,6 +367,9 @@ pub fn run(show_initially: bool) -> Result<(), String> {
             &controller_for_poll.borrow().tray_state(),
             &mut last_tray,
         );
+        if let Some(media_keys) = media_keys.as_mut() {
+            media_keys.update(&controller_for_poll.borrow().state);
+        }
         if dirty {
             area_for_poll.queue_draw();
         }
