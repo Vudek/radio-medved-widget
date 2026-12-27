@@ -124,8 +124,13 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                     controller.borrow_mut().close_quality_menu();
                     area_press.queue_draw();
                 }
-                Some(UiHit::Website) => {
-                    controller.borrow_mut().open_website();
+                Some(UiHit::PrevStation) => {
+                    controller.borrow_mut().step_station(-1);
+                    area_press.queue_draw();
+                }
+                Some(UiHit::NextStation) => {
+                    controller.borrow_mut().step_station(1);
+                    area_press.queue_draw();
                 }
                 Some(UiHit::VolumeMute) => {
                     controller.borrow_mut().toggle_mute();
@@ -409,6 +414,8 @@ fn ui_shortcut_for_key(key: gdk::keys::Key) -> Option<Shortcut> {
         k::m | k::M | k::Cyrillic_em | k::Cyrillic_EM => Some(Shortcut::Mute),
         k::Up | k::KP_Up | k::plus | k::KP_Add => Some(Shortcut::VolumeUp),
         k::Down | k::KP_Down | k::minus | k::KP_Subtract => Some(Shortcut::VolumeDown),
+        k::Left | k::KP_Left => Some(Shortcut::PreviousStation),
+        k::Right | k::KP_Right => Some(Shortcut::NextStation),
         k::_1 | k::KP_1 => Some(Shortcut::SelectStation(0)),
         k::_2 | k::KP_2 => Some(Shortcut::SelectStation(1)),
         k::q | k::Q | k::Cyrillic_shorti | k::Cyrillic_SHORTI => Some(Shortcut::CycleQuality),

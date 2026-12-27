@@ -115,6 +115,18 @@ impl Controller {
         }
     }
 
+    /// Previous/next station from the window controls. When playback is
+    /// stopped, both buttons start the last selected station.
+    pub fn step_station(&mut self, offset: isize) {
+        let Some(current) = self.state.selected else {
+            self.play_station(self.state.last_station);
+            return;
+        };
+        let count = STATIONS.len() as isize;
+        let next = (current as isize + offset).rem_euclid(count) as usize;
+        self.play_station(next);
+    }
+
     pub fn stop(&mut self) {
         self.audio.stop();
         set_shared_station(&self.shared_station, None);
@@ -253,6 +265,8 @@ impl Controller {
             Shortcut::Mute => self.toggle_mute(),
             Shortcut::VolumeUp => self.nudge_volume(5),
             Shortcut::VolumeDown => self.nudge_volume(-5),
+            Shortcut::PreviousStation => self.step_station(-1),
+            Shortcut::NextStation => self.step_station(1),
             Shortcut::SelectStation(index) => self.select_station_from_header(index),
             Shortcut::CycleQuality => self.cycle_quality(),
         }

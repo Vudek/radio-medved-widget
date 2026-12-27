@@ -499,7 +499,14 @@ impl App {
                 self.controller.close_quality_menu();
                 self.request_redraw();
             }
-            Some(UiHit::Website) => self.controller.open_website(),
+            Some(UiHit::PrevStation) => {
+                self.controller.step_station(-1);
+                self.request_redraw();
+            }
+            Some(UiHit::NextStation) => {
+                self.controller.step_station(1);
+                self.request_redraw();
+            }
             Some(UiHit::VolumeMute) => {
                 self.controller.toggle_mute();
                 self.request_redraw();
@@ -697,6 +704,8 @@ fn shortcut_for_key(key: &Key) -> Option<Shortcut> {
         Key::Named(NamedKey::Space) => Some(Shortcut::PlayPause),
         Key::Named(NamedKey::ArrowUp) => Some(Shortcut::VolumeUp),
         Key::Named(NamedKey::ArrowDown) => Some(Shortcut::VolumeDown),
+        Key::Named(NamedKey::ArrowLeft) => Some(Shortcut::PreviousStation),
+        Key::Named(NamedKey::ArrowRight) => Some(Shortcut::NextStation),
         Key::Character(ch) => {
             let lower = ch.to_lowercase();
             match lower.as_str() {
