@@ -43,16 +43,31 @@ enum LanActiveDeviceId {
 /// Чистые helper'ы для нормализации IPv4, directed broadcast и выбора
 /// физических интерфейсов — не зависят от сокетов и пригодны для unit-тестов.
 enum LanIPv4Address {
-    /// Строгий разбор IPv4 через `inet_pton`; результат в host byte order.
+    /// Строгий разбор IPv4 (ровно 4 десятичных октета без ведущих нулей);
+    /// результат в host byte order. Проверка не зависит от поведения `inet_pton`
+    /// в разных версиях libc (на Apple он принимает `01.2.3.4`).
     static func parseHostOrder(_ raw: String) -> UInt32? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        var address = in_addr()
-        let parsed = trimmed.withCString { pointer in
-            inet_pton(AF_INET, pointer, &address)
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var octets: [UInt32] = []
+        octets.reserveCapacity(4)
+        for part in parts {
+            let bytes = Array(part.utf8)
+            guard !bytes.isEmpty, bytes.count <= 3,
+                  bytes.allSatisfy({ $0 >= 48 && $0 <= 57 }),
+                  !(bytes.count > 1 && bytes[0] == 48) else {
+                return nil
+            }
+            var value: UInt32 = 0
+            for byte in bytes {
+                value = value * 10 + UInt32(byte - 48)
+            }
+            guard value <= 255 else { return nil }
+            octets.append(value)
         }
-        guard parsed == 1 else { return nil }
-        return UInt32(bigEndian: address.s_addr)
+        return (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
     }
 
     static func format(_ hostOrder: UInt32) -> String {
