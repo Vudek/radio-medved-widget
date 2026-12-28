@@ -20,8 +20,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ru.radiomedved.app
         PRODUCT_NAME: RadioMedved
-        MARKETING_VERSION: "0.4.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.4.1"
+        CURRENT_PROJECT_VERSION: "4"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: RadioMedved/Info.plist
         CODE_SIGN_STYLE: Automatic

@@ -10,7 +10,7 @@ import kotlin.math.abs
 
 private class MalformedPacket : Exception()
 
-/** Pure Kotlin codec and normalization helpers for LAN Sync v1. */
+/** Pure Kotlin codec and normalization helpers for LAN Sync v2. */
 object LanProtocol {
     private val json = Json {
         encodeDefaults = true
@@ -52,6 +52,17 @@ object LanProtocol {
 
     fun normalizeVolume(value: Float): Float =
         if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+
+    /**
+     * Active playback device id: trimmed opaque string (case preserved), or null
+     * when missing/blank/too long/contains control characters.
+     */
+    fun normalizeActiveDeviceId(raw: String?): String? {
+        val trimmed = raw?.trim() ?: return null
+        if (trimmed.isEmpty() || trimmed.length > LAN_MAX_DEVICE_ID_LENGTH) return null
+        if (trimmed.any { it.isISOControl() }) return null
+        return trimmed
+    }
 
     fun normalizeStation(raw: String?): String? = when (raw?.trim()?.lowercase()) {
         "medved" -> "medved"
@@ -115,6 +126,7 @@ object LanProtocol {
         platform = normalizePlatform(packet.platform),
         rev = packet.rev.coerceAtLeast(0L),
         sentAt = packet.sentAt,
+        activeDeviceId = normalizeActiveDeviceId(packet.activeDeviceId),
         volume = normalizeVolume(packet.volume),
         muted = packet.muted,
         playback = normalizePlayback(packet.playback),
@@ -170,6 +182,7 @@ object LanProtocol {
                     platform = platform,
                     rev = rev,
                     sentAt = root.optionalLong("sentAt", 0L),
+                    activeDeviceId = normalizeActiveDeviceId(root.optionalString("activeDeviceId")),
                     volume = volume,
                     muted = root.optionalBoolean("muted", false),
                     playback = root.parsePlayback(),
@@ -316,11 +329,16 @@ object LanProtocol {
 
     fun planRemoteApply(packet: LanStatePacket, localAllowsPlayback: Boolean): LanRemoteApply {
         val normalized = normalizeState(packet)
+        // playback == null means the sender is playing a local podcast/preview and
+        // must not change anyone's live playback or active device.
+        val hasLivePlayback = normalized.playback != null
         return LanRemoteApply(
             volume = normalized.volume,
             muted = normalized.muted,
             equalizer = normalized.equalizer,
-            playback = if (localAllowsPlayback) normalized.playback else null,
+            playback = if (localAllowsPlayback && hasLivePlayback) normalized.playback else null,
+            activeDeviceId = if (hasLivePlayback) normalized.activeDeviceId else null,
+            applyActiveDeviceId = hasLivePlayback,
         )
     }
 }
@@ -328,6 +346,7 @@ object LanProtocol {
 private const val PAYLOAD_EPSILON = 1e-4f
 
 fun LanSyncPayload.matches(other: LanSyncPayload, epsilon: Float = PAYLOAD_EPSILON): Boolean {
+    if (activeDeviceId != other.activeDeviceId) return false
     if (muted != other.muted) return false
     if (abs(volume - other.volume) > epsilon) return false
     if (playback != other.playback) return false

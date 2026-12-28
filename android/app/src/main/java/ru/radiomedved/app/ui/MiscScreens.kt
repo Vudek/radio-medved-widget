@@ -23,27 +23,42 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,15 +84,20 @@ import ru.radiomedved.app.R
 import ru.radiomedved.app.data.Channel
 import ru.radiomedved.app.playback.PlaybackKind
 import ru.radiomedved.app.playback.PlayerUiState
+import ru.radiomedved.app.sync.LanActiveDeviceInfo
+import ru.radiomedved.app.sync.LanActiveDeviceState
+import ru.radiomedved.app.sync.LanOwnershipPolicy
 import ru.radiomedved.app.sync.LanPeer
 import ru.radiomedved.app.ui.theme.Figtree
 import ru.radiomedved.app.ui.theme.RmBgElev
 import ru.radiomedved.app.ui.theme.RmBorder
 import ru.radiomedved.app.ui.theme.RmFillStrong
+import ru.radiomedved.app.ui.theme.RmFillSubtle
 import ru.radiomedved.app.ui.theme.RmGreen
 import ru.radiomedved.app.ui.theme.RmLive
 import ru.radiomedved.app.ui.theme.RmOrange
 import ru.radiomedved.app.ui.theme.RmText
+import ru.radiomedved.app.ui.theme.RmTextLive
 import ru.radiomedved.app.ui.theme.RmTextMuted
 import ru.radiomedved.app.ui.theme.RmTextSub
 
@@ -87,11 +107,19 @@ const val DEVELOPER_TELEGRAM_URL = "https://t.me/vudekosu"
 fun PlayerScreen(container: AppContainer, navController: NavController) {
     val state by container.playback.state.collectAsStateWithLifecycle()
     val channels by container.site.channels.collectAsStateWithLifecycle()
+    val lanDevices by container.lanSync.devices.collectAsStateWithLifecycle()
+    val activeDeviceId by container.lanSync.activeDeviceId.collectAsStateWithLifecycle()
     val window = LocalRmWindowInfo.current
     val wide = window.isWide
     val isLive = state.kind == PlaybackKind.LIVE
     val liveChannelId = state.channelId
     val liveChannel = channels.firstOrNull { it.id == liveChannelId }
+    val activeDeviceInfo = LanOwnershipPolicy.activeDeviceInfo(
+        activeDeviceId = activeDeviceId,
+        selfDeviceId = container.lanSync.deviceId,
+        devices = lanDevices,
+    )
+    var showDevicePicker by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -136,6 +164,12 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                         },
                     )
                 }
+                Spacer(Modifier.height(14.dp))
+                DeviceSelectorCard(
+                    activeInfo = activeDeviceInfo,
+                    onClick = { showDevicePicker = true },
+                    modifier = Modifier.padding(horizontal = if (wide) 24.dp else 16.dp),
+                )
             }
             return@LazyColumn
         }
@@ -159,13 +193,21 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                     ) {
                         PlayerArtwork(state, isLive, liveChannelId, coverSize)
                         Spacer(Modifier.height(16.dp))
-                        PlayerTitleBlock(state, isLive, liveChannel, centered = true)
+                        PlayerTitleBlock(state, isLive, liveChannel, centered = true, activeDeviceInfo = activeDeviceInfo)
                     }
                     Column(
                         modifier = Modifier.weight(1.1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        PlayerControlsBlock(container, navController, state, isLive, channels)
+                        PlayerControlsBlock(
+                            container = container,
+                            navController = navController,
+                            state = state,
+                            isLive = isLive,
+                            channels = channels,
+                            activeDeviceInfo = activeDeviceInfo,
+                            onOpenDevicePicker = { showDevicePicker = true },
+                        )
                     }
                 }
             } else {
@@ -177,12 +219,31 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                 ) {
                     PlayerArtwork(state, isLive, liveChannelId, coverSize)
                     Spacer(Modifier.height(20.dp))
-                    PlayerTitleBlock(state, isLive, liveChannel, centered = true)
+                    PlayerTitleBlock(state, isLive, liveChannel, centered = true, activeDeviceInfo = activeDeviceInfo)
                     Spacer(Modifier.height(20.dp))
-                    PlayerControlsBlock(container, navController, state, isLive, channels)
+                    PlayerControlsBlock(
+                        container = container,
+                        navController = navController,
+                        state = state,
+                        isLive = isLive,
+                        channels = channels,
+                        activeDeviceInfo = activeDeviceInfo,
+                        onOpenDevicePicker = { showDevicePicker = true },
+                    )
                 }
             }
         }
+    }
+    if (showDevicePicker) {
+        DevicePickerDialog(
+            selfId = container.lanSync.deviceId,
+            selfName = container.lanSync.deviceName,
+            devices = lanDevices,
+            activeDeviceId = activeDeviceId,
+            activeInfo = activeDeviceInfo,
+            onSelect = { id -> container.lanSync.selectActiveDevice(id) },
+            onDismiss = { showDevicePicker = false },
+        )
     }
 }
 
@@ -236,6 +297,7 @@ private fun PlayerTitleBlock(
     isLive: Boolean,
     liveChannel: Channel?,
     centered: Boolean,
+    activeDeviceInfo: LanActiveDeviceInfo,
 ) {
     Text(
         text = state.title.ifBlank { if (isLive) "Прямой эфир" else "Без названия" },
@@ -265,6 +327,10 @@ private fun PlayerTitleBlock(
             fontWeight = FontWeight.Bold,
         )
     }
+    if (isLive) {
+        Spacer(Modifier.height(8.dp))
+        DeviceStatusLine(activeDeviceInfo)
+    }
 }
 
 @Composable
@@ -274,6 +340,8 @@ private fun PlayerControlsBlock(
     state: PlayerUiState,
     isLive: Boolean,
     channels: List<Channel>,
+    activeDeviceInfo: LanActiveDeviceInfo,
+    onOpenDevicePicker: () -> Unit,
 ) {
     val wide = LocalRmWindowInfo.current.isWide
     if (!isLive && state.durationMs > 0L) {
@@ -328,6 +396,17 @@ private fun PlayerControlsBlock(
             RmIconButton(onClick = { container.playback.stop() }) {
                 Icon(Icons.Rounded.Stop, contentDescription = "Остановить", tint = RmTextSub, modifier = Modifier.size(28.dp))
             }
+        }
+        RmIconButton(onClick = onOpenDevicePicker) {
+            Icon(
+                imageVector = Icons.Rounded.Cast,
+                contentDescription = "Подключиться к устройству",
+                tint = when (activeDeviceInfo.state) {
+                    LanActiveDeviceState.SELF, LanActiveDeviceState.REMOTE -> RmGreen
+                    else -> RmTextSub
+                },
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
     if (!isLive) {
@@ -392,6 +471,11 @@ private fun PlayerControlsBlock(
             )
         }
     }
+    Spacer(Modifier.height(if (wide) 12.dp else 14.dp))
+    DeviceSelectorCard(
+        activeInfo = activeDeviceInfo,
+        onClick = onOpenDevicePicker,
+    )
     if (isLive && state.channelId != null) {
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -412,10 +496,324 @@ private fun PlayerControlsBlock(
 }
 
 @Composable
+private fun DeviceStatusLine(
+    activeInfo: LanActiveDeviceInfo,
+    modifier: Modifier = Modifier,
+) {
+    val tint = when (activeInfo.state) {
+        LanActiveDeviceState.SELF, LanActiveDeviceState.REMOTE -> RmGreen
+        LanActiveDeviceState.UNAVAILABLE -> RmTextLive
+        LanActiveDeviceState.NONE -> RmTextMuted
+    }
+    Row(
+        modifier = modifier.semantics {
+            contentDescription = "Устройство воспроизведения: ${activeInfo.label}"
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Cast,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = activeInfo.label,
+            color = tint,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun DeviceSelectorCard(
+    activeInfo: LanActiveDeviceInfo,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint = when (activeInfo.state) {
+        LanActiveDeviceState.SELF, LanActiveDeviceState.REMOTE -> RmGreen
+        LanActiveDeviceState.UNAVAILABLE -> RmTextLive
+        LanActiveDeviceState.NONE -> RmTextSub
+    }
+    RmCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = "Устройство воспроизведения. ${activeInfo.label}. Подключиться к устройству"
+            },
+        onClick = onClick,
+        contentPadding = 14.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(RmOrange.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Cast,
+                    contentDescription = null,
+                    tint = RmOrange,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Устройство воспроизведения",
+                    color = RmText,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = activeInfo.label,
+                    color = tint,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Speaker,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DevicePickerDialog(
+    selfId: String,
+    selfName: String,
+    devices: List<LanPeer>,
+    activeDeviceId: String?,
+    activeInfo: LanActiveDeviceInfo,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val selfPeer = devices.firstOrNull { it.isSelf } ?: LanPeer(
+        deviceId = selfId,
+        deviceName = selfName,
+        platform = "android",
+        lastSeen = 0L,
+        isSelf = true,
+        online = true,
+    )
+    val remotePeers = devices
+        .filter { !it.isSelf && it.online }
+        .sortedBy { it.deviceName.lowercase() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = RmBgElev,
+        titleContentColor = RmText,
+        textContentColor = RmTextSub,
+        title = {
+            Column {
+                Text(
+                    text = "Устройство воспроизведения",
+                    color = RmText,
+                    fontFamily = Figtree,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 20.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Подключиться к устройству",
+                    color = RmOrange,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (activeInfo.state == LanActiveDeviceState.UNAVAILABLE) {
+                    Text(
+                        text = "Устройство недоступно. Выберите это устройство или другое в сети.",
+                        color = RmTextLive,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                val selfActive = activeDeviceId == selfPeer.deviceId
+                LanDeviceRow(
+                    title = "Это устройство",
+                    subtitle = if (selfActive) "Играет здесь" else selfPeer.deviceName,
+                    platform = selfPeer.platform,
+                    isSelf = true,
+                    active = selfActive,
+                    onClick = {
+                        onSelect(selfPeer.deviceId)
+                        onDismiss()
+                    },
+                )
+                if (remotePeers.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Устройства в локальной сети",
+                        color = RmTextSub,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                remotePeers.forEach { peer ->
+                    val isActive = activeDeviceId == peer.deviceId
+                    Spacer(Modifier.height(8.dp))
+                    LanDeviceRow(
+                        title = peer.deviceName,
+                        subtitle = if (isActive) {
+                            "Играет здесь · ${lanPlatformLabel(peer.platform)}"
+                        } else {
+                            lanPlatformLabel(peer.platform)
+                        },
+                        platform = peer.platform,
+                        isSelf = false,
+                        active = isActive,
+                        onClick = {
+                            onSelect(peer.deviceId)
+                            onDismiss()
+                        },
+                    )
+                }
+                if (remotePeers.isEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Другие устройства в сети не найдены",
+                        color = RmTextSub,
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Локальная сеть · без шифрования",
+                    color = RmTextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.rmFocusRing(RoundedCornerShape(12.dp)),
+            ) {
+                Text("Закрыть", color = RmOrange, fontWeight = FontWeight.Bold)
+            }
+        },
+    )
+}
+
+@Composable
+private fun LanDeviceRow(
+    title: String,
+    subtitle: String,
+    platform: String,
+    isSelf: Boolean,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val accent = if (active) RmGreen else RmOrange
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(shape)
+            .background(if (active) RmGreen.copy(alpha = 0.13f) else RmFillSubtle)
+            .border(1.dp, if (active) RmGreen else RmBorder, shape)
+            .rmFocusRing(shape, color = if (active) RmGreen else RmOrange)
+            .selectable(selected = active, role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                contentDescription = buildString {
+                    append(title)
+                    append(", ")
+                    append(subtitle)
+                    if (active) append(", выбрано")
+                }
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (isSelf) Icons.Rounded.PhoneAndroid else lanPlatformIcon(platform),
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = RmText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = if (active) RmGreen else RmTextSub,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (active) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Speaker,
+                contentDescription = "Активное устройство",
+                tint = RmGreen,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+private fun lanPlatformIcon(platform: String): ImageVector = when (platform) {
+    "android" -> Icons.Rounded.PhoneAndroid
+    "windows", "linux" -> Icons.Rounded.Computer
+    "ios" -> Icons.Rounded.Smartphone
+    "macos" -> Icons.Rounded.Laptop
+    else -> Icons.Rounded.Devices
+}
+
+@Composable
 fun AboutScreen(container: AppContainer, navController: NavController) {
     val settings by container.site.settings.collectAsStateWithLifecycle()
     val lanActive by container.lanSync.active.collectAsStateWithLifecycle()
     val lanPeers by container.lanSync.peers.collectAsStateWithLifecycle()
+    val lanDevices by container.lanSync.devices.collectAsStateWithLifecycle()
+    val lanActiveDeviceId by container.lanSync.activeDeviceId.collectAsStateWithLifecycle()
+    val lanActiveInfo = LanOwnershipPolicy.activeDeviceInfo(
+        activeDeviceId = lanActiveDeviceId,
+        selfDeviceId = container.lanSync.deviceId,
+        devices = lanDevices,
+    )
     val context = LocalContext.current
 
     LazyColumn(
@@ -465,6 +863,7 @@ fun AboutScreen(container: AppContainer, navController: NavController) {
                     peers = lanPeers.values
                         .filterNot { it.isSelf }
                         .sortedBy { it.deviceName.lowercase() },
+                    activeInfo = lanActiveInfo,
                 )
                 Spacer(Modifier.height(12.dp))
                 RmCard(
@@ -583,6 +982,7 @@ private fun LanSyncCard(
     active: Boolean,
     selfName: String,
     peers: List<LanPeer>,
+    activeInfo: LanActiveDeviceInfo,
 ) {
     val isTv = LocalRmWindowInfo.current.isTv
     RmCard(
@@ -653,6 +1053,8 @@ private fun LanSyncCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(8.dp))
+            DeviceStatusLine(activeInfo)
             Spacer(Modifier.height(10.dp))
             Text(
                 text = if (peers.isEmpty()) {
@@ -667,6 +1069,8 @@ private fun LanSyncCard(
             if (peers.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 peers.forEach { peer ->
+                    val isActivePeer = activeInfo.state == LanActiveDeviceState.REMOTE &&
+                        activeInfo.device?.deviceId == peer.deviceId
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -677,7 +1081,7 @@ private fun LanSyncCard(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(RmGreen),
+                                .background(if (isActivePeer) RmGreen else RmTextMuted),
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -689,10 +1093,19 @@ private fun LanSyncCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        if (isActivePeer) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Speaker,
+                                contentDescription = "Активное устройство",
+                                tint = RmGreen,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = lanPlatformLabel(peer.platform),
-                            color = RmOrange,
+                            color = if (isActivePeer) RmGreen else RmOrange,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                         )

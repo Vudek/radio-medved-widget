@@ -140,6 +140,35 @@ struct MenuBarContent: View {
             }
         }
         Divider()
+        Menu {
+            Button {
+                lan.selectActiveDevice(lan.deviceId)
+            } label: {
+                if lan.activeDeviceId == lan.deviceId {
+                    Label("Это устройство", systemImage: "checkmark")
+                } else {
+                    Text("Это устройство")
+                }
+            }
+            ForEach(lan.peers) { peer in
+                Button {
+                    lan.selectActiveDevice(peer.id)
+                } label: {
+                    if lan.activeDeviceId == peer.id {
+                        Label(peer.name, systemImage: "checkmark")
+                    } else {
+                        Text(peer.name)
+                    }
+                }
+            }
+            if lan.isActiveUnavailable {
+                Divider()
+                Text("Устройство недоступно")
+            }
+        } label: {
+            Label("Устройство воспроизведения", systemImage: "hifispeaker.2")
+        }
+        Divider()
         Button("Открыть плеер") {
             showWidget(.player)
         }

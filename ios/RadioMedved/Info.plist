@@ -60,7 +60,7 @@
 		<string>Figtree-Italic.ttf</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Radio Medved находит приложения Radio Medved в локальной сети, чтобы синхронизировать эфир, громкость и эквалайзер между вашими устройствами.</string>
+	<string>Radio Medved находит приложения Radio Medved в локальной сети, чтобы синхронизировать эфир, выбирать устройство воспроизведения, а также синхронизировать громкость и эквалайзер между вашими устройствами.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_radiomedved._udp</string>

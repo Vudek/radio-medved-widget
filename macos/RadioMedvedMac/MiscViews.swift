@@ -6,7 +6,9 @@ import AppKit
 struct PlayerView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @EnvironmentObject private var lan: LanSyncService
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showDevicePicker = false
     let navigate: (WidgetRoute) -> Void
 
     var body: some View {
@@ -24,6 +26,10 @@ struct PlayerView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .sheet(isPresented: $showDevicePicker) {
+            PlaybackDevicePickerSheet()
+                .environmentObject(lan)
+        }
     }
 
     private var emptyContent: some View {
@@ -40,7 +46,50 @@ struct PlayerView: View {
                 RmHaptics.impact(.light)
             }
             .frame(maxWidth: 300)
+            playbackDeviceRow
         }
+    }
+
+    private var deviceStatusText: String {
+        guard let active = lan.activeDeviceId else { return "Устройство не выбрано" }
+        if active == lan.deviceId { return "Играет здесь" }
+        if let peer = lan.peers.first(where: { $0.id == active }) {
+            return "Играет на: \(peer.name)"
+        }
+        return "Устройство недоступно"
+    }
+
+    private var deviceStatusColor: Color {
+        if lan.isActiveUnavailable { return rmLiveText }
+        if lan.activeDeviceId == lan.deviceId { return rmAccentText }
+        if lan.activeDeviceId == nil { return rmTextSub }
+        return rmText
+    }
+
+    private var playbackDeviceRow: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Устройство воспроизведения")
+                    .rmTypography(.caption)
+                    .foregroundColor(rmTextSub)
+                Text(deviceStatusText)
+                    .rmTypography(.subheadline, weight: .semibold)
+                    .foregroundColor(deviceStatusColor)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Устройство воспроизведения: \(deviceStatusText)")
+            }
+            Spacer(minLength: 4)
+            RmIconButton(
+                systemName: "hifispeaker.2",
+                accessibilityLabel: "Подключиться к устройству",
+                size: 17,
+                tint: rmAccentText
+            ) {
+                showDevicePicker = true
+            }
+        }
+        .rmCard(padding: 10, cornerRadius: 16)
     }
 
     private func playerContent(_ current: PlaybackDescriptor) -> some View {
@@ -88,6 +137,8 @@ struct PlayerView: View {
             }
 
             playbackControls(isLive: isLive)
+
+            playbackDeviceRow
 
             if isLive {
                 liveChannelSwitcher(current)

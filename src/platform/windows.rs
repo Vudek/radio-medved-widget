@@ -227,6 +227,27 @@ impl Tray {
                     quality_label.as_ptr(),
                 );
             }
+            let devices_menu = CreatePopupMenu();
+            if !devices_menu.is_null() {
+                for (index, entry) in state.devices.iter().enumerate() {
+                    let label = wide(&entry.label);
+                    let mut flags = MF_STRING;
+                    if entry.checked {
+                        flags |= MF_CHECKED;
+                    }
+                    if !entry.enabled {
+                        flags |= MF_GRAYED;
+                    }
+                    AppendMenuW(devices_menu, flags, 300 + index, label.as_ptr());
+                }
+                let devices_label = wide("Устройство воспроизведения");
+                AppendMenuW(
+                    menu,
+                    MF_POPUP,
+                    devices_menu as usize,
+                    devices_label.as_ptr(),
+                );
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             let stop_flags = MF_STRING | if selected.is_none() { MF_GRAYED } else { 0 };
             AppendMenuW(menu, stop_flags, 104, stop.as_ptr());
@@ -257,10 +278,15 @@ impl Tray {
                 104 => Some(TrayAction::Stop),
                 105 => Some(TrayAction::Exit),
                 106 => Some(TrayAction::OpenWebsite),
-                value if value >= 200 => state
+                value if (200..300).contains(&value) => state
                     .qualities
                     .get(value - 200)
                     .map(|option| TrayAction::SetQuality(option.id)),
+                value if value >= 300 => state
+                    .devices
+                    .get(value - 300)
+                    .filter(|entry| entry.enabled)
+                    .map(|entry| TrayAction::SelectDevice(entry.device_id.clone())),
                 _ => None,
             }
         }
@@ -387,6 +413,11 @@ impl App {
             TrayAction::SetQuality(id) => {
                 self.controller.set_quality_id(id);
                 self.request_redraw();
+            }
+            TrayAction::SelectDevice(id) => {
+                if self.controller.select_active_device(&id) {
+                    self.request_redraw();
+                }
             }
             TrayAction::OpenWebsite => self.controller.open_website(),
             TrayAction::Exit => {
