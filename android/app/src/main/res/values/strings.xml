@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Radio Medved</string>
     <string name="notification_channel_name">Прямой эфир</string>
+    <string name="qs_tile_label">Радио</string>
 </resources>

@@ -3,6 +3,8 @@ import SwiftUI
 struct ChartView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var channelId = "medved"
@@ -13,16 +15,49 @@ struct ChartView: View {
     @State private var reloadToken = 0
 
     var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                wideContent
+            } else {
+                compactContent
+            }
+        }
+        .navigationTitle("Чарт")
+        .navigationBarTitleDisplayMode(.large)
+        .task(id: "\(channelId)-\(reloadToken)") {
+            loading = true
+            error = nil
+            actionError = nil
+            do {
+                let loaded = try await model.api.chart(channel: channelId)
+                if !Task.isCancelled {
+                    chart = loaded
+                    loading = false
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self.error = error.localizedDescription
+                    loading = false
+                }
+            }
+        }
+    }
+
+    private var channelPicker: some View {
+        Picker("Канал", selection: $channelId) {
+            ForEach(model.channels) { channel in
+                Text(channel.name).tag(channel.id)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Канал")
+    }
+
+    private var compactContent: some View {
         List {
             Section {
-                Picker("Канал", selection: $channelId) {
-                    ForEach(model.channels) { channel in
-                        Text(channel.name).tag(channel.id)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("Канал")
+                channelPicker
             } footer: {
                 if let updated = chart?.updatedAt, !updated.isEmpty {
                     Text("Обновлён: \(formatDateTime(updated))")
@@ -45,10 +80,7 @@ struct ChartView: View {
                 } else if let error = error {
                     VStack(alignment: .leading, spacing: 10) {
                         ErrorBannerView(message: error)
-                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
-                            reloadToken += 1
-                            RmHaptics.selection()
-                        }
+                        retryButton
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -68,24 +100,60 @@ struct ChartView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Чарт")
-        .navigationBarTitleDisplayMode(.large)
-        .task(id: "\(channelId)-\(reloadToken)") {
-            loading = true
-            error = nil
-            actionError = nil
-            do {
-                let loaded = try await model.api.chart(channel: channelId)
-                if !Task.isCancelled {
-                    chart = loaded
-                    loading = false
-                }
-            } catch {
-                if !Task.isCancelled {
-                    self.error = error.localizedDescription
-                    loading = false
+    }
+
+    private var wideContent: some View {
+        RmWideScroll(spacing: 16) {
+            HStack(alignment: .center, spacing: 16) {
+                channelPicker
+                    .frame(maxWidth: 420)
+                Spacer(minLength: 0)
+                if let updated = chart?.updatedAt, !updated.isEmpty {
+                    Text("Обновлён: \(formatDateTime(updated))")
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                        .multilineTextAlignment(.trailing)
                 }
             }
+            .rmCard(padding: 14)
+
+            if let actionError = actionError {
+                ErrorBannerView(message: actionError)
+            }
+
+            if loading {
+                LoadingView(text: "Загружаем чарт…")
+            } else if let error = error {
+                VStack(alignment: .leading, spacing: 10) {
+                    ErrorBannerView(message: error)
+                    retryButton
+                        .frame(maxWidth: 220)
+                }
+            } else if (chart?.items.isEmpty ?? true) {
+                EmptyStateView(
+                    title: "Чарт пока пуст",
+                    subtitle: "Он обновится после следующего голосования на сайте.",
+                    systemImage: "chart.line.uptrend.xyaxis"
+                )
+                .rmCard(padding: 16)
+            } else {
+                LazyVGrid(
+                    columns: RmAdaptive.gridColumns(minimum: dynamicTypeSize.isAccessibilitySize ? 440 : 310),
+                    spacing: 12
+                ) {
+                    ForEach(chart?.items ?? []) { item in
+                        chartRow(item)
+                            .rmCard(padding: 10, cornerRadius: 16)
+                    }
+                }
+            }
+        }
+    }
+
+    private var retryButton: some View {
+        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+            reloadToken += 1
+            RmHaptics.selection()
         }
     }
 
@@ -231,6 +299,8 @@ struct ChartView: View {
 struct NewView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var channelId = "medved"
@@ -240,51 +310,13 @@ struct NewView: View {
     @State private var reloadToken = 0
 
     var body: some View {
-        List {
-            Section {
-                Picker("Канал", selection: $channelId) {
-                    ForEach(model.channels) { channel in
-                        Text(channel.name).tag(channel.id)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("Канал")
-            } footer: {
-                Text("Свежие треки, которые звучат на волне.")
-            }
-
-            Section {
-                if loading {
-                    LoadingView(text: "Загружаем новинки…")
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else if let error = error {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ErrorBannerView(message: error)
-                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
-                            reloadToken += 1
-                            RmHaptics.selection()
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if slots.isEmpty {
-                    EmptyStateView(
-                        title: "Новинок пока нет",
-                        subtitle: "Свежие треки появятся здесь, когда попадут в эфир.",
-                        systemImage: "sparkles"
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else {
-                    ForEach(slots) { slot in
-                        newSlotRow(slot)
-                    }
-                }
+        Group {
+            if horizontalSizeClass == .regular {
+                wideContent
+            } else {
+                compactContent
             }
         }
-        .listStyle(.insetGrouped)
         .navigationTitle("Новинки")
         .navigationBarTitleDisplayMode(.large)
         .task(id: "\(channelId)-\(reloadToken)") {
@@ -304,6 +336,104 @@ struct NewView: View {
                     loading = false
                 }
             }
+        }
+    }
+
+    private var channelPicker: some View {
+        Picker("Канал", selection: $channelId) {
+            ForEach(model.channels) { channel in
+                Text(channel.name).tag(channel.id)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Канал")
+    }
+
+    private var compactContent: some View {
+        List {
+            Section {
+                channelPicker
+            } footer: {
+                Text("Свежие треки, которые звучат на волне.")
+            }
+
+            Section {
+                if loading {
+                    LoadingView(text: "Загружаем новинки…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if let error = error {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ErrorBannerView(message: error)
+                        retryButton
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if slots.isEmpty {
+                    EmptyStateView(
+                        title: "Новинок пока нет",
+                        subtitle: "Свежие треки появятся здесь, когда попадут в эфир.",
+                        systemImage: "sparkles"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(slots) { slot in
+                        newSlotRow(slot)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    private var wideContent: some View {
+        RmWideScroll(spacing: 16) {
+            HStack(alignment: .center, spacing: 16) {
+                channelPicker
+                    .frame(maxWidth: 420)
+                Spacer(minLength: 0)
+                Text("Свежие треки, которые звучат на волне.")
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                    .multilineTextAlignment(.trailing)
+            }
+            .rmCard(padding: 14)
+
+            if loading {
+                LoadingView(text: "Загружаем новинки…")
+            } else if let error = error {
+                VStack(alignment: .leading, spacing: 10) {
+                    ErrorBannerView(message: error)
+                    retryButton
+                        .frame(maxWidth: 220)
+                }
+            } else if slots.isEmpty {
+                EmptyStateView(
+                    title: "Новинок пока нет",
+                    subtitle: "Свежие треки появятся здесь, когда попадут в эфир.",
+                    systemImage: "sparkles"
+                )
+                .rmCard(padding: 16)
+            } else {
+                LazyVGrid(
+                    columns: RmAdaptive.gridColumns(minimum: dynamicTypeSize.isAccessibilitySize ? 420 : 320),
+                    spacing: 12
+                ) {
+                    ForEach(slots) { slot in
+                        newSlotRow(slot)
+                            .rmCard(padding: 10, cornerRadius: 16)
+                    }
+                }
+            }
+        }
+    }
+
+    private var retryButton: some View {
+        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+            reloadToken += 1
+            RmHaptics.selection()
         }
     }
 
@@ -365,6 +495,8 @@ struct NewView: View {
 
 struct PodcastsView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var podcasts: [Podcast] = []
@@ -373,6 +505,34 @@ struct PodcastsView: View {
     @State private var reloadToken = 0
 
     var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                wideContent
+            } else {
+                compactContent
+            }
+        }
+        .navigationTitle("Подкасты")
+        .navigationBarTitleDisplayMode(.large)
+        .task(id: reloadToken) {
+            loading = true
+            error = nil
+            do {
+                let loaded = try await model.api.podcasts()
+                if !Task.isCancelled {
+                    podcasts = loaded.filter { !$0.isHidden }
+                    loading = false
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self.error = error.localizedDescription
+                    loading = false
+                }
+            }
+        }
+    }
+
+    private var compactContent: some View {
         List {
             Section {
                 if loading {
@@ -382,10 +542,7 @@ struct PodcastsView: View {
                 } else if let error = error {
                     VStack(alignment: .leading, spacing: 10) {
                         ErrorBannerView(message: error)
-                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
-                            reloadToken += 1
-                            RmHaptics.selection()
-                        }
+                        retryButton
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -406,57 +563,87 @@ struct PodcastsView: View {
 
             if !model.settings.infoTg.isEmpty {
                 Section {
-                    Button {
-                        openExternalURL(model.settings.infoTg)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "paperplane.fill")
-                                .font(.body.weight(.semibold))
-                                .foregroundColor(rmAccentText)
-                                .frame(width: 28)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Telegram")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundColor(rmText)
-                                Text("Новые выпуски и анонсы")
-                                    .font(.footnote)
-                                    .foregroundColor(rmTextSub)
-                            }
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(rmTextSub)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Telegram, новые выпуски и анонсы")
+                    telegramLinkRow
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Подкасты")
-        .navigationBarTitleDisplayMode(.large)
-        .task(id: reloadToken) {
-            loading = true
-            error = nil
-            do {
-                let loaded = try await model.api.podcasts()
-                if !Task.isCancelled {
-                    podcasts = loaded.filter { !$0.isHidden }
-                    loading = false
+    }
+
+    private var wideContent: some View {
+        RmWideScroll(spacing: 16) {
+            if loading {
+                LoadingView(text: "Загружаем подкасты…")
+            } else if let error = error {
+                VStack(alignment: .leading, spacing: 10) {
+                    ErrorBannerView(message: error)
+                    retryButton
+                        .frame(maxWidth: 220)
                 }
-            } catch {
-                if !Task.isCancelled {
-                    self.error = error.localizedDescription
-                    loading = false
+            } else if podcasts.isEmpty {
+                EmptyStateView(
+                    title: "Подкастов пока нет",
+                    subtitle: "Новые шоу и выпуски появятся здесь.",
+                    systemImage: "mic.fill"
+                )
+                .rmCard(padding: 16)
+            } else {
+                LazyVGrid(
+                    columns: RmAdaptive.gridColumns(minimum: dynamicTypeSize.isAccessibilitySize ? 380 : 250),
+                    spacing: 12
+                ) {
+                    ForEach(podcasts) { podcast in
+                        PodcastGridCard(podcast: podcast) {
+                            navigate(.podcast(podcast.id))
+                        }
+                    }
                 }
             }
+
+            if !model.settings.infoTg.isEmpty {
+                telegramLinkRow
+                    .rmCard(padding: 12, cornerRadius: 16)
+            }
         }
+    }
+
+    private var retryButton: some View {
+        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+            reloadToken += 1
+            RmHaptics.selection()
+        }
+    }
+
+    private var telegramLinkRow: some View {
+        Button {
+            openExternalURL(model.settings.infoTg)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "paperplane.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Telegram")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmText)
+                    Text("Новые выпуски и анонсы")
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmTextSub)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Telegram, новые выпуски и анонсы")
     }
 
     private func podcastRow(_ podcast: Podcast) -> some View {
@@ -499,6 +686,58 @@ struct PodcastsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(podcast.title)
+        .accessibilityValue(podcast.isComingSoon ? "Скоро" : rmCount(podcast.episodes.count, "выпуск", "выпуска", "выпусков"))
+    }
+}
+
+/// Карточка подкаста для сетки iPad: обложка, описание, число выпусков и дата.
+private struct PodcastGridCard: View {
+    let podcast: Podcast
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 10) {
+                SquareCoverArt(url: podcast.imageURL, cornerRadius: 16)
+                Text(podcast.title)
+                    .font(rmFont(18, .heavy))
+                    .foregroundColor(rmText)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !podcast.description.isEmpty {
+                    Text(podcast.description.components(separatedBy: "\n").first ?? "")
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                HStack(spacing: 8) {
+                    Text(podcast.isComingSoon ? "Скоро" : rmCount(podcast.episodes.count, "выпуск", "выпуска", "выпусков"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(podcast.isComingSoon ? rmAccentText : rmTextSub)
+                    if let first = podcast.episodes.first {
+                        Text(first.date)
+                            .font(.caption)
+                            .foregroundColor(rmTextSub)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(rmTextMuted)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmBgElev))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(rmBorder, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(ScaleButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(podcast.title)
         .accessibilityValue(podcast.isComingSoon ? "Скоро" : rmCount(podcast.episodes.count, "выпуск", "выпуска", "выпусков"))
@@ -574,6 +813,7 @@ struct PodcastDetailView: View {
 
         }
         .listStyle(.insetGrouped)
+        .rmReadableListWidth()
         .navigationTitle(podcast?.title ?? "Подкаст")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(podcastId)-\(reloadToken)") {

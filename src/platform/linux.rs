@@ -416,6 +416,9 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                 }
             }
         }
+        if controller_for_poll.borrow_mut().lan_tick() {
+            dirty = true;
+        }
         update_tray(
             &mut indicator,
             &icon_dir,

@@ -61,6 +61,7 @@ struct ProfileView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .rmReadableListWidth(820)
         .navigationTitle("Профиль")
         .navigationBarTitleDisplayMode(.large)
         .task(id: "\(model.user?.id ?? -1)-\(reloadKey)") {

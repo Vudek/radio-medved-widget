@@ -44,21 +44,47 @@ val EQ_PRESETS = listOf(
     EqualizerPreset("Lo-fi", listOf(2f, 3f, 4f, 2f, 0f, -3f, -4f, -5f, -6f, -7f)),
 )
 
+val EQ_PRESET_NAMES: Set<String> = (EQ_PRESETS.map { it.name } + "Custom").toSet()
+
 class EqualizerRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("rm_equalizer", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(load())
     val state: StateFlow<EqualizerSettings> = _state.asStateFlow()
+
+    /** Called only for local user equalizer mutations (LAN sync dirty hook). */
+    var onLocalChange: (() -> Unit)? = null
+
+    private fun normalize(settings: EqualizerSettings): EqualizerSettings {
+        val gains = List(EQ_BANDS.size) { index ->
+            val raw = settings.gains.getOrNull(index) ?: 0f
+            if (raw.isFinite()) raw.coerceIn(EQ_MIN_DB, EQ_MAX_DB) else 0f
+        }
+        val preamp = if (settings.preampDb.isFinite()) {
+            settings.preampDb.coerceIn(EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB)
+        } else {
+            0f
+        }
+        val preset = if (settings.preset in EQ_PRESET_NAMES) settings.preset else "Custom"
+        return EqualizerSettings(
+            enabled = settings.enabled,
+            gains = gains,
+            preampDb = preamp,
+            preset = preset,
+        )
+    }
 
     private fun load(): EqualizerSettings {
         val gainsRaw = prefs.getString("gains", null)
         val gains = gainsRaw?.split(',')?.mapNotNull { it.toFloatOrNull() }
             ?.takeIf { it.size == EQ_BANDS.size }
             ?: List(EQ_BANDS.size) { 0f }
-        return EqualizerSettings(
-            enabled = prefs.getBoolean("enabled", false),
-            gains = gains.map { it.coerceIn(EQ_MIN_DB, EQ_MAX_DB) },
-            preampDb = prefs.getFloat("preamp", 0f).coerceIn(EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB),
-            preset = prefs.getString("preset", "Flat") ?: "Flat",
+        return normalize(
+            EqualizerSettings(
+                enabled = prefs.getBoolean("enabled", false),
+                gains = gains,
+                preampDb = prefs.getFloat("preamp", 0f),
+                preset = prefs.getString("preset", "Flat") ?: "Flat",
+            ),
         )
     }
 
@@ -71,9 +97,15 @@ class EqualizerRepository(context: Context) {
             .apply()
     }
 
-    private fun update(transform: (EqualizerSettings) -> EqualizerSettings) {
-        _state.value = transform(_state.value)
-        persist(_state.value)
+    private fun update(
+        notifyLocal: Boolean = true,
+        transform: (EqualizerSettings) -> EqualizerSettings,
+    ) {
+        val next = transform(_state.value)
+        if (next == _state.value) return
+        _state.value = next
+        persist(next)
+        if (notifyLocal) onLocalChange?.invoke()
     }
 
     fun setEnabled(enabled: Boolean) = update { it.copy(enabled = enabled) }
@@ -84,13 +116,25 @@ class EqualizerRepository(context: Context) {
         current.copy(gains = gains, preset = "Custom")
     }
 
-    fun setPreamp(value: Float) = update { it.copy(preampDb = value.coerceIn(EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB)) }
+    fun setPreamp(value: Float) = update { current ->
+        val clamped = value.coerceIn(EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB)
+        if (clamped == current.preampDb) {
+            current
+        } else {
+            current.copy(preampDb = clamped, preset = "Custom")
+        }
+    }
 
     fun applyPreset(preset: EqualizerPreset) = update {
         it.copy(enabled = true, gains = preset.gains, preampDb = preset.preampDb, preset = preset.name)
     }
 
     fun reset() = update { EqualizerSettings() }
+
+    /** Quiet remote LAN update: updates/persists state without marking local dirty. */
+    fun applyRemote(settings: EqualizerSettings) {
+        update(notifyLocal = false) { normalize(settings) }
+    }
 }
 
 /** Transposed direct-form II biquad peaking filter. */

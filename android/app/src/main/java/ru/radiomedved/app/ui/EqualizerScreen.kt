@@ -2,6 +2,7 @@ package ru.radiomedved.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -80,6 +88,7 @@ import java.util.Locale
 fun EqualizerScreen(container: AppContainer, navController: NavController) {
     val state by container.equalizer.state.collectAsStateWithLifecycle()
     val playback by container.playback.state.collectAsStateWithLifecycle()
+    val window = LocalRmWindowInfo.current
     val useScrollableBands = LocalDensity.current.fontScale > 1.3f
 
     LazyColumn(
@@ -136,9 +145,11 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                         Switch(
                             checked = state.enabled,
                             onCheckedChange = { container.equalizer.setEnabled(it) },
-                            modifier = Modifier.semantics {
-                                contentDescription = "Эквалайзер"
-                            },
+                            modifier = Modifier
+                                .rmFocusRing(CircleShape)
+                                .semantics {
+                                    contentDescription = "Эквалайзер"
+                                },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = RmOnOrange,
                                 checkedTrackColor = RmOrange,
@@ -180,15 +191,13 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                EQ_PRESETS.forEach { preset ->
+                items(EQ_PRESETS, key = { it.name }) { preset ->
                     val selected = state.preset == preset.name &&
                         state.gains == preset.gains &&
                         kotlin.math.abs(state.preampDb - preset.preampDb) < 0.01f
@@ -273,6 +282,13 @@ fun EqualizerScreen(container: AppContainer, navController: NavController) {
                             valueRange = EQ_PREAMP_MIN_DB..EQ_PREAMP_MAX_DB,
                             modifier = Modifier
                                 .weight(1f)
+                                .rmFocusRing(RoundedCornerShape(12.dp))
+                                .rmSliderKeys(
+                                    value = state.preampDb,
+                                    range = EQ_PREAMP_MIN_DB..EQ_PREAMP_MAX_DB,
+                                    step = 0.5f,
+                                    onChange = { container.equalizer.setPreamp(it) },
+                                )
                                 .semantics { contentDescription = "Предусилитель" },
                             colors = SliderDefaults.colors(
                                 thumbColor = RmOrange,
@@ -314,6 +330,7 @@ private fun EqBandColumn(
     modifier: Modifier = Modifier,
 ) {
     val valueText = formatDb(value)
+    val isTv = LocalRmWindowInfo.current.isTv
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -334,7 +351,7 @@ private fun EqBandColumn(
             onChange = onChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(176.dp),
+                .height(if (isTv) 224.dp else 176.dp),
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -379,6 +396,19 @@ private fun VerticalEqSlider(
     Box(
         modifier = modifier
             .onSizeChanged { heightPx = it.height.toFloat() }
+            .rmFocusRing(RoundedCornerShape(12.dp))
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val delta = when (event.key) {
+                    Key.DirectionUp, Key.DirectionRight -> 0.5f
+                    Key.DirectionDown, Key.DirectionLeft -> -0.5f
+                    else -> 0f
+                }
+                if (delta == 0f) return@onPreviewKeyEvent false
+                currentOnChange(adjustEqualizerValue(value, delta, range.start, range.endInclusive))
+                true
+            }
+            .focusable()
             .semantics {
                 contentDescription = "Полоса $label"
                 stateDescription = "$valueText дБ"

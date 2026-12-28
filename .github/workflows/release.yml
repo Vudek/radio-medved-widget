@@ -70,7 +70,9 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Build Android release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
+      - name: Verify phone / tablet / Android TV target
+        run: ./scripts/verify-android-apk.sh android/app/build/outputs/apk/release/app-release.apk
       - name: Stage artifact
         run: |
           mkdir -p dist
@@ -106,6 +108,15 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             build
+      - name: Verify iPhone + iPad target
+        working-directory: ios
+        run: |
+          APP=build/DerivedData/Build/Products/Release-iphoneos/RadioMedved.app
+          FAMILIES=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$APP/Info.plist")
+          echo "$FAMILIES" | grep -q "2" || { echo "Missing iPad device family"; exit 1; }
+          ORIENT=$(/usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations~ipad" "$APP/Info.plist")
+          echo "$ORIENT" | grep -q "UIInterfaceOrientationPortraitUpsideDown" || { echo "Missing iPad orientations"; exit 1; }
+          echo "ok: universal iPhone + iPad build"
       - name: Package IPA
         working-directory: ios
         run: |
@@ -120,12 +131,58 @@ jobs:
           path: dist/radio-medved-ios.ipa
           if-no-files-found: error
 
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: macos
+        run: xcodegen generate
+      - name: Run LAN Sync protocol tests
+        working-directory: macos
+        run: |
+          xcodebuild test \
+            -project RadioMedvedMac.xcodeproj \
+            -scheme RadioMedvedMac \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData
+      - name: Build unsigned macOS widget app
+        working-directory: macos
+        run: |
+          xcodebuild \
+            -project RadioMedvedMac.xcodeproj \
+            -scheme RadioMedvedMac \
+            -configuration Release \
+            -sdk macosx \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+      - name: Package app archive
+        working-directory: macos
+        run: |
+          mkdir -p ../dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/DerivedData/Build/Products/Release/RadioMedved.app \
+            ../dist/radio-medved-macos.zip
+          ls -lh ../dist/radio-medved-macos.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-app
+          path: dist/radio-medved-macos.zip
+          if-no-files-found: error
+
   publish:
     needs:
       - build-linux
       - build-windows
       - build-android
       - build-ios
+      - build-macos
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -137,7 +194,7 @@ jobs:
       - name: Generate SHA256SUMS
         run: |
           cd dist
-          sha256sum radio-medved-widget-linux-x86_64 radio-medved-widget-windows-x86_64.exe radio-medved-android.apk radio-medved-ios.ipa > SHA256SUMS
+          sha256sum radio-medved-widget-linux-x86_64 radio-medved-widget-windows-x86_64.exe radio-medved-android.apk radio-medved-ios.ipa radio-medved-macos.zip > SHA256SUMS
           cat SHA256SUMS
       - name: Create GitHub Release
         env:
@@ -148,6 +205,7 @@ jobs:
             dist/radio-medved-widget-windows-x86_64.exe \
             dist/radio-medved-android.apk \
             dist/radio-medved-ios.ipa \
+            dist/radio-medved-macos.zip \
             dist/SHA256SUMS \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Radio Medved Widget ${GITHUB_REF_NAME}" \

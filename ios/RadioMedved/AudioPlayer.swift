@@ -32,6 +32,7 @@ final class AudioPlayer: NSObject, ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var bufferedPosition: Double = 0
     @Published private(set) var volume: Float = 1
+    @Published private(set) var isMuted = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var metadataTitle = ""
     @Published private(set) var metadataArtist = ""
@@ -40,6 +41,8 @@ final class AudioPlayer: NSObject, ObservableObject {
     var onVolumeChanged: (@MainActor (Float) -> Void)?
     var onNextStation: (@MainActor () -> Void)?
     var onPreviousStation: (@MainActor () -> Void)?
+    /// Вызывается при локальных изменениях воспроизведения/громкости (не при LAN Sync).
+    var onSyncStateChanged: (() -> Void)?
 
     private let player = AVPlayer()
     private let api: RadioAPI
@@ -64,13 +67,15 @@ final class AudioPlayer: NSObject, ObservableObject {
     private var itemMediaId: String?
     private var artworkImage: UIImage?
     private var loadedArtworkURL: String?
+    private var isApplyingRemoteChanges = false
 
     init(api: RadioAPI, equalizer: EqualizerStore) {
         self.api = api
         super.init()
         let savedVolume: Float = defaults.object(forKey: "rm_volume") == nil ? 1 : defaults.float(forKey: "rm_volume")
         volume = min(max(savedVolume, 0), 1)
-        player.volume = volume
+        isMuted = defaults.bool(forKey: "rm_muted")
+        player.volume = isMuted ? 0 : volume
         dsp.update(equalizer.settings)
         equalizerCancellable = equalizer.$settings
             .receive(on: RunLoop.main)
@@ -276,6 +281,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         artworkImage = localChannelImage(channel.id)
         loadAndPlay(descriptor: descriptor, urlString: url)
         startMetadataPolling(channelId: channel.id)
+        notifySyncChanged()
     }
 
     func playEpisode(podcast: Podcast, episode: Episode) {
@@ -298,6 +304,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         artworkImage = nil
         loadAndPlay(descriptor: descriptor, urlString: url)
         loadArtwork(url: podcast.imageURL)
+        notifySyncChanged()
     }
 
     func playPreview(
@@ -325,6 +332,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         artworkImage = nil
         loadAndPlay(descriptor: descriptor, urlString: url)
         loadArtwork(url: artworkURL)
+        notifySyncChanged()
     }
 
     func playTrack(_ track: TrackItem) {
@@ -398,6 +406,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         }
         deactivateAudioSession()
         updateNowPlayingInfo()
+        notifySyncChanged()
     }
 
     func resume() {
@@ -443,6 +452,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         } else {
             loadAndPlay(descriptor: descriptor, urlString: descriptor.url)
         }
+        notifySyncChanged()
     }
 
     func updatePausedLiveQuality(channel: Channel, quality: String) {
@@ -469,6 +479,7 @@ final class AudioPlayer: NSObject, ObservableObject {
             artworkURL: descriptor.artworkURL
         )
         updateNowPlayingInfo()
+        notifySyncChanged()
     }
 
     func stop() {
@@ -502,6 +513,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         deactivateAudioSession()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
+        notifySyncChanged()
     }
 
     func seek(to seconds: Double) {
@@ -517,16 +529,172 @@ final class AudioPlayer: NSObject, ObservableObject {
 
     func setVolume(_ value: Float, syncServer: Bool = true) {
         let clamped = min(max(value, 0), 1)
+        let wasMuted = isMuted
+        let changed = abs(clamped - volume) > 0.0001 || (syncServer && wasMuted)
         volume = clamped
-        player.volume = clamped
+        if syncServer && isMuted && clamped > 0.01 {
+            isMuted = false
+            defaults.set(false, forKey: "rm_muted")
+        }
+        player.volume = isMuted ? 0 : clamped
         defaults.set(clamped, forKey: "rm_volume")
         if syncServer {
             onVolumeChanged?(clamped)
         }
+        if changed {
+            notifySyncChanged()
+        }
     }
 
+    /// Громкость с сервера аккаунта: тихое обновление без LAN-эха.
     func applyServerVolume(_ value: Float) {
-        setVolume(value, syncServer: false)
+        let clamped = min(max(value.isFinite ? value : 1, 0), 1)
+        guard abs(clamped - volume) > 0.0001 else { return }
+        volume = clamped
+        player.volume = isMuted ? 0 : clamped
+        defaults.set(clamped, forKey: "rm_volume")
+    }
+
+    func setMuted(_ muted: Bool) {
+        guard muted != isMuted else { return }
+        isMuted = muted
+        player.volume = muted ? 0 : volume
+        defaults.set(muted, forKey: "rm_muted")
+        notifySyncChanged()
+    }
+
+    func toggleMute() {
+        let previousVolume = volume
+        if isMuted || volume <= 0.01 {
+            if volume <= 0.01 {
+                volume = 0.8
+                defaults.set(volume, forKey: "rm_volume")
+            }
+            isMuted = false
+        } else {
+            isMuted = true
+        }
+        player.volume = isMuted ? 0 : volume
+        defaults.set(isMuted, forKey: "rm_muted")
+        if abs(volume - previousVolume) > 0.0001 {
+            onVolumeChanged?(volume)
+        }
+        notifySyncChanged()
+    }
+
+    /// Применяет громкость/mute из LAN Sync без локального callback и без эха.
+    func applyRemoteVolume(_ value: Float, muted: Bool) {
+        let clamped = min(max(value.isFinite ? value : 1, 0), 1)
+        let volumeChanged = abs(clamped - volume) > 0.0001
+        let mutedChanged = muted != isMuted
+        guard volumeChanged || mutedChanged else { return }
+        volume = clamped
+        isMuted = muted
+        player.volume = muted ? 0 : clamped
+        defaults.set(clamped, forKey: "rm_volume")
+        defaults.set(muted, forKey: "rm_muted")
+    }
+
+    /// Применяет удалённое состояние эфира (LAN Sync) без отправки эха и без перезапуска,
+    /// если станция, качество и состояние уже совпадают.
+    @discardableResult
+    func applyRemotePlayback(channel: Channel?, quality: String, playing: Bool) -> Bool {
+        if let current = current, current.kind != .live {
+            return false
+        }
+        guard let channel = channel else {
+            guard current != nil else { return false }
+            withRemoteApplication {
+                stop()
+            }
+            return true
+        }
+        let normalizedQuality = channel.id == "zoomer" ? "320" : (quality == "128" ? "128" : "320")
+        if !playing {
+            if let current = current, current.kind == .live,
+               current.channelId == channel.id,
+               (current.quality ?? "320") == normalizedQuality,
+               !playIntent {
+                return false
+            }
+            withRemoteApplication {
+                stopStreamKeepPausedLive(channel: channel, quality: normalizedQuality)
+            }
+            return true
+        }
+        if let current = current, current.kind == .live,
+           current.channelId == channel.id,
+           (current.quality ?? "320") == normalizedQuality {
+            if playIntent {
+                return false
+            }
+            withRemoteApplication {
+                playLive(channel: channel, quality: normalizedQuality)
+            }
+            return true
+        }
+        withRemoteApplication {
+            playLive(channel: channel, quality: normalizedQuality)
+        }
+        return true
+    }
+
+    private func withRemoteApplication(_ body: () -> Void) {
+        let previous = isApplyingRemoteChanges
+        isApplyingRemoteChanges = true
+        body()
+        isApplyingRemoteChanges = previous
+    }
+
+    private func notifySyncChanged() {
+        guard !isApplyingRemoteChanges else { return }
+        onSyncStateChanged?()
+    }
+
+    private func stopStreamKeepPausedLive(channel: Channel, quality: String) {
+        loadTask?.cancel()
+        metadataTask?.cancel()
+        retryTask?.cancel()
+        artworkTask?.cancel()
+        clearItemObservers()
+        loadTask = nil
+        metadataTask = nil
+        retryTask = nil
+        artworkTask = nil
+        playIntent = false
+        itemFailed = false
+        playbackEnded = false
+        itemMediaId = nil
+        isPlaying = false
+        isBuffering = false
+        errorMessage = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        position = 0
+        duration = 0
+        bufferedPosition = 0
+        let url = qualityStreamURL(channelId: channel.id, quality: quality)
+        current = PlaybackDescriptor(
+            kind: .live,
+            mediaId: "live:\(channel.id):\(quality)",
+            url: url,
+            channelId: channel.id,
+            quality: quality,
+            podcastId: nil,
+            episodeId: nil,
+            title: channel.name,
+            artist: "Прямой эфир",
+            artworkURL: channel.logoURL
+        )
+        metadataTitle = channel.name
+        metadataArtist = "Прямой эфир"
+        artworkURL = channel.logoURL
+        artworkImage = localChannelImage(channel.id)
+        loadedArtworkURL = nil
+        defaults.set(channel.id, forKey: "rm_last_channel")
+        defaults.set(quality, forKey: "rm_last_quality")
+        deactivateAudioSession()
+        updateNowPlayingInfo()
     }
 
     // MARK: - Loading
@@ -586,7 +754,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         observeItem(item)
         player.replaceCurrentItem(with: item)
         configureAudioSession()
-        player.volume = volume
+        player.volume = isMuted ? 0 : volume
         player.automaticallyWaitsToMinimizeStalling = true
         player.play()
         let mediaId = descriptor.mediaId

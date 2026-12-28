@@ -62,40 +62,18 @@ struct HomeView: View {
 
     var body: some View {
         RmBackground {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    if model.settings.showGuestBanner && !model.settings.guestBannerText.isEmpty {
-                        guestBanner
-                            .padding(.horizontal, 16)
+            GeometryReader { proxy in
+                let wide = proxy.size.width >= RmAdaptive.twoColumnMinWidth
+                    && !dynamicTypeSize.isAccessibilitySize
+                ScrollView {
+                    if wide {
+                        wideContent
+                    } else {
+                        compactContent
                     }
-                    liveCard
-                        .padding(.horizontal, 16)
-                    if model.settings.showDonation {
-                        donationButton
-                            .padding(.horizontal, 16)
-                    }
-                    sectionsGrid
-                        .padding(.horizontal, 16)
-                    if model.settings.showNew && !newSlots.isEmpty {
-                        newSlotsSection
-                    }
-                    if model.settings.showChart && !chart.isEmpty {
-                        chartSection
-                    }
-                    if model.settings.showHistory && !history.isEmpty {
-                        historySection
-                    }
-                    if !podcasts.isEmpty {
-                        podcastsSection
-                    }
-                    siteButton
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 20)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
         .navigationTitle("Radio Medved")
         .navigationBarTitleDisplayMode(.large)
@@ -152,6 +130,81 @@ struct HomeView: View {
                 }
             }
         }
+    }
+
+    /// iPhone и узкое окно iPad (Split View / Stage Manager): исходная одноколоночная лента.
+    private var compactContent: some View {
+        LazyVStack(alignment: .leading, spacing: 20) {
+            if model.settings.showGuestBanner && !model.settings.guestBannerText.isEmpty {
+                guestBanner
+                    .padding(.horizontal, 16)
+            }
+            liveCard
+                .padding(.horizontal, 16)
+            if model.settings.showDonation {
+                donationButton
+                    .padding(.horizontal, 16)
+            }
+            sectionsGrid
+                .padding(.horizontal, 16)
+            if model.settings.showNew && !newSlots.isEmpty {
+                newSlotsSection(wide: false)
+            }
+            if model.settings.showChart && !chart.isEmpty {
+                chartSection(wide: false)
+            }
+            if model.settings.showHistory && !history.isEmpty {
+                historySection(wide: false)
+            }
+            if !podcasts.isEmpty {
+                podcastsSection(wide: false)
+            }
+            siteButton
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 20)
+    }
+
+    /// iPad в альбомной ориентации и широком окне: эфир слева, разделы справа, сетки ниже.
+    private var wideContent: some View {
+        LazyVStack(alignment: .leading, spacing: 24) {
+            if model.settings.showGuestBanner && !model.settings.guestBannerText.isEmpty {
+                guestBanner
+            }
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 16) {
+                    liveCard
+                    if model.settings.showDonation {
+                        donationButton
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+                VStack(spacing: 16) {
+                    sectionsGrid
+                    siteButton
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+            if model.settings.showNew && !newSlots.isEmpty {
+                newSlotsSection(wide: true)
+            }
+            if model.settings.showChart && !chart.isEmpty {
+                chartSection(wide: true)
+            }
+            if model.settings.showHistory && !history.isEmpty {
+                historySection(wide: true)
+            }
+            if !podcasts.isEmpty {
+                podcastsSection(wide: true)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
+        .padding(.bottom, 24)
+        .frame(maxWidth: RmAdaptive.contentMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 
     private var guestBanner: some View {
@@ -445,83 +498,155 @@ struct HomeView: View {
         }
     }
 
-    private var newSlotsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "Новинки", actionTitle: "Все") { navigate(.new) }
-                .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+    @ViewBuilder
+    private func newSlotsSection(wide: Bool) -> some View {
+        if wide {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Новинки", actionTitle: "Все") { navigate(.new) }
+                LazyVGrid(columns: RmAdaptive.gridColumns(minimum: 168, spacing: 12), spacing: 14) {
                     ForEach(newSlots) { slot in
-                        TrackCard(track: slot.track, navigate: navigate)
+                        TrackCard(track: slot.track, navigate: navigate, fillsWidth: true)
                     }
                 }
-                .padding(.horizontal, 16)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(title: "Новинки", actionTitle: "Все") { navigate(.new) }
+                    .padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(newSlots) { slot in
+                            TrackCard(track: slot.track, navigate: navigate)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
         }
     }
 
-    private var chartSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SectionTitle(title: "Чарт", actionTitle: "Весь чарт") { navigate(.chart) }
-                .padding(.horizontal, 16)
-            ForEach(chart.prefix(5)) { item in
-                MediaRow(
-                    title: item.title,
-                    subtitle: item.artist,
-                    coverURL: item.coverURL,
-                    onTap: { navigate(.track(item.trackId)) },
-                    leading: AnyView(
-                        Text("\(item.position)")
-                            .font(.headline.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundColor(item.position <= 3 ? rmAccentText : rmTextSub)
-                            .frame(minWidth: 24, alignment: .leading)
+    @ViewBuilder
+    private func chartSection(wide: Bool) -> some View {
+        if wide {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Чарт", actionTitle: "Весь чарт") { navigate(.chart) }
+                LazyVGrid(columns: RmAdaptive.gridColumns(minimum: 300, spacing: 12), spacing: 12) {
+                    ForEach(chart.prefix(6)) { item in
+                        MediaCard(
+                            title: item.title,
+                            subtitle: item.artist,
+                            coverURL: item.coverURL,
+                            onTap: { navigate(.track(item.trackId)) },
+                            leading: AnyView(chartRank(item.position))
+                        )
+                    }
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                SectionTitle(title: "Чарт", actionTitle: "Весь чарт") { navigate(.chart) }
+                    .padding(.horizontal, 16)
+                ForEach(chart.prefix(5)) { item in
+                    MediaRow(
+                        title: item.title,
+                        subtitle: item.artist,
+                        coverURL: item.coverURL,
+                        onTap: { navigate(.track(item.trackId)) },
+                        leading: AnyView(chartRank(item.position))
                     )
-                )
-                .padding(.horizontal, 8)
+                    .padding(.horizontal, 8)
+                }
             }
         }
     }
 
-    private var historySection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SectionTitle(title: "Недавно в эфире", actionTitle: "Вся история") {
-                selectTab(.history)
+    private func chartRank(_ position: Int) -> some View {
+        Text("\(position)")
+            .font(.headline.weight(.bold))
+            .monospacedDigit()
+            .foregroundColor(position <= 3 ? rmAccentText : rmTextSub)
+            .frame(minWidth: 24, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func historySection(wide: Bool) -> some View {
+        if wide {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Недавно в эфире", actionTitle: "Вся история") {
+                    selectTab(.history)
+                }
+                LazyVGrid(columns: RmAdaptive.gridColumns(minimum: 300, spacing: 12), spacing: 12) {
+                    ForEach(history) { item in
+                        MediaCard(
+                            title: item.title,
+                            subtitle: "\(item.artist) · \(formatTime(item.playedAt))",
+                            coverURL: item.coverURL,
+                            onTap: { navigate(.track(item.id)) }
+                        )
+                    }
+                }
             }
-            .padding(.horizontal, 16)
-            ForEach(history) { item in
-                MediaRow(
-                    title: item.title,
-                    subtitle: "\(item.artist) · \(formatTime(item.playedAt))",
-                    coverURL: item.coverURL,
-                    onTap: { navigate(.track(item.id)) }
-                )
-                .padding(.horizontal, 8)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                SectionTitle(title: "Недавно в эфире", actionTitle: "Вся история") {
+                    selectTab(.history)
+                }
+                .padding(.horizontal, 16)
+                ForEach(history) { item in
+                    MediaRow(
+                        title: item.title,
+                        subtitle: "\(item.artist) · \(formatTime(item.playedAt))",
+                        coverURL: item.coverURL,
+                        onTap: { navigate(.track(item.id)) }
+                    )
+                    .padding(.horizontal, 8)
+                }
             }
         }
     }
 
-    private var podcastsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(title: "Подкасты", actionTitle: "Все") {
-                selectTab(.podcasts)
-            }
-            .padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+    @ViewBuilder
+    private func podcastsSection(wide: Bool) -> some View {
+        if wide {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionTitle(title: "Подкасты", actionTitle: "Все") {
+                    selectTab(.podcasts)
+                }
+                LazyVGrid(columns: RmAdaptive.gridColumns(minimum: 180, spacing: 12), spacing: 12) {
                     ForEach(podcasts) { podcast in
                         Button {
                             navigate(.podcast(podcast.id))
                         } label: {
-                            PodcastCardView(podcast: podcast)
+                            PodcastCardView(podcast: podcast, fillsWidth: true)
                         }
                         .buttonStyle(.plain)
-                        .frame(width: 190)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel(podcast.title)
                     }
                 }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(title: "Подкасты", actionTitle: "Все") {
+                    selectTab(.podcasts)
+                }
                 .padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(podcasts) { podcast in
+                            Button {
+                                navigate(.podcast(podcast.id))
+                            } label: {
+                                PodcastCardView(podcast: podcast)
+                            }
+                            .buttonStyle(.plain)
+                            .frame(width: 190)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(podcast.title)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
         }
     }
@@ -680,6 +805,7 @@ private struct HomeTileLabel: View {
 struct TrackCard: View {
     let track: TrackItem
     let navigate: (AppRoute) -> Void
+    var fillsWidth: Bool = false
     @EnvironmentObject private var player: AudioPlayer
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -688,13 +814,19 @@ struct TrackCard: View {
     }
 
     var body: some View {
+        let fixedWidth: CGFloat? = fillsWidth ? nil : cardWidth
+        let maxWidth: CGFloat? = fillsWidth ? .infinity : nil
         ZStack(alignment: .topTrailing) {
             Button {
                 navigate(.track(track.id))
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    CoverArt(url: track.coverURL, cornerRadius: 16)
-                        .frame(width: cardWidth, height: cardWidth)
+                    if fillsWidth {
+                        SquareCoverArt(url: track.coverURL, cornerRadius: 16)
+                    } else {
+                        CoverArt(url: track.coverURL, cornerRadius: 16)
+                            .frame(width: cardWidth, height: cardWidth)
+                    }
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(rmText)
@@ -706,7 +838,8 @@ struct TrackCard: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
-                .frame(width: cardWidth, alignment: .leading)
+                .frame(width: fixedWidth, alignment: .leading)
+                .frame(maxWidth: maxWidth, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -732,11 +865,17 @@ struct TrackCard: View {
 
 struct PodcastCardView: View {
     let podcast: Podcast
+    var fillsWidth: Bool = false
 
     var body: some View {
+        let maxWidth: CGFloat? = fillsWidth ? .infinity : nil
         VStack(alignment: .leading, spacing: 8) {
-            CoverArt(url: podcast.imageURL, cornerRadius: 14)
-                .frame(width: 170, height: 170)
+            if fillsWidth {
+                SquareCoverArt(url: podcast.imageURL, cornerRadius: 14)
+            } else {
+                CoverArt(url: podcast.imageURL, cornerRadius: 14)
+                    .frame(width: 170, height: 170)
+            }
             Text(podcast.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(rmText)
@@ -747,6 +886,7 @@ struct PodcastCardView: View {
                 .foregroundColor(podcast.isComingSoon ? rmAccentText : rmTextSub)
         }
         .padding(10)
+        .frame(maxWidth: maxWidth, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmBgElev))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(rmBorder, lineWidth: 1))
     }

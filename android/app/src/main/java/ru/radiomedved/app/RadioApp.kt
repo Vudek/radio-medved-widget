@@ -10,4 +10,11 @@ class RadioApp : Application() {
         super.onCreate()
         container = AppContainer(this)
     }
+
+    override fun onTerminate() {
+        if (::container.isInitialized) {
+            container.lanSync.stop()
+        }
+        super.onTerminate()
+    }
 }

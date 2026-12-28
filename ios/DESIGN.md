@@ -84,6 +84,9 @@ Guidelines. Цитаты и ссылки даны в формате `стран�
 - **Адаптивность.** Поддержаны портрет и ландшафт, `dynamicTypeSize` меняет
   раскладку карточек, сеток и эквалайзера; фиксированные ширины экрана не
   используются (`layout.md › Adaptability`, `layout.md › Size classes`).
+  Универсальная сборка iPhone + iPad (`TARGETED_DEVICE_FAMILY = 1,2`)
+  использует `horizontalSizeClass`, `GeometryReader` и адаптивные `LazyVGrid`
+  с ограничением ширины контента (см. раздел «iPad-адаптация»).
 
 ## Токены
 
@@ -156,6 +159,56 @@ TabView (5 вкладок, системная панель)
 Мини-плеер: safeAreaInset над панелью вкладок, материал .ultraThinMaterial
 ```
 
+## iPad-адаптация
+
+Требования `designing-for-ipad.md › Multitasking` и `layout.md › Size classes`:
+приложение работает в портрете, ландшафте и вверх ногами на iPad, не требует
+полноэкранного режима (`UIRequiresFullScreen = false`), поддерживает
+Split View, Slide Over и Stage Manager. В `Info.plist` добавлен
+`UISupportedInterfaceOrientations~ipad` (все четыре ориентации); ориентации
+iPhone не изменены. Деплоймент-таргет — iOS 16.0.
+
+| Экран / зона | Compact width (iPhone, узкий Split View) | Regular width (iPad) |
+| --- | --- | --- |
+| `RootView` | без изменений: `TabView` с 5 вкладками, мини-плеер в `safeAreaInset` | слева постоянная панель: 232 pt с подписями при ширине окна ≥ 1100 pt, иначе рейка 88 pt; те же 5 вкладок, `NavigationStack` и мини-плеер внизу контентной области |
+| `HomeView` | исходная одноколоночная лента | при ширине ≥ 820 pt и обычном Dynamic Type — две колонки в шапке (эфир + донат слева, разделы + сайт справа), ниже многоколоночные сетки «Новинки», «Чарт», «Недавно в эфире», «Подкасты»; максимум 1120 pt |
+| `HistoryView`, `ChartView`, `NewView`, `PodcastsView`, `SearchView`, `FavoritesView` | исходные `List` | `RmWideScroll` + `LazyVGrid` карточек `MediaCard`/`PodcastGridCard`, карточка фильтров, ошибки/пустые состояния, все действия и счётчики сохранены |
+| `PlayerView` | одна колонка, до 520 pt | при ширине ≥ 840 pt — две панели: обложка/название/качество слева (320 pt), ошибки, перемотка, управление, каналы, громкость и эквалайзер справа |
+| `EqualizerView` | исходный `List` | карточки; при ширине ≥ 860 pt и обычном Dynamic Type — две колонки: управление/предусилитель/сброс (340 pt) и широкие 10 полос справа; иначе вертикальный стек до 760 pt |
+| `AboutView` | исходный `List` | `RmWideScroll` до 1040 pt: широкая карточка-шапка, сетка ссылок в 2 колонки, права и версия в карточках |
+| `ProfileView`, `TestView`, `TrackDetailView`, `PodcastDetailView` | исходная вёрстка | читаемая колонка по центру: 820 pt для профиля, 760 pt для теста, трека и подкаста (`rmReadableListWidth`, `RmAdaptive.readableWidth`) |
+| `AuthView` | исходная `Form` | системный form sheet iPad, ширина ограничена системой |
+
+Общие хелперы в `Theme.swift`: `RmAdaptive` (брейкпоинты, максимальные ширины,
+`gridColumns`), `RmWideScroll`, `rmReadableListWidth`, `MediaCard`,
+`SquareCoverArt`. Все интерактивные элементы сохраняют зоны ≥ 44×44 pt,
+подписи VoiceOver и выбранные состояния (в боковой панели — `.isSelected`);
+карточки объединяют заголовок и подзаголовок так же, как `MediaRow`.
+
+## Локальная сеть (LAN Sync v1)
+
+В «О проекте» (и в iPad-сетке, и в iPhone-списке) добавлен раздел
+**«Синхронизация»** с карточкой **«Локальная сеть · без шифрования»** в том же
+визуальном языке: `rmCard`, иконка `wifi` в `rmFieldFill`, оранжевый акцент,
+заголовок `.subheadline.weight(.semibold)`, подзаголовок и пояснение
+`.footnote`/`.caption`. В шапке честно указано
+**«Локальная сеть · без шифрования»**, ниже — пустое состояние «Ищем
+устройства Radio Medved в этой сети…» или строки найденных устройств
+(иконка платформы, имя вида `iPhone · Имя` / `iPad · Имя` / `Android · …`,
+платформа и текущий трек, зелёная точка присутствия). Строки имеют высоту
+≥ 44 pt, объединены для VoiceOver (`«имя, платформа · трек, в сети»`),
+поддерживают Dynamic Type и Increase Contrast. Отдельного переключателя нет:
+синхронизация запускается автоматически и не требует настройки.
+
+Логика протокола вынесена в чистые структуры `LanSync.swift`
+(`LanStatePacket`, `LanPlaybackPayload`, `LanEqualizerPayload`,
+`LanSyncCodec`, `LanSyncClock`/`LanSyncArbitrator`, `LanPlaybackPolicy`) с
+нормализацией значений, зажимом диапазонов и Lamport-конфликтами; сеть —
+Bonjour `_radiomedved._udp` (`NetService` + `NWBrowser` + unicast
+`NWConnection`/`NWListener`) и дополнительный multicast/broadcast UDP 47820 с
+перехватом ошибок. UI показывает только факт присутствия в сети и не
+раскрывает детали транспорта.
+
 ## Подпись и движение
 
 - **Подпись продукта:** карточка прямого эфира с обложкой, меткой «В ЭФИРЕ»
@@ -201,15 +254,26 @@ TabView (5 вкладок, системная панель)
 - Dynamic Type: AX1–AX5 на главной, в профиле, тесте, плеере и эквалайзере.
 - Светлая/тёмная тема, Increase Contrast, Reduce Transparency, Reduce Motion.
 - Портрет и ландшафт на минимальном и максимальном iPhone.
+- iPad: портрет, ландшафт, вверх ногами; Split View 1/2, 1/3 и 2/3; Slide
+  Over; Stage Manager и изменение ширины окна через границу regular ↔ compact;
+  боковая панель/рейка, двухколоночная главная, сетки, двухпанельные плеер и
+  эквалайзер, мини-плеер, VoiceOver и AX1–AX5 на iPad.
 - Прерывания аудио (звонок), отключение наушников, выбор AirPlay/Bluetooth.
 - Сборка Xcode 16/26 в GitHub Actions (в Linux-окружении `xcodebuild`
-  недоступен).
+  недоступен); iPad-макеты в `docs/images/ipad-*.png` — дизайн-макеты, а не
+  реальные скриншоты.
+- LAN Sync: два устройства в одной сети (iPhone/iPad + macOS/desktop/Android):
+  смена станции/качества, play/pause/stop, громкость, mute, ползунки и пресеты
+  эквалайзера; отсутствие эха и лишнего перезапуска; `playback: null` при
+  подкасте/превью; появление/исчезновение peer по таймауту 6 с и `bye`;
+  системный запрос разрешения локальной сети и карточка «Локальная сеть» с
+  VoiceOver/Dynamic Type.
 - Новогодний логотип 25.12–08.01, пасхалка с котом на каждом 10-м экране
   загрузки, иконки VK/Telegram и переход на `https://t.me/vudekosu`.
 
 ## Использованные страницы HIG
 
-`designing-for-ios.md`, `accessibility.md`, `layout.md`, `color.md`,
+`designing-for-ios.md`, `designing-for-ipad.md`, `accessibility.md`, `layout.md`, `color.md`,
 `typography.md`, `tab-bars.md`, `toolbars.md`, `buttons.md`, `sheets.md`,
 `lists-and-tables.md`, `search-fields.md`, `searching.md`, `dark-mode.md`,
 `materials.md`, `liquid-glass.md`, `loading.md`, `feedback.md`, `writing.md`,

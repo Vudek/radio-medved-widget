@@ -95,11 +95,15 @@ impl EqualizerSettings {
     }
 
     pub fn set_preamp(&mut self, value: f32) {
-        self.preamp_db = if value.is_finite() {
+        let next = if value.is_finite() {
             value.clamp(EQ_PREAMP_MIN_DB, EQ_PREAMP_MAX_DB)
         } else {
             0.0
         };
+        if (next - self.preamp_db).abs() > 0.001 {
+            self.preamp_db = next;
+            self.preset = "Custom".to_string();
+        }
     }
 
     pub fn apply_preset(&mut self, preset: &EqualizerPreset) {

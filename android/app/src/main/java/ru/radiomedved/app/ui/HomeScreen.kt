@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -107,6 +108,12 @@ fun HomeScreen(
     val playback by container.playback.state.collectAsStateWithLifecycle()
     val user by container.auth.user.collectAsStateWithLifecycle()
     val favorites by container.auth.favorites.collectAsStateWithLifecycle()
+    val window = LocalRmWindowInfo.current
+    val wide = window.isWide
+    val hPad = if (wide) 24.dp else 16.dp
+    val coverSize = if (window.mode == RmDeviceMode.PHONE) 104.dp else 136.dp
+    val trackCardWidth = if (window.mode == RmDeviceMode.PHONE) 140.dp else 176.dp
+    val podcastCardWidth = if (window.mode == RmDeviceMode.PHONE) 190.dp else 236.dp
 
     var selectedChannelId by rememberSaveable { mutableStateOf("medved") }
     var selectedQuality by rememberSaveable { mutableStateOf("320") }
@@ -158,8 +165,8 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .then(if (window.mode == RmDeviceMode.PHONE) Modifier.statusBarsPadding() else Modifier)
+                    .padding(horizontal = hPad, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -187,13 +194,13 @@ fun HomeScreen(
                         fontSize = 12.sp,
                     )
                 }
-                IconButton(onClick = { navController.navigate("search") }) {
+                RmIconButton(onClick = { navController.navigate("search") }) {
                     Icon(Icons.Rounded.Search, contentDescription = "Поиск", tint = RmTextSub)
                 }
-                IconButton(onClick = { navController.navigate("equalizer") }) {
+                RmIconButton(onClick = { navController.navigate("equalizer") }) {
                     Icon(Icons.Rounded.GraphicEq, contentDescription = "Эквалайзер", tint = RmOrange)
                 }
-                IconButton(onClick = { navController.navigate("profile") }) {
+                RmIconButton(onClick = { navController.navigate("profile") }) {
                     Icon(
                         imageVector = if (user == null) Icons.Rounded.Person else Icons.Rounded.Person,
                         contentDescription = "Профиль",
@@ -207,7 +214,7 @@ fun HomeScreen(
             item {
                 Box(
                     modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = hPad, vertical = 4.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(RmTextLive.copy(alpha = 0.10f))
@@ -224,7 +231,7 @@ fun HomeScreen(
             Spacer(Modifier.height(6.dp))
             RmCard(
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = hPad)
                     .fillMaxWidth(),
                 contentPadding = 16.dp,
             ) {
@@ -241,6 +248,7 @@ fun HomeScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(if (selected) RmOrange else RmFillSubtle)
                                     .border(1.dp, if (selected) RmOrange else RmBorder, RoundedCornerShape(14.dp))
+                                    .rmFocusRing(RoundedCornerShape(14.dp), color = if (selected) RmText else RmOrange)
                                     .selectable(
                                         selected = selected,
                                         role = Role.RadioButton,
@@ -276,8 +284,9 @@ fun HomeScreen(
                         val trackId = nowPlaying?.trackId
                         Box(
                             modifier = Modifier
-                                .size(104.dp)
+                                .size(coverSize)
                                 .clip(RoundedCornerShape(18.dp))
+                                .rmFocusRing(RoundedCornerShape(18.dp))
                                 .clickable(enabled = trackId != null, role = Role.Button) {
                                     if (trackId != null) navController.navigate("track/$trackId")
                                 },
@@ -377,7 +386,7 @@ fun HomeScreen(
                         val coverTrackId = nowPlaying?.trackId
                         if (coverTrackId != null) {
                             val fav = coverTrackId in favorites
-                            IconButton(
+                            RmIconButton(
                                 onClick = {
                                     if (user == null) onRequestAuth()
                                     else scope.launch {
@@ -392,7 +401,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            IconButton(
+                            RmIconButton(
                                 onClick = {
                                     container.playback.playTrack(
                                         TrackItem(
@@ -412,14 +421,13 @@ fun HomeScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val vol = playback.volume
-                        IconButton(
-                            onClick = {
-                                container.playback.setVolume(if (vol > 0.01f) 0f else 0.8f)
-                            },
+                        val muted = playback.muted || vol <= 0.01f
+                        RmIconButton(
+                            onClick = { container.playback.toggleMute() },
                         ) {
                             Icon(
-                                imageVector = if (vol <= 0.01f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = if (vol <= 0.01f) "Включить звук" else "Выключить звук",
+                                imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (muted) "Включить звук" else "Выключить звук",
                                 tint = RmTextSub,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -429,6 +437,13 @@ fun HomeScreen(
                             onValueChange = { container.playback.setVolume(it) },
                             modifier = Modifier
                                 .weight(1f)
+                                .rmFocusRing(RoundedCornerShape(12.dp))
+                                .rmSliderKeys(
+                                    value = vol,
+                                    range = 0f..1f,
+                                    step = 0.05f,
+                                    onChange = { container.playback.setVolume(it) },
+                                )
                                 .semantics { contentDescription = "Громкость радио" },
                             colors = SliderDefaults.colors(
                                 thumbColor = RmOrange,
@@ -443,7 +458,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.width(42.dp),
                         )
-                        IconButton(onClick = { navController.navigate("player") }) {
+                        RmIconButton(onClick = { navController.navigate("player") }) {
                             Icon(Icons.Rounded.Tune, contentDescription = "Плеер", tint = RmOrange, modifier = Modifier.size(20.dp))
                         }
                     }
@@ -456,7 +471,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(12.dp))
                 RmCard(
                     modifier = Modifier
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = hPad)
                         .fillMaxWidth(),
                     onClick = { openUrl(context, settings.donationUrl) },
                     contentPadding = 14.dp,
@@ -484,7 +499,7 @@ fun HomeScreen(
 
         item {
             Spacer(Modifier.height(18.dp))
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = hPad)) {
                 SectionTitle("Разделы")
                 Spacer(Modifier.height(10.dp))
                 val tiles = buildList {
@@ -505,13 +520,21 @@ fun HomeScreen(
                     add(QuickTileData("Эквалайзер", Icons.Rounded.Tune) { navController.navigate("equalizer") })
                     add(QuickTileData("О проекте", Icons.Rounded.Info) { navController.navigate("about") })
                 }
-                tiles.chunked(2).forEach { rowItems ->
+                val tileColumns = when {
+                    window.mode == RmDeviceMode.PHONE -> 2
+                    window.widthDp >= 900 -> 4
+                    else -> 3
+                }
+                tiles.chunked(tileColumns).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         rowItems.forEach { tile ->
                             QuickTile(tile, modifier = Modifier.weight(1f))
+                        }
+                        repeat(tileColumns - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -526,11 +549,11 @@ fun HomeScreen(
                     title = "Новинки на волне",
                     actionText = "Все",
                     onAction = { navController.navigate("new") },
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = hPad),
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = hPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(newSlots, key = { it.slotId }) { slot ->
@@ -538,6 +561,7 @@ fun HomeScreen(
                             track = slot.track,
                             onClick = { navController.navigate("track/${slot.track.id}") },
                             onPlay = { container.playback.playTrack(slot.track) },
+                            width = trackCardWidth,
                         )
                     }
                 }
@@ -551,7 +575,7 @@ fun HomeScreen(
                     title = "Чарт",
                     actionText = "Весь чарт",
                     onAction = { navController.navigate("chart") },
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = hPad),
                 )
                 Spacer(Modifier.height(6.dp))
                 Column(modifier = Modifier.padding(horizontal = 10.dp)) {
@@ -582,7 +606,7 @@ fun HomeScreen(
                     title = "Недавно в эфире",
                     actionText = "Вся история",
                     onAction = { navController.navigate("history") },
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = hPad),
                 )
                 Spacer(Modifier.height(6.dp))
                 Column(modifier = Modifier.padding(horizontal = 10.dp)) {
@@ -605,18 +629,18 @@ fun HomeScreen(
                     title = "Подкасты",
                     actionText = "Все",
                     onAction = { navController.navigate("podcasts") },
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = hPad),
                 )
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = hPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(podcasts, key = { it.id }) { podcast ->
                         PodcastCard(
                             podcast = podcast,
                             onClick = { navController.navigate("podcast/${podcast.id}") },
-                            modifier = Modifier.width(190.dp),
+                            modifier = Modifier.width(podcastCardWidth),
                         )
                     }
                 }
@@ -627,7 +651,7 @@ fun HomeScreen(
             Spacer(Modifier.height(22.dp))
             RmCard(
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = hPad)
                     .fillMaxWidth(),
                 onClick = { openUrl(context, "https://www.radiomedved.ru") },
                 contentPadding = 16.dp,
@@ -654,13 +678,16 @@ private data class QuickTileData(
 
 @Composable
 private fun QuickTile(data: QuickTileData, modifier: Modifier = Modifier) {
+    val isTv = LocalRmWindowInfo.current.isTv
     Row(
         modifier = modifier
+            .heightIn(min = if (isTv) 54.dp else 0.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(RmBgElev)
             .border(1.dp, RmBorder, RoundedCornerShape(16.dp))
+            .rmFocusRing(RoundedCornerShape(16.dp))
             .clickable(role = Role.Button, onClick = data.onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = if (isTv) 14.dp else 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -683,14 +710,16 @@ fun TrackCard(
     onClick: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
+    width: Dp = 140.dp,
 ) {
     Column(
         modifier = modifier
-            .width(140.dp)
+            .width(width)
             .clip(RoundedCornerShape(16.dp))
+            .rmFocusRing(RoundedCornerShape(16.dp))
             .clickable(role = Role.Button, onClick = onClick),
     ) {
-        Box(modifier = Modifier.width(140.dp).aspectRatio(1f)) {
+        Box(modifier = Modifier.width(width).aspectRatio(1f)) {
             CoverArt(url = track.coverUrl, modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(16.dp))
             CirclePlayButton(
                 isPlaying = false,
@@ -709,7 +738,7 @@ fun TrackCard(
             text = track.title,
             color = RmText,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
+            fontSize = if (LocalRmWindowInfo.current.isTv) 15.sp else 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

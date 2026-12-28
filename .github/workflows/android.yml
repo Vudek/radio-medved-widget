@@ -7,10 +7,14 @@ on:
       - main
     paths:
       - "android/**"
+      - "docs/LAN_SYNC.md"
+      - "scripts/verify-android-apk.sh"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
+      - "docs/LAN_SYNC.md"
+      - "scripts/verify-android-apk.sh"
       - ".github/workflows/android.yml"
 
 permissions:
@@ -34,9 +38,12 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Run unit tests and build release APK
+      - name: Run unit tests, lint and build universal APK
         working-directory: android
-        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon
+        run: ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
+
+      - name: Verify phone / tablet / Android TV target
+        run: ./scripts/verify-android-apk.sh android/app/build/outputs/apk/release/app-release.apk
 
       - name: Stage APK
         run: |

@@ -44,6 +44,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedTab: AppTab = .home
     @State private var paths: [AppTab: [AppRoute]] = [:]
 
@@ -73,29 +74,65 @@ struct RootView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            ForEach(AppTab.allCases) { tab in
-                NavigationStack(path: pathBinding(for: tab)) {
-                    tabRoot(tab)
-                        .navigationDestination(for: AppRoute.self) { route in
-                            destination(for: route)
-                        }
-                }
-                .tabItem {
-                    Label(tab.title, systemImage: tab.icon)
-                }
-                .tag(tab)
+        Group {
+            if horizontalSizeClass == .regular {
+                regularLayout
+            } else {
+                compactTabs
             }
         }
         .tint(rmAccentText)
+        .sheet(isPresented: $model.showAuth) {
+            AuthView()
+                .environmentObject(model)
+        }
+    }
+
+    /// iPhone и узкий Split View: нативная панель вкладок и мини-плеер над ней.
+    private var compactTabs: some View {
+        TabView(selection: $selectedTab) {
+            ForEach(AppTab.allCases) { tab in
+                tabStack(tab)
+                    .tabItem {
+                        Label(tab.title, systemImage: tab.icon)
+                    }
+                    .tag(tab)
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.player.current != nil {
                 MiniPlayerBar(onOpen: openPlayer)
             }
         }
-        .sheet(isPresented: $model.showAuth) {
-            AuthView()
-                .environmentObject(model)
+    }
+
+    /// iPad, Split View и Stage Manager: постоянная левая панель и контент выбранной вкладки.
+    private var regularLayout: some View {
+        GeometryReader { proxy in
+            let wideSidebar = proxy.size.width >= RmAdaptive.fullSidebarMinWidth
+            HStack(spacing: 0) {
+                RmSidebar(selectedTab: $selectedTab, wide: wideSidebar, selectTab: selectTab)
+                    .frame(width: wideSidebar ? RmAdaptive.sidebarWidth : RmAdaptive.railWidth)
+                Divider()
+                VStack(spacing: 0) {
+                    tabStack(selectedTab)
+                        .id(selectedTab)
+                    if model.player.current != nil {
+                        MiniPlayerBar(onOpen: openPlayer)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(rmBg.ignoresSafeArea())
+    }
+
+    private func tabStack(_ tab: AppTab) -> some View {
+        NavigationStack(path: pathBinding(for: tab)) {
+            tabRoot(tab)
+                .navigationDestination(for: AppRoute.self) { route in
+                    destination(for: route)
+                }
         }
     }
 
@@ -137,6 +174,103 @@ struct RootView: View {
         case .podcast(let id):
             PodcastDetailView(podcastId: id, navigate: navigate)
         }
+    }
+}
+
+/// Левая панель вкладок для iPad: с подписями в широком окне и компактная в портрете.
+private struct RmSidebar: View {
+    @Binding var selectedTab: AppTab
+    let wide: Bool
+    let selectTab: (AppTab) -> Void
+
+    var body: some View {
+        VStack(alignment: wide ? .leading : .center, spacing: 10) {
+            HStack(spacing: 10) {
+                ChannelLogo(channelId: "medved", url: nil, size: 44)
+                if wide {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Radio Medved")
+                            .font(rmFont(18, .heavy))
+                            .foregroundColor(rmText)
+                            .lineLimit(1)
+                        Text("Прямой эфир")
+                            .font(.caption)
+                            .foregroundColor(rmTextSub)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
+            .padding(.horizontal, wide ? 16 : 0)
+            .padding(.top, 12)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Radio Medved")
+
+            Divider()
+
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(AppTab.allCases) { tab in
+                        sidebarButton(tab)
+                    }
+                }
+                .padding(.horizontal, wide ? 10 : 6)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(rmBgElev.ignoresSafeArea(edges: .vertical))
+    }
+
+    private func sidebarButton(_ tab: AppTab) -> some View {
+        let selected = selectedTab == tab
+        return Button {
+            selectTab(tab)
+            RmHaptics.selection()
+        } label: {
+            Group {
+                if wide {
+                    HStack(spacing: 12) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 28)
+                        Text(tab.title)
+                            .font(.body.weight(selected ? .semibold : .regular))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundColor(selected ? rmOnAccent : rmText)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(selected ? rmAccentFill : Color.clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 19, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                        Text(tab.title)
+                            .font(.caption2.weight(selected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .foregroundColor(selected ? rmAccentText : rmTextSub)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(selected ? rmAccentFill.opacity(0.14) : Color.clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -211,12 +345,14 @@ struct MiniPlayerBar: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
+                .frame(maxWidth: RmAdaptive.contentMaxWidth)
 
                 if !isLive && player.duration > 0 {
                     ProgressView(value: min(max(player.position, 0), player.duration), total: player.duration)
                         .progressViewStyle(.linear)
                         .tint(rmAccentText)
                         .accessibilityHidden(true)
+                        .frame(maxWidth: RmAdaptive.contentMaxWidth)
                 }
             }
             .background(.ultraThinMaterial)

@@ -137,7 +137,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { dateIso = date.minusDays(1).toString() }) {
+                RmIconButton(onClick = { dateIso = date.minusDays(1).toString() }) {
                     Icon(Icons.Rounded.ChevronLeft, contentDescription = "Предыдущий день", tint = RmText)
                 }
                 Column(
@@ -147,7 +147,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                     Text(relativeDayLabel(date), color = RmText, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                     Text(dateIso, color = RmTextSub, fontSize = 12.sp)
                 }
-                IconButton(
+                RmIconButton(
                     onClick = { dateIso = date.plusDays(1).toString() },
                     enabled = canGoForward,
                 ) {
@@ -171,6 +171,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
                             .background(RmOrange.copy(alpha = 0.12f))
+                            .rmFocusRing(CircleShape)
                             .clickable(role = Role.Button) { dateIso = today.toString() }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -235,7 +236,7 @@ fun HistoryScreen(container: AppContainer, navController: NavController) {
                     )
                 },
                 trailing = {
-                    IconButton(
+                    RmIconButton(
                         onClick = {
                             scope.launch {
                                 val track = runCatching { container.api.trackById(item.id) }.getOrNull()

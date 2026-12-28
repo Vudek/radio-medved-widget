@@ -89,6 +89,7 @@ fun AuthDialog(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
+    val isTv = LocalRmWindowInfo.current.isTv
     val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf(AuthMode.CODE) }
     var step by remember { mutableStateOf(CodeStep.EMAIL) }
@@ -165,7 +166,7 @@ fun AuthDialog(
                     .fillMaxSize()
                     .background(RmScrim)
                     .imePadding()
-                    .clickable(onClick = onDismiss),
+                    .clickable(enabled = !isTv, onClick = onDismiss),
             ) {
                 Box(
                     modifier = Modifier
@@ -183,6 +184,7 @@ fun AuthDialog(
                             .background(RmBgElev)
                             .border(1.dp, RmBorder, RoundedCornerShape(24.dp))
                             .clickable(
+                                enabled = !isTv,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) {}
@@ -214,7 +216,7 @@ fun AuthDialog(
                                     lineHeight = 18.sp,
                                 )
                             }
-                            IconButton(onClick = onDismiss) {
+                            RmIconButton(onClick = onDismiss) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = RmTextSub)
                             }
                         }
@@ -402,7 +404,7 @@ fun AuthDialog(
                                     PasswordVisualTransformation()
                                 },
                                 trailingIcon = {
-                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    RmIconButton(onClick = { passwordVisible = !passwordVisible }) {
                                         Icon(
                                             imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                             contentDescription = if (passwordVisible) "Скрыть пароль" else "Показать пароль",
@@ -525,7 +527,7 @@ private fun VkLoginScreen(
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onClose) {
+            RmIconButton(onClick = onClose) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад", tint = RmText)
             }
             Text(

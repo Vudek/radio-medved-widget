@@ -6,14 +6,15 @@
 
 <p align="center">
   <b>Виджет-программа и приложение Radio Medved / Zoomer Radio</b><br>
-  для Windows и Linux, Android и iOS: прямой эфир, метаданные и обложки,
-  10-полосный эквалайзер, история, подкасты, поиск, аккаунт и тест треков.
+  для Windows и Linux, Android, iPhone/iPad и macOS: прямой эфир, метаданные и
+  обложки, 10-полосный эквалайзер, история, подкасты, поиск, аккаунт, тест
+  треков и локальная синхронизация между устройствами в одной сети.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2021-orange?logo=rust" alt="Rust 2021"></a>
-  <a href="#сборка-и-релизы"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-blue" alt="Platforms: Windows, Linux, Android, iOS"></a>
+  <a href="#сборка-и-релизы"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20macOS-blue" alt="Platforms: Windows, Linux, Android, iOS, macOS"></a>
   <a href="#ai-assisted"><img src="https://img.shields.io/badge/AI--assisted-yes-purple" alt="AI-assisted"></a>
 </p>
 
@@ -27,21 +28,23 @@
 
 > **О названии.** Репозиторий по-прежнему называется **Radio Medved Widget**, но
 > сегодня это не только компактный desktop-виджет для трея: в проекте также
-> живут полноценные приложения для **Android** и **iOS** с общим брендом,
-> дизайн-системой и набором функций.
+> живут полноценные приложения для **Android**, **iOS/iPadOS** и компактный
+> macOS-виджет с общим брендом, дизайн-системой, набором функций и LAN Sync.
 
 ## Что входит в проект
 
 | Платформа | Что это | Технологии |
 | --- | --- | --- |
 | **Windows / Linux** | Виджет-программа в системном трее: компактное окно 360×432 в стиле Windows 10 Fluent / Flat, встроенный AAC-плеер, эквалайзер и настройки | Rust, `tiny-skia`, `rodio`/`cpal`, `symphonia`, GTK3 / Win32 |
-| **Android** | Полноценное приложение радиостанций: эфир, эквалайзер, подкасты, история, чарт, поиск, аккаунт, тест треков | Kotlin, Jetpack Compose, Material 3, Media3/ExoPlayer |
-| **iOS** | Приложение-компаньон на SwiftUI с тем же набором функций и нативным управлением воспроизведением | SwiftUI, AVFoundation, MediaPlayer, `MTAudioProcessingTap` |
+| **Android** | Приложение радиостанций для телефонов, планшетов и Android TV / Google TV: эфир, эквалайзер, подкасты, история, чарт, поиск, аккаунт, тест треков, медиа-уведомление и плитка быстрых настроек | Kotlin, Jetpack Compose, Material 3, Media3/ExoPlayer |
+| **iOS / iPadOS** | Универсальное приложение-компаньон для iPhone и iPad с тем же набором функций, нативным управлением воспроизведением и адаптивными iPad-раскладками | SwiftUI, AVFoundation, MediaPlayer, `MTAudioProcessingTap` |
+| **macOS** | Компактный виджет-окно в стиле iPhone-версии: тот же набор функций, строка состояния macOS, «Поверх всех окон» и LAN Sync | SwiftUI, AppKit, AVFoundation, MediaPlayer, `MTAudioProcessingTap` |
 
 Общая дизайн-система и доступность — в [`docs/DESIGN.md`](docs/DESIGN.md),
-Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS — в
-[`ios/DESIGN.md`](ios/DESIGN.md). Все скриншоты и превью собраны в
-[`docs/GALLERY.md`](docs/GALLERY.md).
+Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS/iPadOS — в
+[`ios/DESIGN.md`](ios/DESIGN.md), macOS — в [`macos/DESIGN.md`](macos/DESIGN.md),
+протокол локальной синхронизации — в [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md).
+Все скриншоты и превью собраны в [`docs/GALLERY.md`](docs/GALLERY.md).
 
 ## Desktop: виджет-программа для Windows и Linux
 
@@ -84,6 +87,10 @@ Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS — в
 - **Метаданные и обложки**: `https://www.radiomedved.ru/api/now-playing?channel=...`
   раз в 7 секунд; обложка WebP/JPEG/PNG кэшируется до смены трека.
 - **Настройки** сохраняются в JSON: громкость, mute, качество и эквалайзер.
+- **LAN Sync (локальная сеть)**: автоматически находит другие Radio Medved в
+  одной сети (UDP 47820, multicast/broadcast) и в обе стороны синхронизирует
+  станцию, качество, play/pause, громкость, mute и эквалайзер; протокол —
+  [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md).
 
 ### Управление (desktop)
 
@@ -130,9 +137,11 @@ cargo run --locked -- --render-preview docs/images
 ## Android-приложение
 
 Нативный проект в каталоге [`android/`](android/) (Kotlin, Jetpack Compose,
-Material 3, Media3/ExoPlayer): системная светлая/тёмная тема, контрастные
-адаптивные цвета, крупные зоны нажатия, TalkBack-семантика, Figtree в
-заголовках и акцентах, портрет и ландшафт, системный масштаб шрифта.
+Material 3, Media3/ExoPlayer) для **телефонов, планшетов, складных устройств
+и Android TV / Google TV** в одном универсальном APK: системная
+светлая/тёмная тема, контрастные адаптивные цвета, крупные зоны нажатия,
+TalkBack-семантика, Figtree в заголовках и акцентах, портрет и ландшафт,
+системный масштаб шрифта.
 
 - **Прямой эфир**: Radio Medved (320/128 kbps) и Zoomer Radio (320 kbps),
   метаданные и обложки, плей/пауза, громкость, фоновое воспроизведение,
@@ -153,6 +162,23 @@ Material 3, Media3/ExoPlayer): системная светлая/тёмная т
 - **Сезонное и пасхалка**: с 25 декабря по 8 января показывается новогодний
   логотип Medved; в каждом десятом экране загрузки вместо спиннера крутится
   кот. Разделы, донат, гостевой баннер и тест учитывают настройки сайта.
+- **Планшеты и Android TV**: на планшетах — левая `NavigationRail`, контент до
+  1040 dp, 3–4 колонки плиток, крупные карточки и двухколоночный плеер; на
+  Android TV — боковое меню, `LEANBACK_LAUNCHER`, баннер, overscan, фокус с
+  заметной D-pad-рамкой, управление эквалайзером пультом и масштаб шрифта от
+  1.15×. Один APK устанавливается на все форм-факторы.
+- **Системные возможности Android**: медиа-уведомление Media3 с обложкой,
+  метаданными, live-конфигурацией и управлением из шторки/экрана блокировки
+  («медиа-островок»), плитка быстрых настроек **«Радио»** с живым статусом и
+  переключением эфира из трея Android, foreground service `mediaPlayback`,
+  медиасессия для Google Assistant / Google TV.
+- **Локальная сеть (LAN Sync v1)**: автоматическая двусторонняя синхронизация
+  с приложениями Radio Medved в той же сети по [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md) —
+  станция/качество, play/pause/stop, громкость, mute, полосы и пресеты
+  эквалайзера; `MulticastSocket` + `MulticastLock`, `NsdManager`
+  (`_radiomedved._udp`) для Bonjour-совместимости с Apple, троттлинг ползунков
+  и Lamport-конфликты без эхо-петель. В «О проекте» — карточка «Локальная
+  сеть · без шифрования» со списком устройств.
 
 <p align="center">
   <a href="docs/GALLERY.md"><img src="docs/images/android-home.png" width="180" alt="Android: главная (тёмная тема)"></a>
@@ -176,25 +202,44 @@ cd android
 ```
 
 APK появится в `android/app/build/outputs/apk/release/app-release.apk`.
+Проверить, что это универсальная сборка для телефонов, планшетов и Android TV
+(Leanback-лаунчер, баннер, `resizeableActivity`, плитка быстрых настроек,
+MediaSessionService):
+
+```sh
+./scripts/verify-android-apk.sh android/app/build/outputs/apk/release/app-release.apk
+```
+
 Workflow `.github/workflows/android.yml` запускается вручную и на изменения в
-`android/**`, а `.github/workflows/release.yml` прикладывает
-`radio-medved-android.apk` к GitHub Release. Подробности — в
+`android/**`, выполняет `testDebugUnitTest lintDebug assembleRelease` и
+проверяет APK этим скриптом; `.github/workflows/release.yml` прикладывает
+универсальный `radio-medved-android.apk` к GitHub Release. Подробности — в
 [`android/README.md`](android/README.md).
 
-## iOS-приложение
+## iOS / iPadOS-приложение
 
-iOS-версия повторяет Android-приложение на SwiftUI + AVFoundation + MediaPlayer
-и находится в [`ios/`](ios/): тот же прямой эфир, выбор качества, метаданные и
-обложки, фоновая аудиосессия с Now Playing/пультом, 10-полосный эквалайзер
-(`MTAudioProcessingTap`), история, чарт, новинки, подкасты, поиск, треки,
-избранное, комментарии, аккаунт (код на почту, пароль, VK OAuth, профиль,
-аватар, подтверждение почты), тест треков и «О проекте». Интерфейс следует
-Apple Human Interface Guidelines: нативные вкладки, списки, формы и поиск,
-Dynamic Type, светлая/тёмная тема, Increase Contrast, VoiceOver и
-тактильная обратная связь. Дизайн-система — в [`ios/DESIGN.md`](ios/DESIGN.md).
-Добавлены новогодний логотип (25.12–08.01), кот в каждом десятом экране
-загрузки, иконки VK/Telegram и строка связи с разработчиком
-[@vudekosu](https://t.me/vudekosu).
+Универсальное iOS-приложение повторяет Android-приложение на SwiftUI +
+AVFoundation + MediaPlayer и находится в [`ios/`](ios/): тот же прямой эфир,
+выбор качества, метаданные и обложки, фоновая аудиосессия с Now
+Playing/пультом, 10-полосный эквалайзер (`MTAudioProcessingTap`), история,
+чарт, новинки, подкасты, поиск, треки, избранное, комментарии, аккаунт (код
+на почту, пароль, VK OAuth, профиль, аватар, подтверждение почты), тест
+треков и «О проекте». Интерфейс следует Apple Human Interface Guidelines:
+нативные вкладки, списки, формы и поиск, Dynamic Type, светлая/тёмная тема,
+Increase Contrast, VoiceOver и тактильная обратная связь. Дизайн-система — в
+[`ios/DESIGN.md`](ios/DESIGN.md).
+
+- **iPad**: `TARGETED_DEVICE_FAMILY = 1,2`, все ориентации iPad, Split View,
+  Slide Over и Stage Manager; постоянная левая панель вкладок (подписи в
+  широком окне, рейка в портрете/Split View), двухколоночная главная,
+  многоколоночные сетки, двухпанельные плеер и эквалайзер.
+- **LAN Sync v1**: автоматическая синхронизация по
+  [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md) — Bonjour `_radiomedved._udp`
+  (`NetService` + `NWBrowser` + unicast `NWConnection`/`NWListener`) и
+  multicast/broadcast UDP 47820; карточка «Локальная сеть» в «О проекте».
+- **Сезонное и пасхалка**: новогодний логотип (25.12–08.01), кот в каждом
+  десятом экране загрузки, иконки VK/Telegram и строка связи с разработчиком
+  [@vudekosu](https://t.me/vudekosu).
 
 <p align="center">
   <a href="docs/GALLERY.md"><img src="docs/images/ios-home-dark.png" width="170" alt="iOS: главная, тёмная тема (макет)"></a>
@@ -203,9 +248,16 @@ Dynamic Type, светлая/тёмная тема, Increase Contrast, VoiceOver
   &nbsp;&nbsp;
   <a href="docs/GALLERY.md"><img src="docs/images/ios-equalizer.png" width="170" alt="iOS: эквалайзер (макет)"></a>
 </p>
-<p align="center"><sub>Дизайн-макеты по текущей вёрстке SwiftUI; честная пометка и все экраны — в <a href="docs/GALLERY.md">галерее</a>.</sub></p>
+<p align="center">
+  <a href="docs/GALLERY.md"><img src="docs/images/ipad-home-dark.png" width="220" alt="iPad: главная, тёмная тема (макет)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/ipad-player.png" width="220" alt="iPad: плеер (макет)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/ipad-equalizer.png" width="220" alt="iPad: эквалайзер (макет)"></a>
+</p>
+<p align="center"><sub>Дизайн-макеты iPhone и iPad по текущей вёрстке SwiftUI; честная пометка и все экраны — в <a href="docs/GALLERY.md">галерее</a>.</sub></p>
 
-### Сборка iOS
+### Сборка iOS / iPadOS
 
 Требуются macOS, Xcode и XcodeGen; в CI используется `macos-latest`.
 Собирается неподписанный IPA:
@@ -223,33 +275,116 @@ cp -R build/DerivedData/Build/Products/Release-iphoneos/RadioMedved.app Payload/
 mkdir -p ../dist && zip -qr ../dist/radio-medved-ios.ipa Payload
 ```
 
-Workflow `.github/workflows/ios.yml` (**iOS IPA**) собирает
-`radio-medved-ios.ipa` по `workflow_dispatch`, на изменения в `ios/**` и в PR,
-а `.github/workflows/release.yml` прикладывает его к GitHub Release. Для
+Workflow `.github/workflows/ios.yml` (**iOS / iPadOS IPA**) собирает
+универсальный `radio-medved-ios.ipa` (iPhone + iPad) по `workflow_dispatch`, на
+изменения в `ios/**` и в PR, проверяет `UIDeviceFamily` и iPad-ориентации, а
+`.github/workflows/release.yml` прикладывает его к GitHub Release. Для
 установки неподписанный IPA нужно переподписать (AltStore / SideStore /
 Sideloadly / TrollStore) или собрать в Xcode со своей командой разработчика.
 Подробности — в [`ios/README.md`](ios/README.md).
+
+## macOS-приложение (виджет)
+
+Нативное macOS-приложение (SwiftUI + AppKit, macOS 13+) находится в
+[`macos/`](macos/) и повторяет визуальный язык iPhone-версии в формате
+компактного **виджета-окна**: скрытый заголовок, размер по умолчанию 404×700 pt
+(минимум 360×560 pt), перетаскивание за фон, старт в правом верхнем углу,
+режим «Поверх всех окон» и `MenuBarExtra` в строке состояния. Сохранены все
+основные разделы: эфир и качество, плеер с громкостью/mute, 10-полосный
+эквалайзер, история, чарт, новинки, подкасты, поиск, трек, избранное,
+профиль/вход (код, пароль, VK), тест треков и «О проекте». Дизайн-система — в
+[`macos/DESIGN.md`](macos/DESIGN.md).
+
+- **LAN Sync v1**: Bonjour `_radiomedved._udp` (`NWListener`/`NWBrowser` +
+  unicast) и multicast/broadcast UDP 47820; карточка «Локальная сеть» на
+  главной и в «О проекте», список устройств в строке состояния.
+- **Системные разрешения**: `NSLocalNetworkUsageDescription` и
+  `NSBonjourServices`; App Sandbox для unsigned-сборки отключён (см.
+  [`macos/README.md`](macos/README.md)).
+
+<p align="center">
+  <a href="docs/GALLERY.md"><img src="docs/images/macos-home-dark.png" width="220" alt="macOS: виджет, тёмная тема (макет)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/macos-home-light.png" width="220" alt="macOS: виджет, светлая тема (макет)"></a>
+  &nbsp;&nbsp;
+  <a href="docs/GALLERY.md"><img src="docs/images/macos-equalizer.png" width="220" alt="macOS: эквалайзер (макет)"></a>
+</p>
+<p align="center"><sub>Дизайн-макеты macOS-виджета (1000×1030); честная пометка и все экраны — в <a href="docs/GALLERY.md">галерее</a>.</sub></p>
+
+### Сборка macOS
+
+Нужны macOS 13+, Xcode 15+ и XcodeGen:
+
+```sh
+cd macos
+xcodegen generate
+xcodebuild test -project RadioMedvedMac.xcodeproj -scheme RadioMedvedMac \
+  -destination 'platform=macOS' -derivedDataPath build/DerivedData
+xcodebuild -project RadioMedvedMac.xcodeproj -scheme RadioMedvedMac \
+  -configuration Release -sdk macosx -derivedDataPath build/DerivedData \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+  DEVELOPMENT_TEAM="" build
+cd ..
+mkdir -p dist
+ditto -c -k --sequesterRsrc --keepParent \
+  macos/build/DerivedData/Build/Products/Release/RadioMedved.app \
+  dist/radio-medved-macos.zip
+```
+
+Workflow `.github/workflows/macos.yml` (**macOS Widget**) запускается вручную,
+на изменения в `macos/**` и в PR, прогоняет XCTest протокола LAN Sync, собирает
+unsigned `RadioMedved.app` и выкладывает artifact `radio-medved-macos`
+(`radio-medved-macos.zip`). `.github/workflows/release.yml` прикладывает архив к
+GitHub Release. Подробности — в [`macos/README.md`](macos/README.md).
+
+## Локальная синхронизация (LAN Sync)
+
+Все приложения Radio Medved (desktop Windows/Linux, Android, iOS/iPadOS,
+macOS) автоматически находят друг друга в одной локальной сети и в обе
+стороны синхронизируют состояние эфира: станцию и качество, play/pause/stop,
+громкость, mute, а также 10-полосный эквалайзер (полосы, предусилитель, пресет,
+включение). Ползунки громкости и эквалайзера обновляются на устройствах
+синхронно; изменения воспроизведения не перезапускают уже играющий поток и не
+создают эхо-петель. Если на устройстве играет подкаст или превью трека, оно
+отправляет `playback: null` и не меняет чужое воспроизведение, но продолжает
+синхронизировать громкость/эквалайзер.
+
+- **Транспорт**: UDP 47820 — multicast `239.255.77.77` + broadcast
+  `255.255.255.255`; для Apple-платформ дополнительно Bonjour
+  `_radiomedved._udp` (TXT `v=1`, `id`, `name`, `platform`) с unicast
+  `NWConnection`/`NWListener`; на Android — `MulticastLock` и `NsdManager`.
+- **Протокол**: компактный JSON, Lamport `rev` + детерминированный tie-break по
+  `deviceId`, heartbeat 2 с, троттлинг ~40 мс, таймаут peer 6 с и `bye` при
+  выходе. Полное описание и тест-требования — в
+  [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md).
+- **Приватность**: только локальная сеть, без облака; шифрования и
+  авторизации в v1 нет — протокол рассчитан на доверенную домашнюю сеть.
+  Устройства видны в карточке «Локальная сеть» (Android — «О проекте», iOS — «О
+  проекте», macOS — главная/«О проекте»/меню строки состояния; desktop
+  синхронизируется автоматически).
 
 ## Галерея
 
 Полная галерея всех приложений — [`docs/GALLERY.md`](docs/GALLERY.md):
 7 desktop-превью, 12 реальных скриншотов Android (тёмная и светлая тема,
 плеер, эквалайзер, история, подкасты, поиск, трек, профиль, вход, «О проекте»),
-дизайн-макеты iOS и праздничные материалы.
+дизайн-макеты iPhone (5), iPad (5) и macOS-виджета (5), а также праздничные
+материалы.
 
-| Desktop (Windows/Linux) | Android | iOS (макет) |
-|:---:|:---:|:---:|
-| <a href="docs/images/desktop-main.png"><img src="docs/images/desktop-main.png" width="200" alt="Desktop-виджет"></a> | <a href="docs/images/android-home.png"><img src="docs/images/android-home.png" width="150" alt="Android: главная"></a> | <a href="docs/images/ios-home-dark.png"><img src="docs/images/ios-home-dark.png" width="150" alt="iOS: главная (макет)"></a> |
+| Desktop (Windows/Linux) | Android | iOS / iPadOS (макет) | macOS (макет) |
+|:---:|:---:|:---:|:---:|
+| <a href="docs/images/desktop-main.png"><img src="docs/images/desktop-main.png" width="160" alt="Desktop-виджет"></a> | <a href="docs/images/android-home.png"><img src="docs/images/android-home.png" width="130" alt="Android: главная"></a> | <a href="docs/images/ios-home-dark.png"><img src="docs/images/ios-home-dark.png" width="130" alt="iOS: главная (макет)"></a> | <a href="docs/images/macos-home-dark.png"><img src="docs/images/macos-home-dark.png" width="150" alt="macOS-виджет: главная (макет)"></a> |
 
 ## Сезонное оформление и обратная связь
 
 - **Новогодний логотип** показывается с 25 декабря по 8 января включительно
-  (московское время) в Android, iOS и desktop-виджете (в desktop — в квадрате
-  обложки, если обложки трека нет). Исходник —
+  (московское время) в Android, iOS/iPadOS, macOS и desktop-виджете (в desktop —
+  в квадрате обложки, если обложки трека нет). Исходник —
   [`docs/images/newyear-logo.png`](docs/images/newyear-logo.png).
-- **Пасхалка:** в каждом десятом экране загрузки Android и iOS вместо спиннера
-  крутится кот ([`docs/images/loading-cat.png`](docs/images/loading-cat.png));
-  на iOS при включённом Reduce Motion он остаётся неподвижным.
+- **Пасхалка:** в каждом десятом экране загрузки Android, iOS/iPadOS и macOS
+  вместо спиннера крутится кот
+  ([`docs/images/loading-cat.png`](docs/images/loading-cat.png)); на iOS и macOS
+  при включённом Reduce Motion он остаётся неподвижным.
 - **Связь с разработчиком:** в разделе «О проекте» обоих мобильных приложений
   есть строка «Связь с разработчиком» с переходом в Telegram
   [@vudekosu](https://t.me/vudekosu). Контакты VK и Telegram отмечены
@@ -275,8 +410,12 @@ Sideloadly / TrollStore) или собрать в Xcode со своей кома
   зависит только от системных DLL Windows;
 - `radio-medved-widget-linux-x86_64` — Linux x86_64, динамически линкуется с
   GTK3, AppIndicator и звуковым стеком дистрибутива;
-- `radio-medved-android.apk` — Android 8.0+ (API 26+);
-- `radio-medved-ios.ipa` — iOS 16+, неподписанная сборка;
+- `radio-medved-android.apk` — Android 8.0+ (API 26+), универсальный APK для
+  телефонов, планшетов и Android TV / Google TV;
+- `radio-medved-ios.ipa` — iOS 16+, универсальная сборка iPhone + iPad,
+  неподписанная;
+- `radio-medved-macos.zip` — macOS 13+, компактный виджет-стиль
+  (`RadioMedved.app`), неподписанная сборка;
 - `SHA256SUMS` — контрольные суммы SHA-256.
 
 Каталог `dist/` не коммитится в Git (см. `.gitignore`). Инструкция по
@@ -284,19 +423,26 @@ Sideloadly / TrollStore) или собрать в Xcode со своей кома
 
 ### GitHub Actions
 
-- `.github/workflows/android.yml` — **Android APK** (`testDebugUnitTest` и
-  `assembleRelease`), artifact `radio-medved-android`;
-- `.github/workflows/ios.yml` — **iOS IPA** (XcodeGen + `xcodebuild` на
-  `macos-latest`), artifact `radio-medved-ios`;
+- `.github/workflows/desktop.yml` — **Desktop Widget** (`cargo fmt --check`,
+  `cargo test --locked`, `cargo clippy -D warnings`, Windows cross-check);
+- `.github/workflows/android.yml` — **Android APK** (`testDebugUnitTest`,
+  `lintDebug`, `assembleRelease` и проверка phone/tablet/TV-манифеста),
+  artifact `radio-medved-android`;
+- `.github/workflows/ios.yml` — **iOS / iPadOS IPA** (XcodeGen + `xcodebuild`
+  на `macos-latest`, проверка iPhone+iPad), artifact `radio-medved-ios`;
+- `.github/workflows/macos.yml` — **macOS Widget** (XCTest протокола LAN Sync +
+  unsigned `.app` → `radio-medved-macos.zip` на `macos-latest`), artifact
+  `radio-medved-macos`;
 - `.github/workflows/release.yml` — запускается при пуше тега `v*`, собирает
-  Linux, Windows, Android и iOS, считает `SHA256SUMS` и создаёт GitHub Release.
+  Linux, Windows, Android, iOS/iPadOS и macOS, считает `SHA256SUMS` и создаёт
+  GitHub Release.
 
 Быстрый выпуск новой версии:
 
 ```sh
-git tag -a v0.3.0 -m "Radio Medved Widget v0.3.0"
+git tag -a v0.4.0 -m "Radio Medved Widget v0.4.0"
 git push origin main
-git push origin v0.3.0
+git push origin v0.4.0
 ```
 
 ### Сборка desktop из исходников
@@ -383,6 +529,7 @@ src/
   main.rs             CLI и точка входа
   model.rs            станции, качества, состояние UI/трея, конфиг
   equalizer.rs        10-полосный эквалайзер: настройки, пресеты, биквады
+  lan_sync.rs         LAN Sync v1: UDP multicast/broadcast, Lamport, peers
   controller.rs       станции/качество, плей/пауза, громкость/mute, эквалайзер
   audio.rs            ADTS-парсер, AAC-декодер, очередь PCM, эквалайзер, rodio
   metadata.rs         now-playing API и обложки
@@ -399,19 +546,25 @@ assets/
   app.rc              Windows-ресурсы иконок
 docs/
   GALLERY.md          галерея скриншотов и превью всех приложений
-  DESIGN.md           обзор дизайн-системы desktop / Android / iOS
-  images/             логотипы, скриншоты Android, desktop-превью, макеты iOS
-android/              нативное Android-приложение (Kotlin, Compose, Media3)
+  DESIGN.md           обзор дизайн-системы desktop / Android / iOS / macOS
+  LAN_SYNC.md         протокол локальной синхронизации LAN Sync v1
+  images/             логотипы, скриншоты Android, превью desktop, макеты iOS/iPad/macOS
+android/              нативное Android-приложение (Kotlin, Compose, Media3) для телефонов, планшетов и Android TV
   app/src/main/java/ru/radiomedved/app/
     data/             API сайта, cookie-сессия, настройки, авторизация
     audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor)
-    playback/         MediaSessionService, ExoPlayer, уведомление и метаданные
-    ui/               Compose-экраны, тема, сезонный логотип и компоненты
+    playback/         MediaSessionService, ExoPlayer, уведомление, плитка и метаданные
+    sync/             LAN Sync v1: протокол, Lamport, MulticastSocket/NSD
+    ui/               Compose-экраны, тема, адаптивные phone/tablet/TV раскладки
   DESIGN.md           дизайн-система и аудит Android
-ios/                  нативное iOS-приложение (SwiftUI, AVFoundation, MediaPlayer)
-  project.yml         проект XcodeGen
-  RadioMedved/        исходники, ресурсы, Info.plist, ассеты
-  DESIGN.md           дизайн-система и аудит iOS
+ios/                  универсальное iPhone/iPad-приложение (SwiftUI, AVFoundation, MediaPlayer)
+  project.yml         проект XcodeGen (TARGETED_DEVICE_FAMILY = 1,2)
+  RadioMedved/        исходники, LanSync.swift, ресурсы, Info.plist, ассеты
+  DESIGN.md           дизайн-система, iPad-адаптация и аудит iOS
+macos/                компактный macOS-виджет в стиле iPhone (SwiftUI/AppKit, macOS 13+)
+  project.yml         проект XcodeGen: приложение + XCTest протокола LAN Sync
+  RadioMedvedMac/     исходники, LanSync.swift/Protocol.swift, ресурсы, Info.plist
+  DESIGN.md           дизайн-система macOS-виджета
 ```
 
 ## Ограничения
@@ -429,12 +582,23 @@ ios/                  нативное iOS-приложение (SwiftUI, AVFoun
   по `Tab`; доступность обеспечивается контрастом, хит-зонами, горячими
   клавишами и медиа-кнопками ОС. Визуальная приёмка на Windows/Linux остаётся
   ручной.
-- iOS IPA в CI не подписан: для установки его нужно переподписать своим Apple
-  ID или собрать в Xcode с командой разработчика. Изображения iOS в галерее —
-  дизайн-макеты до съёмки на реальном устройстве/симуляторе.
+- iOS/iPadOS IPA и macOS-архив в CI не подписаны: для установки IPA нужно
+  переподписать своим Apple ID или собрать в Xcode с командой разработчика;
+  macOS `.app` при первом запуске может потребовать подтверждение Gatekeeper.
+  Изображения iOS, iPad и macOS в галерее — честно помеченные дизайн-макеты до
+  сборки/съёмки на реальных устройствах; полная компиляция SwiftUI/AppKit,
+  VoiceOver, Split View/Stage Manager и macOS-приёмка выполняются в GitHub
+  Actions/на устройстве.
 - Android-приложение проверено сборкой, `lintDebug`, JVM-тестами и снято на
-  эмуляторе Android 15 (Pixel 6); TalkBack и системные жесты стоит проверить
-  на реальном устройстве.
+  эмуляторе Android 15 (Pixel 6); TalkBack, планшетные раскладки и Android TV
+  (пульт, Leanback-лаунчер, плитка быстрых настроек) стоит дополнительно
+  проверить на реальных устройствах.
+- LAN Sync v1 работает только в локальной сети, без шифрования и авторизации;
+  на iOS/macOS нужен доступ к локальной сети (`NSLocalNetworkUsageDescription`,
+  Bonjour `_radiomedved._udp`), на Android — `CHANGE_WIFI_MULTICAST_STATE`.
+  Сети с изоляцией клиентов/VPN могут блокировать multicast/Bonjour. Ручной
+  smoke-тест синхронизации между двумя реальными устройствами остаётся
+  обязательной проверкой после установки.
 
 ## AI-assisted
 
