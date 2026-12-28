@@ -15,6 +15,7 @@ use crate::equalizer::{
 use crate::model::{
     is_new_year_event, AppState, EqDrag, UiHit, STATIONS, VOLUME_MAX, WINDOW_H, WINDOW_W,
 };
+use crate::updater::UpdateStatus;
 
 // ---------------------------------------------------------------------------
 // Layout
@@ -115,6 +116,15 @@ const EQ_PREAMP_TRACK_RIGHT: f32 = 302.0;
 const EQ_PREAMP_TRACK_Y: f32 = 415.0;
 const EQ_PREAMP_LABEL_Y: f32 = 407.0;
 const EQ_PREAMP_HIT: (f32, f32, f32, f32) = (120.0, 398.0, 224.0, 34.0);
+
+const UPDATE_BANNER_Y: f32 = 384.0;
+const UPDATE_BANNER_H: f32 = 48.0;
+const UPDATE_BANNER_HIT: (f32, f32, f32, f32) =
+    (0.0, UPDATE_BANNER_Y, WINDOW_W as f32, UPDATE_BANNER_H);
+const UPDATE_ACTION_HIT: (f32, f32, f32, f32) = (230.0, 393.0, 84.0, 30.0);
+const UPDATE_DISMISS_HIT: (f32, f32, f32, f32) = (320.0, 393.0, 28.0, 30.0);
+const UPDATE_BANNER_TEXT_Y: f32 = 391.0;
+const UPDATE_BANNER_LINE_STEP: f32 = 14.0;
 
 // ---------------------------------------------------------------------------
 // Design tokens (flat, WCAG 2.1 checked on #1C1C1C)
@@ -570,6 +580,17 @@ pub fn eq_preamp_from_x(window_x: f32) -> f32 {
 }
 
 pub fn hit_at(window_x: f32, window_y: f32, state: &AppState) -> Option<UiHit> {
+    if state.update.banner_visible() {
+        if state.update.action_label().is_some() && in_rect(window_x, window_y, UPDATE_ACTION_HIT) {
+            return Some(UiHit::UpdateAction);
+        }
+        if in_rect(window_x, window_y, UPDATE_DISMISS_HIT) {
+            return Some(UiHit::UpdateDismiss);
+        }
+        if in_rect(window_x, window_y, UPDATE_BANNER_HIT) {
+            return Some(UiHit::UpdateBanner);
+        }
+    }
     if state.quality_menu_open {
         if let Some(index) = quality_option_at(window_x, window_y, state) {
             return Some(UiHit::QualityOption(index));
@@ -807,6 +828,7 @@ impl Renderer {
         if state.quality_menu_open {
             self.draw_quality_menu(&mut pixmap, state);
         }
+        self.draw_update_banner(&mut pixmap, state);
         Ok(pixmap)
     }
 
@@ -1501,6 +1523,130 @@ impl Renderer {
         );
     }
 
+    fn draw_update_banner(&self, pixmap: &mut Pixmap, state: &AppState) {
+        if !state.update.banner_visible() {
+            return;
+        }
+        let Some(text) = state.update.status.banner_text() else {
+            return;
+        };
+        let accent = match &state.update.status {
+            UpdateStatus::Available(_)
+            | UpdateStatus::Downloading { .. }
+            | UpdateStatus::ReadyToRestart { .. } => ACCENT,
+            UpdateStatus::Error(_) => AMBER,
+            UpdateStatus::Idle | UpdateStatus::Checking | UpdateStatus::UpToDate { .. } => {
+                CONTROL_LINE
+            }
+        };
+        fill_rect(
+            pixmap,
+            1.0,
+            UPDATE_BANNER_Y,
+            WINDOW_W as f32 - 2.0,
+            UPDATE_BANNER_H - 1.0,
+            HOVER_BG,
+        );
+        fill_rect(
+            pixmap,
+            1.0,
+            UPDATE_BANNER_Y,
+            WINDOW_W as f32 - 2.0,
+            2.0,
+            accent,
+        );
+
+        let action = state.update.action_label();
+        let text_right = if action.is_some() {
+            UPDATE_ACTION_HIT.0 - 8.0
+        } else {
+            UPDATE_DISMISS_HIT.0 - 8.0
+        };
+        let max_w = (text_right - MARGIN).max(40.0);
+        let text_color = if matches!(state.update.status, UpdateStatus::Error(_)) {
+            AMBER
+        } else {
+            TEXT
+        };
+        let lines = wrap_text(&self.fonts.regular, 11.0, &text, max_w, 2);
+        for (index, line) in lines.iter().enumerate() {
+            draw_text(
+                pixmap,
+                &self.fonts.regular,
+                11.0,
+                MARGIN,
+                UPDATE_BANNER_TEXT_Y + index as f32 * UPDATE_BANNER_LINE_STEP,
+                line,
+                text_color,
+            );
+        }
+
+        if let Some(fraction) = state.update.status.progress_fraction() {
+            let bar_x = MARGIN;
+            let bar_w = WINDOW_W as f32 - MARGIN * 2.0;
+            let bar_y = UPDATE_BANNER_Y + UPDATE_BANNER_H - 8.0;
+            fill_rect(pixmap, bar_x, bar_y, bar_w, 3.0, TRACK);
+            let filled = bar_w * fraction.clamp(0.0, 1.0);
+            if filled > 0.0 {
+                fill_rect(pixmap, bar_x, bar_y, filled, 3.0, ACCENT);
+            }
+        }
+
+        if let Some(label) = action {
+            let hovered = state.hover == Some(UiHit::UpdateAction);
+            fill_rect(
+                pixmap,
+                UPDATE_ACTION_HIT.0,
+                UPDATE_ACTION_HIT.1,
+                UPDATE_ACTION_HIT.2,
+                UPDATE_ACTION_HIT.3,
+                if hovered { AMBER } else { ACCENT },
+            );
+            draw_text_center(
+                pixmap,
+                &self.fonts.semibold,
+                11.5,
+                UPDATE_ACTION_HIT.0 + UPDATE_ACTION_HIT.2 / 2.0,
+                UPDATE_ACTION_HIT.1 + 7.0,
+                label,
+                ON_ACCENT,
+            );
+        }
+
+        let dismiss_hover = state.hover == Some(UiHit::UpdateDismiss);
+        if dismiss_hover {
+            fill_rect(
+                pixmap,
+                UPDATE_DISMISS_HIT.0,
+                UPDATE_DISMISS_HIT.1,
+                UPDATE_DISMISS_HIT.2,
+                UPDATE_DISMISS_HIT.3,
+                DIVIDER,
+            );
+        }
+        let cx = UPDATE_DISMISS_HIT.0 + UPDATE_DISMISS_HIT.2 / 2.0;
+        let cy = UPDATE_DISMISS_HIT.1 + UPDATE_DISMISS_HIT.3 / 2.0;
+        let dismiss_color = if dismiss_hover { TEXT } else { TEXT_SUB };
+        stroke_line(
+            pixmap,
+            cx - 3.5,
+            cy - 3.5,
+            cx + 3.5,
+            cy + 3.5,
+            dismiss_color,
+            1.4,
+        );
+        stroke_line(
+            pixmap,
+            cx + 3.5,
+            cy - 3.5,
+            cx - 3.5,
+            cy + 3.5,
+            dismiss_color,
+            1.4,
+        );
+    }
+
     fn draw_quality_menu(&self, pixmap: &mut Pixmap, state: &AppState) {
         let qualities = state.active_qualities();
         if qualities.is_empty() {
@@ -1646,6 +1792,59 @@ mod tests {
             Some(1)
         );
         assert_eq!(hit_at(20.0, 360.0, &st), Some(UiHit::DismissMenu));
+    }
+
+    #[test]
+    fn update_banner_controls_are_hit_testable_and_block_underlying_ui() {
+        let mut st = state("320");
+        assert!(!st.update.banner_visible());
+        st.update.status = UpdateStatus::Available(crate::updater::UpdateInfo {
+            version: "0.5.1".to_string(),
+            html_url: String::new(),
+            asset_name: "radio-medved-widget-linux-x86_64".to_string(),
+            asset_url: String::new(),
+            sha256: "a".repeat(64),
+        });
+        assert_eq!(hit_at(250.0, 405.0, &st), Some(UiHit::UpdateAction));
+        assert_eq!(hit_at(332.0, 405.0, &st), Some(UiHit::UpdateDismiss));
+        assert_eq!(hit_at(100.0, 405.0, &st), Some(UiHit::UpdateBanner));
+        st.equalizer_open = true;
+        assert_eq!(hit_at(200.0, 415.0, &st), Some(UiHit::UpdateBanner));
+        st.update.dismissed = true;
+        assert_eq!(hit_at(200.0, 415.0, &st), Some(UiHit::EqPreamp));
+
+        st.update.dismissed = false;
+        st.update.status = UpdateStatus::Downloading {
+            version: "0.5.1".to_string(),
+            downloaded: 50,
+            total: Some(100),
+        };
+        assert_eq!(hit_at(250.0, 405.0, &st), Some(UiHit::UpdateBanner));
+        assert_eq!(hit_at(332.0, 405.0, &st), Some(UiHit::UpdateDismiss));
+    }
+
+    #[test]
+    fn update_banner_renders_opaque_status_and_progress() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut st = state("320");
+        st.update.status = UpdateStatus::Downloading {
+            version: "0.5.1".to_string(),
+            downloaded: 50,
+            total: Some(100),
+        };
+        let frame = renderer.render(&st).unwrap();
+        assert!(
+            frame.as_chunks::<4>().0.iter().all(|px| px[3] == 255),
+            "update banner must stay opaque"
+        );
+        let pixel = |x: f32, y: f32| {
+            let idx = ((y as usize) * WINDOW_W as usize + x as usize) * 4;
+            [frame[idx], frame[idx + 1], frame[idx + 2]]
+        };
+        assert_eq!(pixel(100.0, UPDATE_BANNER_Y + 1.0), ACCENT[..3]);
+        let bar_y = UPDATE_BANNER_Y + UPDATE_BANNER_H - 7.0;
+        assert_eq!(pixel(100.0, bar_y), ACCENT[..3]);
+        assert_eq!(pixel(300.0, bar_y), TRACK[..3]);
     }
 
     #[test]

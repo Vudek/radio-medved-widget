@@ -400,6 +400,7 @@ struct PlayerView: View {
 
 struct AboutView: View {
     @EnvironmentObject private var model: AppModel
+    @StateObject private var updater = AppUpdater()
     @State private var copiedEmail = false
 
     var body: some View {
@@ -500,6 +501,9 @@ struct AboutView: View {
                 RmGroupHeader(title: "Синхронизация")
                 LanSyncCard()
 
+                RmGroupHeader(title: "Обновления")
+                updateCard
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Radio Medved для macOS · версия \(AppInfo.version)")
                         .rmTypography(.footnote, weight: .semibold)
@@ -517,6 +521,185 @@ struct AboutView: View {
             .padding(.bottom, 20)
         }
         .scrollIndicators(.hidden)
+    }
+
+    private var updateCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(rmFieldFill)
+                    )
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Radio Medved для macOS")
+                        .rmTypography(.body, weight: .semibold)
+                        .foregroundColor(rmText)
+                    Text("Текущая версия \(AppInfo.version)")
+                        .rmTypography(.footnote)
+                        .foregroundColor(rmTextSub)
+                }
+                Spacer(minLength: 0)
+            }
+            updateStatusView
+            updateActions
+            Text("Приложение скачает ZIP с GitHub, проверит контрольную сумму SHA-256, закроется, заменит RadioMedved.app и запустится заново. Данные и настройки сохранятся. Телеметрия не используется.")
+                .rmTypography(.caption)
+                .foregroundColor(rmTextSub)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .rmCard(padding: 14, cornerRadius: 16)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch updater.state {
+        case .idle:
+            EmptyView()
+        case .checking:
+            updateBusyRow("Проверяем обновления на GitHub…")
+        case .upToDate:
+            updateStatusRow(
+                icon: "checkmark.circle.fill",
+                tint: rmGreen,
+                text: "Установлена последняя версия."
+            )
+        case .available(let version, _):
+            updateStatusRow(
+                icon: "arrow.down.circle.fill",
+                tint: rmAccentText,
+                text: "Доступна версия v\(version)."
+            )
+        case .downloading(let progress):
+            updateProgressView(progress)
+        case .verifying:
+            updateBusyRow("Проверяем SHA-256 и распаковываем архив…")
+        case .installing:
+            updateBusyRow("Заменяем RadioMedved.app и перезапускаем…")
+        case .error(let message, _):
+            ErrorBannerView(message: message)
+        }
+    }
+
+    @ViewBuilder
+    private var updateActions: some View {
+        switch updater.state {
+        case .idle, .upToDate:
+            PrimaryPillButton(title: "Проверить обновления", icon: "arrow.triangle.2.circlepath") {
+                updater.checkForUpdates()
+                RmHaptics.selection()
+            }
+        case .checking:
+            PrimaryPillButton(
+                title: "Проверить обновления",
+                isLoading: true,
+                loadingTitle: "Проверяем…"
+            ) {}
+        case .available(_, let releaseURL):
+            VStack(spacing: 8) {
+                PrimaryPillButton(title: "Скачать и установить", icon: "arrow.down.circle.fill") {
+                    updater.downloadAndInstall()
+                    RmHaptics.impact(.light)
+                }
+                SecondaryPillButton(title: "Открыть релиз", icon: "safari.fill") {
+                    openExternalURL(releaseURL.absoluteString)
+                    RmHaptics.selection()
+                }
+            }
+        case .downloading:
+            PrimaryPillButton(
+                title: "Скачать и установить",
+                isLoading: true,
+                loadingTitle: "Скачиваем…"
+            ) {}
+        case .verifying:
+            PrimaryPillButton(
+                title: "Проверка SHA-256",
+                isLoading: true,
+                loadingTitle: "Проверяем SHA-256…"
+            ) {}
+        case .installing:
+            PrimaryPillButton(
+                title: "Установка",
+                isLoading: true,
+                loadingTitle: "Устанавливаем…"
+            ) {}
+        case .error(_, let releaseURL):
+            VStack(spacing: 8) {
+                PrimaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+                    updater.retry()
+                    RmHaptics.selection()
+                }
+                if let releaseURL = releaseURL {
+                    SecondaryPillButton(title: "Открыть релиз", icon: "safari.fill") {
+                        openExternalURL(releaseURL.absoluteString)
+                        RmHaptics.selection()
+                    }
+                }
+            }
+        }
+    }
+
+    private func updateBusyRow(_ text: String) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            ProgressView()
+                .progressViewStyle(CircularProgressViewStyle(tint: rmAccentText))
+                .scaleEffect(0.75)
+                .accessibilityHidden(true)
+            Text(text)
+                .rmTypography(.subheadline, weight: .medium)
+                .foregroundColor(rmText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
+    }
+
+    private func updateStatusRow(icon: String, tint: Color, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(tint)
+                .accessibilityHidden(true)
+            Text(text)
+                .rmTypography(.subheadline, weight: .medium)
+                .foregroundColor(rmText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text)
+    }
+
+    private func updateProgressView(_ progress: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: rmAccentText))
+                    .scaleEffect(0.75)
+                    .accessibilityHidden(true)
+                Text(UpdateSupport.downloadStatus(progress))
+                    .rmTypography(.subheadline, weight: .medium)
+                    .foregroundColor(rmText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            if let progress = progress, progress.isFinite {
+                ProgressView(value: min(max(progress, 0), 1), total: 1)
+                    .progressViewStyle(.linear)
+                    .tint(rmAccentText)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(UpdateSupport.downloadStatus(progress))
     }
 
     private var emailRow: some View {

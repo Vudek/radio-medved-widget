@@ -206,6 +206,7 @@ impl Tray {
             let zoomer = wide("Zoomer Radio");
             let stop = wide("Остановить эфир");
             let site = wide("Открыть radiomedved.ru");
+            let update = wide(&state.update_label);
             let exit = wide("Выход");
             let medved_flags = MF_STRING | if selected == Some(0) { MF_CHECKED } else { 0 };
             let zoomer_flags = MF_STRING | if selected == Some(1) { MF_CHECKED } else { 0 };
@@ -253,6 +254,8 @@ impl Tray {
             AppendMenuW(menu, stop_flags, 104, stop.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, 106, site.as_ptr());
+            let update_flags = MF_STRING | if state.update_enabled { 0 } else { MF_GRAYED };
+            AppendMenuW(menu, update_flags, 107, update.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, 105, exit.as_ptr());
 
@@ -278,6 +281,11 @@ impl Tray {
                 104 => Some(TrayAction::Stop),
                 105 => Some(TrayAction::Exit),
                 106 => Some(TrayAction::OpenWebsite),
+                107 => Some(if state.update_install {
+                    TrayAction::InstallUpdate
+                } else {
+                    TrayAction::CheckUpdates
+                }),
                 value if (200..300).contains(&value) => state
                     .qualities
                     .get(value - 200)
@@ -420,6 +428,16 @@ impl App {
                 }
             }
             TrayAction::OpenWebsite => self.controller.open_website(),
+            TrayAction::CheckUpdates => {
+                self.show_window();
+                self.controller.handle_update_menu_action();
+                self.request_redraw();
+            }
+            TrayAction::InstallUpdate => {
+                self.show_window();
+                self.controller.install_update();
+                self.request_redraw();
+            }
             TrayAction::Exit => {
                 self.controller.shutdown();
                 self.tray = None;
@@ -558,6 +576,15 @@ impl App {
                 self.controller.close_menus();
                 self.request_redraw();
             }
+            Some(UiHit::UpdateAction) => {
+                self.controller.activate_update_banner_action();
+                self.request_redraw();
+            }
+            Some(UiHit::UpdateDismiss) => {
+                self.controller.dismiss_update_banner();
+                self.request_redraw();
+            }
+            Some(UiHit::UpdateBanner) => {}
             Some(UiHit::PrevStation) => {
                 self.controller.step_station(-1);
                 self.request_redraw();
@@ -757,6 +784,20 @@ impl ApplicationHandler for App {
             self.request_redraw();
         }
         self.drain_events();
+        if self.exiting {
+            event_loop.exit();
+            return;
+        }
+        if self.controller.take_exit_request() {
+            self.controller.shutdown();
+            self.tray = None;
+            self.exiting = true;
+            event_loop.exit();
+            return;
+        }
+        if self.controller.take_update_reveal_request() {
+            self.show_window();
+        }
         if self.controller.lan_tick() {
             self.request_redraw();
         }

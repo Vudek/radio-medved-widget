@@ -12,25 +12,29 @@
 Сборка запускается тегом `v*` workflow-файлом
 [`.github/workflows/release.yml`](.github/workflows/release.yml). Он собирает
 все платформы, считает `SHA256SUMS` и создаёт GitHub Release с
-вложениями. Готовые файлы в Git не коммитятся — каталог `dist/` добавлен в
-`.gitignore`.
+вложениями. Эти же файлы и `SHA256SUMS` использует встроенная проверка
+обновлений приложений (см. [`docs/UPDATES.md`](docs/UPDATES.md)). Готовые
+файлы в Git не коммитятся — каталог `dist/` добавлен в `.gitignore`.
 
 ## Как это устроено
 
-При пуше тега вида `v0.4.1` запускаются шесть заданий:
+При пуше тега вида `v0.5.1` запускаются шесть заданий:
 
 | Job | Runner | Что делает | Артефакт |
 | --- | --- | --- | --- |
 | `build-linux` | `ubuntu-latest` | `cargo build --release --locked` с GTK3/AppIndicator/ALSA | `radio-medved-widget-linux-x86_64` |
 | `build-windows` | `ubuntu-latest` | Кросс-сборка `x86_64-pc-windows-gnu` + `windres` | `radio-medved-widget-windows-x86_64.exe` |
-| `build-android` | `ubuntu-latest` | JDK 17, Android SDK 35, `testDebugUnitTest lintDebug assembleRelease`, проверка phone/tablet/Android TV-манифеста и LAN-разрешения скриптом `scripts/verify-android-apk.sh` | `radio-medved-android.apk` (универсальный для телефонов, планшетов и Android TV) |
-| `build-ios` | `macos-latest` | XcodeGen + `xcodebuild` под `iphoneos` без подписи, проверка `UIDeviceFamily` и iPad-ориентаций | `radio-medved-ios.ipa` (iPhone + iPad, unsigned) |
-| `build-macos` | `macos-latest` | XcodeGen + `xcodebuild test` (LAN Sync протокол) + Release-сборка `.app` без подписи + `ditto`-архив | `radio-medved-macos.zip` (macOS-виджет, unsigned) |
+| `build-android` | `ubuntu-latest` | JDK 17, Android SDK 35, обязательное декодирование постоянного release-keystore из секретов, `testDebugUnitTest lintDebug assembleRelease`, проверка phone/tablet/Android TV-манифеста, LAN-разрешения и `REQUEST_INSTALL_PACKAGES` скриптом `scripts/verify-android-apk.sh` | `radio-medved-android.apk` (универсальный для телефонов, планшетов и Android TV, подписан постоянным release-ключом) |
+| `build-ios` | `macos-latest` | XcodeGen + `xcodebuild test` на доступном iPhone-симуляторе + `xcodebuild` под `iphoneos` без подписи, проверка `UIDeviceFamily` и iPad-ориентаций | `radio-medved-ios.ipa` (iPhone + iPad, unsigned) |
+| `build-macos` | `macos-latest` | XcodeGen + `xcodebuild test` (LAN Sync и помощники обновлений) + Release-сборка `.app` без подписи + `ditto`-архив | `radio-medved-macos.zip` (macOS-виджет, unsigned) |
 | `publish` | `ubuntu-latest` | Скачивает артефакты, считает `SHA256SUMS`, создаёт GitHub Release | 5 файлов + `SHA256SUMS` |
 
 Права workflow: у всех job'ов только `contents: read`, а `contents: write`
-выдаётся лишь заданию `publish` для создания релиза. Дополнительные секреты
-для стандартной сборки не нужны.
+выдаётся лишь заданию `publish` для создания релиза. Для сборки релизного APK
+нужны секреты Android-подписи (`ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) —
+см. раздел 7; без них job `build-android` останавливается с ошибкой, чтобы не
+выпустить APK, подписанный случайным debug-ключом.
 
 Отдельные workflow нужны для быстрой проверки без создания релиза:
 
@@ -38,17 +42,19 @@
   `cargo fmt --check`, `cargo test --locked`, `cargo clippy -D warnings` и
   Windows cross-check `cargo check --target x86_64-pc-windows-gnu`;
 - **Actions → Android APK → Run workflow** — `.github/workflows/android.yml`,
-  запускает `testDebugUnitTest lintDebug assembleRelease`, проверяет
-  Leanback-лаунчер, баннер, `resizeableActivity`, плитку быстрых настроек и
-  MediaSessionService скриптом `scripts/verify-android-apk.sh` и выкладывает
-  artifact `radio-medved-android`;
+  запускает `testDebugUnitTest lintDebug assembleRelease` (с постоянной
+  подписью, если секреты заданы, иначе с debug-подписью), проверяет
+  Leanback-лаунчер, баннер, `resizeableActivity`, плитку быстрых настроек,
+  MediaSessionService и `REQUEST_INSTALL_PACKAGES` скриптом
+  `scripts/verify-android-apk.sh` и выкладывает artifact
+  `radio-medved-android`;
 - **Actions → iOS / iPadOS IPA → Run workflow** — `.github/workflows/ios.yml`,
   собирает unsigned IPA (iPhone + iPad) и выкладывает artifact
   `radio-medved-ios`;
 - **Actions → macOS Widget → Run workflow** — `.github/workflows/macos.yml`,
-  прогоняет XCTest протокола LAN Sync, собирает unsigned macOS-виджет
-  `RadioMedved.app` и выкладывает `radio-medved-macos.zip` (artifact
-  `radio-medved-macos`).
+  прогоняет XCTest LAN Sync и `UpdateSupportTests`, собирает unsigned
+  macOS-виджет `RadioMedved.app` и выкладывает `radio-medved-macos.zip`
+  (artifact `radio-medved-macos`).
 
 > **Важно:** обычный push в `main` не запускает `release.yml` и не собирает
 > Linux/Windows. Android, iOS и macOS workflow запускаются на push в `main`
@@ -58,15 +64,17 @@
 
 ## 1. Подготовка версии
 
-Перед релизом обновите версию во всех местах (пример для `0.4.1`, build 4):
+Перед релизом обновите версию во всех местах (пример для `0.5.1`, build 6):
 
 | Файл | Что менять |
 | --- | --- |
-| `Cargo.toml` | `version = "0.4.1"` |
-| `Cargo.lock` | версия корневого пакета `radio-medved-widget` (`0.4.1`) |
-| `android/app/build.gradle.kts` | `versionName = "0.4.1"`, `versionCode = 4` (увеличивать на 1) |
-| `ios/project.yml` | `MARKETING_VERSION: "0.4.1"`, `CURRENT_PROJECT_VERSION: "4"` (увеличивать на 1) |
-| `macos/project.yml` | `MARKETING_VERSION: "0.4.1"`, `CURRENT_PROJECT_VERSION: "4"` (увеличивать на 1) |
+| `Cargo.toml` | `version = "0.5.1"` |
+| `Cargo.lock` | версия корневого пакета `radio-medved-widget` (`0.5.1`) |
+| `android/app/build.gradle.kts` | `versionName = "0.5.1"`, `versionCode = 6` (увеличивать на 1) |
+| `ios/project.yml` | `MARKETING_VERSION: "0.5.1"`, `CURRENT_PROJECT_VERSION: "6"` (увеличивать на 1) |
+| `ios/RadioMedved/Models.swift` | fallback `AppInfo.version` — `"0.5.1"` |
+| `macos/project.yml` | `MARKETING_VERSION: "0.5.1"`, `CURRENT_PROJECT_VERSION: "6"` (увеличивать на 1) |
+| `macos/RadioMedvedMac/Models.swift` | fallback `AppInfo.version` — `"0.5.1"` |
 
 `Cargo.lock` удобно обновить автоматически после правки `Cargo.toml`:
 
@@ -94,6 +102,7 @@ cargo fmt -- --check
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo check --locked --target x86_64-pc-windows-gnu
+cargo run --locked -- --check-update   # необязательно: проверка GitHub Releases
 ```
 
 При необходимости можно проверить превью окна:
@@ -114,8 +123,10 @@ cd ..
 Скрипт проверяет через `aapt2`, что release APK действительно универсальный:
 есть `LEANBACK_LAUNCHER`, необязательные leanback/touchscreen-фичи, ТВ-баннер,
 `resizeableActivity`, разрешение `CHANGE_WIFI_MULTICAST_STATE` для LAN Sync,
-сервис плитки быстрых настроек «Радио» и `MediaSessionService` для
-медиа-уведомления / «медиа-островка».
+разрешение `REQUEST_INSTALL_PACKAGES` для встроенного обновления, сервис
+плитки быстрых настроек «Радио» и `MediaSessionService` для
+медиа-уведомления / «медиа-островка». JVM-тесты включают `UpdatePolicyTest`
+(версии, SHA-256, asset'ы обновлений и тексты ошибок).
 
 ### iOS / iPadOS
 
@@ -124,6 +135,11 @@ cd ..
 ```sh
 cd ios
 xcodegen generate
+xcodebuild test \
+  -project RadioMedved.xcodeproj \
+  -scheme RadioMedved \
+  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  -derivedDataPath build/DerivedData
 xcodebuild \
   -project RadioMedved.xcodeproj \
   -scheme RadioMedved \
@@ -137,10 +153,13 @@ xcodebuild \
   build
 ```
 
-Если macOS под рукой нет, проверьте iOS/iPadOS через GitHub Actions до создания
-тега: **Actions → iOS / iPadOS IPA → Run workflow** (ветка `main`). Дождитесь
+`xcodebuild test` запускает `RadioMedvedTests`, включая `UpdateCheckerTests`
+(разбор/сравнение версий, URL релиза и тексты ошибок). Если macOS под рукой
+нет, проверьте iOS/iPadOS через GitHub Actions до создания тега:
+**Actions → iOS / iPadOS IPA → Run workflow** (ветка `main`). Дождитесь
 зелёного статуса. Это самый надёжный способ поймать ошибки Swift/Xcode до
-релиза.
+релиза; системные окна установки и проверку обновлений всё равно стоит
+принять на устройстве/симуляторе.
 
 ### macOS-виджет
 
@@ -173,8 +192,10 @@ ditto -c -k --sequesterRsrc --keepParent \
   dist/radio-medved-macos.zip
 ```
 
-Если macOS под рукой нет, проверьте через GitHub Actions до создания тега:
-**Actions → macOS Widget → Run workflow** (ветка `main`).
+`xcodebuild test` в `macos/` запускает XCTest протокола LAN Sync и
+`UpdateSupportTests` (semver, `SHA256SUMS`, URL, распаковка/Info.plist,
+ограничения путей). Если macOS под рукой нет, проверьте через GitHub Actions
+до создания тега: **Actions → macOS Widget → Run workflow** (ветка `main`).
 
 ## 3. Коммит и push основной ветки
 
@@ -183,16 +204,16 @@ ditto -c -k --sequesterRsrc --keepParent \
 ```sh
 git add Cargo.toml Cargo.lock android/app/build.gradle.kts ios/project.yml macos/project.yml
 git add -A   # если в релиз входят и другие изменения
-git commit -m "Prepare release v0.4.1"
+git commit -m "Prepare release v0.5.1"
 git push origin main
 ```
 
 После push в `main`:
 
 - если менялись файлы в `ios/**` (включая `ios/project.yml`), автоматически
-  стартует workflow **iOS / iPadOS IPA**;
+  стартует workflow **iOS / iPadOS IPA** (XCTest и сборка приложения);
 - если менялись файлы в `macos/**` (включая `macos/project.yml`), стартует
-  **macOS Widget** (тесты LAN Sync + сборка `.app`);
+  **macOS Widget** (тесты LAN Sync и помощников обновлений + сборка `.app`);
 - если менялись файлы в `android/**` (включая `build.gradle.kts`), стартует
   **Android APK**;
 - дождитесь успешного завершения этих проверок во вкладке **Actions**.
@@ -206,8 +227,8 @@ git push origin main
 Тег должен указывать на тот же коммит, который уже лежит в `main`:
 
 ```sh
-git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
-git push origin v0.4.1
+git tag -a v0.5.1 -m "Radio Medved Widget v0.5.1"
+git push origin v0.5.1
 ```
 
 Пуш запускает workflow **Release**. Откройте вкладку **Actions → Release** и
@@ -218,7 +239,7 @@ gh run list --workflow Release --limit 5
 gh run watch
 ```
 
-После успешного `publish` во вкладке **Releases** появится релиз `v0.4.1` с
+После успешного `publish` во вкладке **Releases** появится релиз `v0.5.1` с
 вложениями:
 
 - `radio-medved-widget-linux-x86_64`
@@ -233,14 +254,17 @@ gh run watch
 Через GitHub CLI:
 
 ```sh
-gh release view v0.4.1
-gh release download v0.4.1 --dir dist-release
+gh release view v0.5.1
+gh release download v0.5.1 --dir dist-release
 (cd dist-release && sha256sum -c SHA256SUMS)
 ```
 
-Или вручную: **Releases → v0.4.1 → Assets**, скачать файлы и сверить
+Или вручную: **Releases → v0.5.1 → Assets**, скачать файлы и сверить
 контрольные суммы. Артефакты каждой платформы также лежат в соответствующем
-job'е workflow **Release** (раздел Artifacts).
+job'е workflow **Release** (раздел Artifacts). Встроенные обновления
+приложений используют тот же релиз `releases/latest`, asset своей платформы и
+`SHA256SUMS`; если в релизе нет нужного asset'а или файла контрольных сумм,
+обновление корректно отклонит его и предложит страницу релиза.
 
 Что учитывать при установке:
 
@@ -249,9 +273,12 @@ job'е workflow **Release** (раздел Artifacts).
 - **Windows** — portable `.exe` без установщика и без подписи, SmartScreen
   может предупредить при первом запуске;
 - **Android** — один универсальный APK ставится на телефоны, планшеты и
-  Android TV / Google TV. Он подписан debug-ключом, если в CI не настроена
-  release-подпись (см. ниже). Для обычной установки и тестирования этого
-  достаточно; для публикации в магазинах нужна своя подпись;
+  Android TV / Google TV. Релизный workflow требует постоянную release-подпись
+  из секретов (см. раздел 7); debug-подпись остаётся только у обычного
+  CI/PR-workflow без секретов. APK ≤ 0.5.0 подписаны несохранившимся
+  эфемерным ключом, поэтому для перехода на v0.5.1 один раз удалите старую
+  версию и установите APK вручную; начиная с v0.5.1 обновления поверх
+  сохраняют данные;
 - **iOS / iPadOS** — IPA не подписан. Для установки переподпишите его через
   AltStore / SideStore / Sideloadly / TrollStore или соберите в Xcode со своей
   командой разработчика;
@@ -272,10 +299,10 @@ job'е workflow **Release** (раздел Artifacts).
 
    ```sh
    # сначала исправьте код и запушьте main
-   git tag -d v0.4.1
-   git push origin :refs/tags/v0.4.1
-   git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
-   git push origin v0.4.1
+   git tag -d v0.5.1
+   git push origin :refs/tags/v0.5.1
+   git tag -a v0.5.1 -m "Radio Medved Widget v0.5.1"
+   git push origin v0.5.1
    ```
 
 2. Если все сборки прошли, а упал только `publish` — можно перезапустить
@@ -284,33 +311,67 @@ job'е workflow **Release** (раздел Artifacts).
 ### Релиз уже создан, но его нужно переиздать с тем же тегом
 
 ```sh
-gh release delete v0.4.1 --yes
-git tag -d v0.4.1
-git push origin :refs/tags/v0.4.1
-git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
-git push origin v0.4.1
+gh release delete v0.5.1 --yes
+git tag -d v0.5.1
+git push origin :refs/tags/v0.5.1
+git tag -a v0.5.1 -m "Radio Medved Widget v0.5.1"
+git push origin v0.5.1
 ```
 
-## 7. Release-подпись Android в CI (необязательно)
+## 7. Release-подпись Android в CI (обязательно для обновлений)
 
-Сейчас `android/app/build.gradle.kts` ищет переменные окружения
+`android/app/build.gradle.kts` читает переменные окружения
 `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD`. Если они заданы, release APK подписывается вашим
-ключом; если нет — debug-ключом. GitHub Actions не передаёт секреты в
-переменные окружения автоматически, поэтому для подписи в CI нужно:
+`ANDROID_KEY_PASSWORD`. Для релизного workflow (`.github/workflows/release.yml`)
+нужны четыре секрета GitHub Actions:
 
-1. Положить base64 от keystore в секрет репозитория (например,
-   `ANDROID_KEYSTORE_BASE64`) и добавить секреты с паролями/алиасом.
-2. В шагах сборки Android (в `release.yml` и `android.yml`) декодировать
-   keystore во временный файл и передать переменные через `env:`.
+| Секрет | Значение |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | base64 от вашего `.jks` keystore без переводов строк |
+| `ANDROID_KEYSTORE_PASSWORD` | пароль хранилища |
+| `ANDROID_KEY_ALIAS` | алиас ключа (например, `radiomedved`) |
+| `ANDROID_KEY_PASSWORD` | пароль ключа |
 
-Без этой настройки релизный APK всё равно собирается и устанавливается — он
-просто подписан debug-ключом.
+Почему это обязательно: без постоянного ключа GitHub runner генерирует новый
+debug-ключ для каждой сборки, поэтому новый APK нельзя установить поверх
+старого. Создайте keystore один раз и сохраните его в надёжном месте (файлы
+`*.jks`, `*.keystore`, `key.properties` уже в `.gitignore`):
+
+```sh
+keytool -genkeypair -v -keystore radio-medved-release.jks \
+  -alias radiomedved -keyalg RSA -keysize 2048 -validity 10000
+
+base64 < radio-medved-release.jks | tr -d '\n' | \
+  gh secret set ANDROID_KEYSTORE_BASE64 --repo Vudek/radio-medved-widget
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo Vudek/radio-medved-widget
+gh secret set ANDROID_KEY_ALIAS --repo Vudek/radio-medved-widget
+gh secret set ANDROID_KEY_PASSWORD --repo Vudek/radio-medved-widget
+```
+
+`android.yml` (обычный CI) использует те же секреты, если они заданы, а без них
+собирает APK с debug-подписью; `release.yml` без секретов падает с понятной
+ошибкой. Перед пушем тега проверьте, что все четыре секрета видны репозиторию:
+
+```sh
+gh secret list --repo Vudek/radio-medved-widget
+```
+
+Пароли и base64-строку никуда не выводите и не коммитьте; локальные файлы
+`*.jks`, `*.keystore`, `key.properties` уже в `.gitignore`.
+
+> **Важно для v0.5.1:** APK версий ≤ 0.5.0 подписывались случайным debug-ключом
+> GitHub runner, который не сохранился. Поэтому для перехода на v0.5.1 нужно
+> один раз вручную удалить старую версию Android-приложения и установить APK
+> v0.5.1 с постоянной подписью. Начиная с v0.5.1 встроенное обновление и
+> установка поверх работают без удаления, потому что все следующие APK
+> подписываются тем же ключом.
 
 ## Шпаргалка для следующего релиза
 
 ```sh
-# 1. Поднять версии в Cargo.toml, Cargo.lock, android/app/build.gradle.kts, ios/project.yml, macos/project.yml
+# 1. Поднять версии в Cargo.toml, Cargo.lock, android/app/build.gradle.kts,
+#    ios/project.yml + ios/RadioMedved/Models.swift,
+#    macos/project.yml + macos/RadioMedvedMac/Models.swift
 cargo check
 
 # 2. Проверки desktop
@@ -319,18 +380,21 @@ cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo check --locked --target x86_64-pc-windows-gnu
 
+#    Убедиться, что секреты Android-подписи заданы:
+gh secret list --repo Vudek/radio-medved-widget
+
 # 3. Коммит и push
 git add -A
-git commit -m "Prepare release v0.4.1"
+git commit -m "Prepare release v0.5.1"
 git push origin main
 
 # 4. Дождаться зелёных Android APK / iOS / iPadOS IPA / macOS Widget
 #    (или запустить вручную), затем поставить тег и запустить релиз:
-git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
-git push origin v0.4.1
+git tag -a v0.5.1 -m "Radio Medved Widget v0.5.1"
+git push origin v0.5.1
 
 # 5. Проверить релиз
-gh release view v0.4.1
+gh release view v0.5.1
 ```
 
 ## Требования к окружению CI
@@ -343,6 +407,10 @@ gh release view v0.4.1
   устанавливаются в workflow автоматически.
 - **iOS / iPadOS:** `macos-latest`, Xcode и XcodeGen — устанавливаются в
   workflow автоматически.
+- **Android-подпись:** четыре секрета GitHub Actions
+  (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) — обязательны для
+  `release.yml`, опциональны для `android.yml`.
 - **macOS:** `macos-latest`, Xcode и XcodeGen — устанавливаются в workflow
-  автоматически; XCTest протокола LAN Sync и сборка `.app` выполняются до
-  архивации.
+  автоматически; XCTest LAN Sync и помощников обновлений и сборка `.app`
+  выполняются до архивации.

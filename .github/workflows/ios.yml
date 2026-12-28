@@ -31,6 +31,20 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
+      - name: Run unit tests
+        working-directory: ios
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')
+          if [ -z "$SIMULATOR_ID" ]; then
+            echo "No available iPhone simulator found" >&2
+            exit 1
+          fi
+          xcodebuild test \
+            -project RadioMedved.xcodeproj \
+            -scheme RadioMedved \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath build/DerivedData
+
       - name: Build unsigned app
         working-directory: ios
         run: |

@@ -42,7 +42,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt -- --check
 
-      - name: Run Rust tests (render, config, DSP, LAN Sync)
+      - name: Run Rust tests (render, config, DSP, LAN Sync, updater)
         run: cargo test --locked
 
       - name: Run clippy

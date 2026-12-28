@@ -43,6 +43,22 @@ Material 3 и принципам доступности (адаптация Appl
   реакции (Люблю / Нравится / Норм / Надоел / Не знаю), история оценок.
 - **О проекте**: тексты, контакты, донат-ссылка из `/api/settings`, иконки
   VK/Telegram и строка «Связь с разработчиком» — [@vudekosu](https://t.me/vudekosu).
+- **Обновление из приложения (GitHub Releases)**: в карточке «Обновление
+  приложения» на экране «О проекте» показывается текущая версия, по кнопке
+  «Проверить обновления» запрашивается `releases/latest` репозитория
+  `Vudek/radio-medved-widget` (только GitHub API и загрузка asset'ов, без
+  телеметрии и Google Play Services), сравниваются версии без отката, затем
+  скачиваются `SHA256SUMS` и `radio-medved-android.apk` в `cacheDir/updates/`.
+  Перед установкой проверяются SHA-256, `packageName`, `versionCode` и
+  совпадение сертификата подписи с установленным приложением; APK передаётся
+  в `PackageManager`/`PackageInstaller` (`MODE_FULL_INSTALL`) с системным
+  подтверждением Android и перезапуском приложения. Если разрешение «Установка
+  неизвестных приложений» выключено, открываются системные настройки; при
+  ошибке или несовпадении подписи доступна кнопка «Открыть страницу релиза».
+  APK `v0.5.0` подписан эфемерным debug-ключом CI, который нельзя
+  восстановить, поэтому при переходе на `v0.5.1` нужно один раз удалить
+  старую версию и установить APK вручную; начиная с `v0.5.1` постоянный
+  release-ключ обеспечивает обновление поверх с сохранением данных.
 - **Сезонное и пасхалка**: с 25 декабря по 8 января (МСК) показывается
   новогодний логотип Medved; в каждом 10-м экране загрузки вместо спиннера
   крутится кот. Время и логика покрыты JVM-тестами.
@@ -186,6 +202,12 @@ app/src/main/java/ru/radiomedved/app/
     CastOptionsProvider.kt OptionsProvider для Cast SDK (CC1AD845)
     CastModels.kt          CastUiState, CastOutput, pure CastPolicy-правила
     CastOutputManager.kt   CastContext/MediaRouter/SessionManager/RemoteMediaClient
+  update/
+    UpdateModels.kt        AppVersion, модели релиза/состояния, UpdateController
+    UpdatePolicy.kt        версии, SHA256SUMS/чексуммы, выбор asset'ов, тексты
+    ApkVerifier.kt         packageName/versionCode/подпись APK vs установленное
+    UpdateInstallReceiver.kt manifest receiver PackageInstaller (exported=false)
+    UpdateManager.kt       GitHub API/OkHttp, загрузка, проверка, PackageInstaller
   playback/
     PlaybackService.kt     MediaSessionService, ExoPlayer, метаданные, reconnect,
                            медиа-уведомление
@@ -216,7 +238,8 @@ app/src/main/java/ru/radiomedved/app/
     ProfileScreen.kt       профиль, безопасность, оценки, комментарии
     TestScreen.kt          тест треков
     EqualizerScreen.kt     эквалайзер в стиле сайта
-    MiscScreens.kt         полноэкранный плеер, «О проекте»
+    MiscScreens.kt         полноэкранный плеер, «О проекте», карточка обновления
+    UpdateSection.kt       UI обновлений: проверка, прогресс, установка, ошибки
     AuthUi.kt              модальный вход и VK WebView
     App.kt                 навигация, нижняя панель, мини-плеер
   src/test/java/.../
@@ -230,6 +253,8 @@ app/src/main/java/ru/radiomedved/app/
                                     directed broadcast, loopback direct unicast
     cast/CastPolicyTest.kt          Cast-лейблы/обложки/решения блокировки и
                                     восстановления после отключения
+    update/UpdatePolicyTest.kt      версии/суффиксы, SHA-256, SHA256SUMS, asset'ы,
+                                    статусы релиза, названия и тексты ошибок
     audio/SystemAudioOutputsTest.kt типы/подписи/сортировка системных выводов
     ui/UiFormattingTest.kt          склонения, форматирование, сезон, пасхалка
 ```
@@ -256,12 +281,34 @@ APK:
 Google TV. Скрипт `scripts/verify-android-apk.sh` проверяет через `aapt2`, что в
 APK есть Leanback-launcher, баннер, необязательные touchscreen/leanback-фичи,
 `resizeableActivity`, разрешение `CHANGE_WIFI_MULTICAST_STATE` для LAN Sync,
-плитка быстрых настроек и MediaSessionService.
+разрешение `REQUEST_INSTALL_PACKAGES` для встроенного обновления, плитка
+быстрых настроек и MediaSessionService.
 
-Release подписывается ключом, если заданы переменные окружения
+### Подпись release-сборки
+
+Release подписывается постоянным ключом, если заданы переменные окружения
 `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`; иначе используется debug-ключ (APK пригоден для
-установки и тестирования).
+локальной установки и тестирования, но не для обновлений поверх релизов).
+
+Для GitHub Actions добавьте Repository secrets:
+
+- `ANDROID_KEYSTORE_BASE64` — содержимое release-keystore в base64 без
+  переносов строк (`base64 -w0 release.keystore` в Linux или
+  `base64 -i release.keystore` в macOS);
+- `ANDROID_KEYSTORE_PASSWORD` — пароль хранилища;
+- `ANDROID_KEY_ALIAS` — alias ключа;
+- `ANDROID_KEY_PASSWORD` — пароль ключа.
+
+`.github/workflows/release.yml` при пуше тега `v*` декодирует keystore в
+`$RUNNER_TEMP/android-release.keystore`, передаёт переменные в Gradle и
+**падает с понятной ошибкой**, если `ANDROID_KEYSTORE_BASE64` или остальные
+секреты не заданы: релизный APK нельзя собирать с эфемерным debug-ключом.
+`.github/workflows/android.yml` использует те же секреты, если они настроены,
+а без них собирает debug-подписанный APK, поэтому форки и PR продолжают
+работать. Значения секретов не выводятся в логи; декодированный keystore
+удаляется после сборки. Храните release-ключ и пароли: смена ключа делает
+обновление поверх невозможным (потребуется переустановка приложения).
 
 ### GitHub Actions
 
@@ -270,11 +317,12 @@ Release подписывается ключом, если заданы пере�
   `docs/LAN_SYNC.md` или `scripts/verify-android-apk.sh`; запускает
   `testDebugUnitTest lintDebug assembleRelease`, проверяет APK скриптом
   `scripts/verify-android-apk.sh` и кладёт универсальный
-  `radio-medved-android.apk` в artifacts.
+  `radio-medved-android.apk` в artifacts. При наличии секретов подписи
+  собирает APK постоянным release-ключом, иначе — debug-ключом.
 - `.github/workflows/release.yml` — при пуше тега `v*` дополнительно собирает
   Android APK (с теми же тестами, lint и проверкой TV/планшетного манифеста)
-  и прикладывает его к релизу вместе с Windows/Linux/iOS сборками и
-  `SHA256SUMS`.
+  постоянным release-ключом и прикладывает его к релизу вместе с
+  Windows/Linux/iOS сборками и `SHA256SUMS`.
 
 ## Скриншоты
 
@@ -304,6 +352,18 @@ Release подписывается ключом, если заданы пере�
   на доверенную домашнюю сеть; все устройства должны быть обновлены до v2
   (пакеты v1 игнорируются), при этом старые v2-пакеты без `addresses`/
   `listenPort` продолжают работать.
+- Встроенное обновление не устанавливает APK молча — Android показывает
+  системное подтверждение `PackageInstaller`; для установки нужно разрешение
+  «Установка неизвестных приложений» (карточка открывает системные настройки).
+  Логика версий, чексумм, asset'ов, текстов и проверок покрыта JVM-тестами,
+  сборка/lint/манифест проверяются в CI, но реальное окно подтверждения,
+  перезапуск и настройки на Android TV требуют ручной проверки на устройстве.
+  APK `v0.5.0` подписан эфемерным debug-ключом CI (восстановить его нельзя),
+  поэтому для перехода на `v0.5.1` один раз удалите старую версию и
+  установите APK вручную; начиная с `v0.5.1` постоянный release-ключ позволяет
+  обновляться поверх с сохранением данных. При несовпадении подписи установка
+  не запускается, показывается понятная ошибка с предложением удалить старую
+  версию и установить APK вручную со страницы релиза.
 - Chromecast и Bluetooth-вывод не проверялись на реальных устройствах/приёмнике
   в этом окружении: JVM-тесты покрывают чистые правила `CastPolicy` и
   `SystemAudioOutputs`, сборка/lint/манифест проверяются в CI. Для ручного

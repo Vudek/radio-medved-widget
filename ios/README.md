@@ -74,6 +74,17 @@ Guidelines с сохранением бренда Radio Medved (оранжевы
 - **Функции сайта**: история эфира по дням/часам, чарт, новинки, подкасты с
   выпусками, поиск треков, страница трека (превью, ссылки на музыкальные
   сервисы, избранное, комментарии и лайки), «О проекте», донат и контакты.
+- **Проверка обновлений (iOS/iPadOS)**: в «О проекте» карточка
+  **«Обновления»** с текущей версией (`AppInfo.version`) и кнопкой
+  «Проверить обновления». Запрос идёт только к публичному GitHub API
+  (`Vudek/radio-medved-widget`, последний релиз) с `User-Agent:
+  RadioMedvedIOS/<версия>` и `Accept: application/vnd.github+json`, без
+  cookies/учётных данных и телеметрии. При наличии новой версии показывается
+  «Доступна версия vX» и кнопка «Открыть релиз», которая открывает страницу
+  релиза в Safari; при ошибке — понятное сообщение, «Повторить» и ссылка на
+  страницу релизов. iOS не позволяет приложению самостоятельно установить
+  IPA (кнопки скачивания/установки нет): обновляйте приложение через
+  App Store/TestFlight или переустановите подписанный IPA.
 - **Аккаунт**: вход по коду на почту и паролю, VK OAuth через WKWebView с
   переносом cookie, профиль (ник, био, аватар через PhotosPicker), смена
   пароля, подтверждение почты, избранное, мои оценки и комментарии. Сессия
@@ -170,12 +181,14 @@ ios/
     TestView.swift            тест треков
     EqualizerView.swift       эквалайзер
     MiscViews.swift           плеер, AirPlay/Bluetooth-карточка, «О проекте»
+    UpdateChecker.swift       проверка обновлений: версии, GitHub API, статусы
     Info.plist                фоновая аудиосессия, CarPlay-сцена, шрифты, iPad
     RadioMedved.entitlements  CarPlay audio entitlement (com.apple.developer.carplay-audio)
     Resources/                Figtree.ttf / Figtree-Italic.ttf
     Assets.xcassets           иконка, логотипы, NewYearLogo, LoadingCat, VK/Telegram
   RadioMedvedTests/
     LanSyncHelpersTests.swift unit-тесты чистых helper'ов LAN Sync (IPv4, порт, peer store, v2-совместимость)
+    UpdateCheckerTests.swift  unit-тесты разбора/сравнения версий, URL и статусов обновлений
   DESIGN.md                   дизайн-система, токены и аудит по Apple HIG
   README.md
 ```
@@ -261,6 +274,12 @@ Xcode их стоит заменить настоящими скриншотам
   из CI не имеет CarPlay-доступа, пока не переподписан с этим entitlement.
   Проверка CarPlay возможна только на macOS/устройстве в автомобиле или
   CarPlay-симуляторе, не в Linux.
+- Проверка обновлений в iOS — только **проверка**: приложение не может
+  самостоятельно скачать и установить IPA или заменить себя (ограничение
+  iOS/iPadOS). Кнопка «Открыть релиз» открывает страницу релиза на GitHub в
+  Safari; установка выполняется через App Store/TestFlight или переустановкой
+  подписанного IPA. Запрос идёт только к `api.github.com` без cookies и
+  телеметрии.
 - AirPlay/Bluetooth — системный маршрут iOS/iPadOS через `AVRoutePickerView`;
   приложение не управляет самим соединением и не может принудительно выбрать
   Bluetooth-профиль. Chromecast на iOS/iPadOS намеренно не поддерживается

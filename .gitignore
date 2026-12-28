@@ -16,3 +16,8 @@ xcuserdata/
 *.apk
 *.aab
 *.ipa
+
+# Signing material (never commit)
+*.jks
+*.keystore
+key.properties

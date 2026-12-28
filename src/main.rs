@@ -13,6 +13,7 @@ mod metadata;
 mod model;
 mod platform;
 mod ui;
+mod updater;
 
 pub const APP_USER_AGENT: &str = concat!("RadioMedvedWidget/", env!("CARGO_PKG_VERSION"));
 
@@ -29,6 +30,7 @@ fn print_help() {
          radio-medved-widget --audio-test   проверить открытие системного аудиовыхода\n  \
          radio-medved-widget --play-test [medved|zoomer] [секунды]\n  \
          radio-medved-widget --render-preview <каталог>  сохранить PNG-превью\n  \
+         radio-medved-widget --check-update  проверить обновление на GitHub\n  \
          radio-medved-widget --version\n  \
          radio-medved-widget --help\n\n\
          Управление: квадратные кнопки Play/Pause, Prev, Next, Mute и ползунок\n\
@@ -37,7 +39,10 @@ fn print_help() {
          эквалайзер, пресеты, предусилитель, включение и сброс; крестик/Esc —\n\
          скрыть в трей (Esc также закрывает меню и вкладку эквалайзера).\n\
          Иконка в трее: ЛКМ (Windows) — показать/скрыть, ПКМ — меню\n\
-         (включая качество), ЛКМ (Linux AppIndicator) — меню трея.\n\n\
+         (включая качество и «Проверить обновления»), ЛКМ (Linux\n\
+         AppIndicator) — меню трея. Обновление скачивается с GitHub,\n\
+         проверяется по SHA-256, заменяет исполняемый файл и перезапускает\n\
+         виджет.\n\n\
          LAN-синхронизация: находит другие Radio Medved в локальной сети\n\
          (UDP 47820, multicast/broadcast + обмен адресами и прямым unicast\n\
          в обход VPN-интерфейсов, без шифрования), синхронизирует станцию,\n\
@@ -129,6 +134,25 @@ fn main() {
         }
         Some("--version") | Some("-V") => {
             println!("radio-medved-widget {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("--check-update") => {
+            match updater::check_latest(env!("CARGO_PKG_VERSION"), APP_USER_AGENT) {
+                Ok(Some(info)) => println!(
+                    "check-update: доступно обновление {} ({}) {}",
+                    updater::version_label(&info.version),
+                    info.asset_name,
+                    info.html_url
+                ),
+                Ok(None) => println!(
+                    "check-update: установлена последняя версия {}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                Err(err) => {
+                    eprintln!("check-update: {err}");
+                    std::process::exit(1);
+                }
+            }
             return;
         }
         Some("--play-test") => {

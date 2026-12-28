@@ -68,8 +68,36 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Decode persistent Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          CLEAN_KEYSTORE="$(printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]')"
+          if [[ -z "$CLEAN_KEYSTORE" ]]; then
+            echo "::error::Release signing secret ANDROID_KEYSTORE_BASE64 is missing. Refusing to publish an APK signed with an ephemeral debug key."
+            echo "Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (see android/README.md)." >&2
+            exit 1
+          fi
+          if [[ -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::Release signing secrets are incomplete. Set ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD as well as ANDROID_KEYSTORE_BASE64 (see android/README.md)." >&2
+            exit 1
+          fi
+          printf '%s' "$CLEAN_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/android-release.keystore"
+          if [[ ! -s "$RUNNER_TEMP/android-release.keystore" ]]; then
+            echo "::error::Decoded Android keystore is empty. Check ANDROID_KEYSTORE_BASE64." >&2
+            exit 1
+          fi
+          chmod 600 "$RUNNER_TEMP/android-release.keystore"
       - name: Build Android release APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
       - name: Verify phone / tablet / Android TV target
         run: ./scripts/verify-android-apk.sh android/app/build/outputs/apk/release/app-release.apk
@@ -84,6 +112,9 @@ jobs:
           name: android-apk
           path: dist/radio-medved-android.apk
           if-no-files-found: error
+      - name: Remove decoded Android keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/android-release.keystore"
 
   build-ios:
     runs-on: macos-latest
@@ -94,6 +125,19 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
+      - name: Run unit tests
+        working-directory: ios
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')
+          if [ -z "$SIMULATOR_ID" ]; then
+            echo "No available iPhone simulator found" >&2
+            exit 1
+          fi
+          xcodebuild test \
+            -project RadioMedved.xcodeproj \
+            -scheme RadioMedved \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath build/DerivedData
       - name: Build unsigned app
         working-directory: ios
         run: |
@@ -140,7 +184,7 @@ jobs:
       - name: Generate Xcode project
         working-directory: macos
         run: xcodegen generate
-      - name: Run LAN Sync protocol tests
+      - name: Run LAN Sync and updater tests
         working-directory: macos
         run: |
           xcodebuild test \

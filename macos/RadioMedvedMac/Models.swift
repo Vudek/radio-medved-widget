@@ -6,7 +6,7 @@ enum AppInfo {
     static let version: String = {
         let raw = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "0.5.0" : trimmed
+        return trimmed.isEmpty ? "0.5.1" : trimmed
     }()
     static let userAgent = "RadioMedvedMac/\(version)"
 }

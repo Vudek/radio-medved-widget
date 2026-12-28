@@ -1223,6 +1223,7 @@ private fun lanPlatformIcon(platform: String): ImageVector = when (platform) {
 @Composable
 fun AboutScreen(container: AppContainer, navController: NavController) {
     val settings by container.site.settings.collectAsStateWithLifecycle()
+    val updateState by container.update.state.collectAsStateWithLifecycle()
     val lanActive by container.lanSync.active.collectAsStateWithLifecycle()
     val lanPeers by container.lanSync.peers.collectAsStateWithLifecycle()
     val lanDevices by container.lanSync.devices.collectAsStateWithLifecycle()
@@ -1274,6 +1275,13 @@ fun AboutScreen(container: AppContainer, navController: NavController) {
                         }
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                UpdateSection(
+                    state = updateState,
+                    onCheck = { container.update.check() },
+                    onDownloadAndInstall = { container.update.downloadAndInstall() },
+                    onCancel = { container.update.cancel() },
+                )
                 Spacer(Modifier.height(12.dp))
                 LanSyncCard(
                     active = lanActive,

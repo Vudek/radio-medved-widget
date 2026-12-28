@@ -14,6 +14,8 @@ import ru.radiomedved.app.data.RadioApi
 import ru.radiomedved.app.data.SiteRepository
 import ru.radiomedved.app.playback.PlaybackController
 import ru.radiomedved.app.sync.LanSyncManager
+import ru.radiomedved.app.update.UpdateController
+import ru.radiomedved.app.update.UpdateManager
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -26,6 +28,8 @@ class AppContainer(context: Context) {
 
     /** Process-wide scope so playback and LAN sync stay alive in the background. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Lazy: no network or Play Services work until the user checks for updates. */
+    val update: UpdateController by lazy { UpdateManager(appContext, appScope) }
     val lanSync = LanSyncManager(appContext, playback, equalizer, appScope)
 
     init {

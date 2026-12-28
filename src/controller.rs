@@ -1,6 +1,7 @@
 //! Application controller: station/quality selection, playback state, volume,
 //! mute handling, metadata events and configuration persistence.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
@@ -18,6 +19,7 @@ use crate::model::{
     TrayState, UiEvent, UiHit, OFFICIAL_SITE, STATIONS, VOLUME_MAX,
 };
 use crate::ui;
+use crate::updater::{self, UpdateInfo, UpdateStatus};
 
 pub struct Controller {
     pub state: AppState,
@@ -26,6 +28,8 @@ pub struct Controller {
     tx: Sender<UiEvent>,
     lan: LanSync,
     lan_clock_origin: Instant,
+    exit_requested: bool,
+    update_reveal_requested: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +262,8 @@ impl Controller {
             tx,
             lan: LanSync::new(),
             lan_clock_origin: Instant::now(),
+            exit_requested: false,
+            update_reveal_requested: false,
         };
         let snapshot = lan_snapshot_for(&controller.state);
         controller.lan.flush(Duration::ZERO, &snapshot);
@@ -952,6 +958,89 @@ impl Controller {
         open_url(OFFICIAL_SITE);
     }
 
+    pub fn dismiss_update_banner(&mut self) {
+        self.state.update.dismissed = true;
+    }
+
+    /// Tray menu action: installs an already-found update, otherwise checks.
+    pub fn handle_update_menu_action(&mut self) {
+        match &self.state.update.status {
+            UpdateStatus::Available(_) => self.install_update(),
+            UpdateStatus::Checking
+            | UpdateStatus::Downloading { .. }
+            | UpdateStatus::ReadyToRestart { .. } => {}
+            UpdateStatus::Idle | UpdateStatus::UpToDate { .. } | UpdateStatus::Error(_) => {
+                self.check_for_updates();
+            }
+        }
+    }
+
+    pub fn activate_update_banner_action(&mut self) {
+        match &self.state.update.status {
+            UpdateStatus::Available(_) => self.install_update(),
+            UpdateStatus::Error(_) => self.check_for_updates(),
+            _ => {}
+        }
+    }
+
+    pub fn check_for_updates(&mut self) {
+        if self.state.update.busy() {
+            return;
+        }
+        self.state.update.status = UpdateStatus::Checking;
+        self.state.update.dismissed = false;
+        let tx = self.tx.clone();
+        let spawn = std::thread::Builder::new()
+            .name("update-check".to_string())
+            .spawn(move || {
+                let result =
+                    updater::check_latest(env!("CARGO_PKG_VERSION"), crate::APP_USER_AGENT);
+                let _ = tx.send(UiEvent::UpdateChecked(result));
+            });
+        if let Err(error) = spawn {
+            self.state.update.status =
+                UpdateStatus::Error(format!("не удалось запустить проверку обновлений: {error}"));
+        }
+    }
+
+    pub fn install_update(&mut self) {
+        if self.state.update.busy() {
+            return;
+        }
+        let UpdateStatus::Available(info) = self.state.update.status.clone() else {
+            return;
+        };
+        self.state.update.status = UpdateStatus::Downloading {
+            version: info.version.clone(),
+            downloaded: 0,
+            total: None,
+        };
+        self.state.update.dismissed = false;
+        let tx = self.tx.clone();
+        let spawn = std::thread::Builder::new()
+            .name("update-download".to_string())
+            .spawn(move || {
+                let result = download_and_stage(&info, &tx);
+                let _ = tx.send(UiEvent::UpdateStaged(result));
+            });
+        if let Err(error) = spawn {
+            self.state.update.status =
+                UpdateStatus::Error(format!("не удалось запустить загрузку обновления: {error}"));
+        }
+    }
+
+    /// Returns true once when a staged update has been applied and the app
+    /// must shut down cleanly so the helper can replace and relaunch it.
+    pub fn take_exit_request(&mut self) -> bool {
+        std::mem::take(&mut self.exit_requested)
+    }
+
+    /// Returns true once when the window should be shown to reveal an update
+    /// check/download result (available version, up-to-date or error).
+    pub fn take_update_reveal_request(&mut self) -> bool {
+        std::mem::take(&mut self.update_reveal_requested)
+    }
+
     pub fn process_event(&mut self, event: UiEvent) -> bool {
         match event {
             UiEvent::Media { station, track } => {
@@ -1025,6 +1114,55 @@ impl Controller {
                 self.handle_media_key(key);
                 true
             }
+            UiEvent::UpdateChecked(result) => {
+                self.state.update.dismissed = false;
+                self.state.update.status = match result {
+                    Ok(Some(info)) => UpdateStatus::Available(info),
+                    Ok(None) => UpdateStatus::UpToDate {
+                        version: updater::display_version(env!("CARGO_PKG_VERSION")),
+                    },
+                    Err(message) => UpdateStatus::Error(message),
+                };
+                self.update_reveal_requested = true;
+                true
+            }
+            UiEvent::UpdateProgress { downloaded, total } => {
+                if let UpdateStatus::Downloading { version, .. } = &self.state.update.status {
+                    let version = version.clone();
+                    self.state.update.status = UpdateStatus::Downloading {
+                        version,
+                        downloaded,
+                        total,
+                    };
+                    true
+                } else {
+                    false
+                }
+            }
+            UiEvent::UpdateStaged(result) => {
+                match result {
+                    Ok((info, staged)) => match updater::apply_update(&staged) {
+                        Ok(()) => {
+                            self.state.update.status = UpdateStatus::ReadyToRestart {
+                                version: info.version,
+                            };
+                            self.state.update.dismissed = false;
+                            self.exit_requested = true;
+                        }
+                        Err(message) => {
+                            self.state.update.status = UpdateStatus::Error(message);
+                            self.state.update.dismissed = false;
+                            self.update_reveal_requested = true;
+                        }
+                    },
+                    Err(message) => {
+                        self.state.update.status = UpdateStatus::Error(message);
+                        self.state.update.dismissed = false;
+                        self.update_reveal_requested = true;
+                    }
+                }
+                true
+            }
             UiEvent::TrayAction(_) | UiEvent::TrayClick | UiEvent::TrayContextMenu => false,
         }
     }
@@ -1041,6 +1179,30 @@ impl Controller {
         self.audio.stop();
         set_shared_station(&self.shared_station, None);
     }
+}
+
+fn download_and_stage(
+    info: &UpdateInfo,
+    tx: &Sender<UiEvent>,
+) -> Result<(UpdateInfo, PathBuf), String> {
+    let exe = updater::current_exe_path()?;
+    let staged = updater::staging_path(&exe)?;
+    let mut last_percent: Option<u64> = None;
+    let mut last_bytes = 0u64;
+    updater::download_update(info, &staged, crate::APP_USER_AGENT, |downloaded, total| {
+        let percent = updater::download_percent(downloaded, total);
+        let should_send = match (percent, last_percent) {
+            (Some(current), Some(previous)) => current != previous,
+            (Some(_), None) => true,
+            (None, _) => last_bytes == 0 || downloaded.saturating_sub(last_bytes) >= 256 * 1024,
+        };
+        if should_send {
+            last_percent = percent;
+            last_bytes = downloaded;
+            let _ = tx.send(UiEvent::UpdateProgress { downloaded, total });
+        }
+    })?;
+    Ok((info.clone(), staged))
 }
 
 #[cfg(test)]

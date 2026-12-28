@@ -44,5 +44,6 @@ check "RadioTileService" "$TREE" "Quick Settings tile service"
 check "android\.service\.quicksettings\.action\.QS_TILE" "$TREE" "Quick Settings tile intent filter"
 check "androidx\.media3\.session\.MediaSessionService" "$TREE" "Media3 MediaSessionService (notification / media tray)"
 check "uses-permission: name='android\.permission\.CHANGE_WIFI_MULTICAST_STATE'" "$BADGING" "LAN Sync Wi-Fi multicast permission"
+check "uses-permission: name='android\.permission\.REQUEST_INSTALL_PACKAGES'" "$BADGING" "in-app update install permission (REQUEST_INSTALL_PACKAGES)"
 
 echo "Android APK verification passed: phones, tablets and Android TV are supported."

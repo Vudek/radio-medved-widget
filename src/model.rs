@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::equalizer::EqualizerSettings;
+use crate::updater::{UpdateInfo, UpdateUiState};
 
 /// Compact vertical desktop window.
 pub const WINDOW_W: u16 = 360;
@@ -179,6 +180,9 @@ pub enum UiHit {
     Close,
     VolumeMute,
     VolumeSlider,
+    UpdateAction,
+    UpdateDismiss,
+    UpdateBanner,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +199,9 @@ pub enum TrayAction {
     SetQuality(&'static str),
     SelectDevice(String),
     OpenWebsite,
+    CheckUpdates,
+    #[allow(dead_code)]
+    InstallUpdate,
     Exit,
 }
 
@@ -257,6 +264,12 @@ pub enum UiEvent {
         error: Option<String>,
     },
     MediaKey(MediaKey),
+    UpdateChecked(Result<Option<UpdateInfo>, String>),
+    UpdateProgress {
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    UpdateStaged(Result<(UpdateInfo, PathBuf), String>),
     #[allow(dead_code)]
     TrayAction(TrayAction),
     #[allow(dead_code)]
@@ -289,6 +302,9 @@ pub struct TrayState {
     pub qualities: Vec<QualityMenuEntry>,
     /// «Это устройство» + онлайн-peer'ы LAN Sync (заполняется Controller).
     pub devices: Vec<TrayDeviceEntry>,
+    pub update_label: String,
+    pub update_enabled: bool,
+    pub update_install: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -343,6 +359,7 @@ pub struct AppState {
     pub eq_drag: Option<EqDrag>,
     pub hover: Option<UiHit>,
     pub error: Option<String>,
+    pub update: UpdateUiState,
 }
 
 impl AppState {
@@ -367,6 +384,7 @@ impl AppState {
             eq_drag: None,
             hover: None,
             error: None,
+            update: UpdateUiState::default(),
         }
     }
 
@@ -497,6 +515,9 @@ impl AppState {
             track_label,
             qualities: self.quality_menu_entries(),
             devices: Vec::new(),
+            update_label: self.update.tray_label(),
+            update_enabled: self.update.tray_enabled(),
+            update_install: self.update.tray_installs(),
         }
     }
 }
@@ -657,6 +678,9 @@ mod tests {
         assert!(idle.tooltip.contains("остановлено"));
         assert_eq!(idle.qualities.len(), 2);
         assert!(idle.qualities[1].checked);
+        assert_eq!(idle.update_label, "Проверить обновления");
+        assert!(idle.update_enabled);
+        assert!(!idle.update_install);
         state.selected = Some(1); // Zoomer has only AAC 320
         let zoomer = state.tray_state();
         assert_eq!(zoomer.icon, TrayIconKind::Station(1));

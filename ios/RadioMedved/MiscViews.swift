@@ -840,6 +840,7 @@ private struct LanDevicePickerSheet: View {
 struct AboutView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @StateObject private var updateChecker = UpdateChecker()
     @State private var copiedEmail = false
 
     private var rightsTitle: String {
@@ -856,6 +857,9 @@ struct AboutView: View {
         }
         .navigationTitle("О проекте")
         .navigationBarTitleDisplayMode(.large)
+        .onDisappear {
+            updateChecker.cancel()
+        }
     }
 
     /// iPhone: исходный системный список.
@@ -891,6 +895,12 @@ struct AboutView: View {
 
             Section("Синхронизация") {
                 LanSyncCard(service: model.lanSync)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
+            Section("Обновления") {
+                UpdateCard(checker: updateChecker)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
@@ -959,6 +969,9 @@ struct AboutView: View {
 
             SectionTitle(title: "Синхронизация")
             LanSyncCard(service: model.lanSync)
+
+            SectionTitle(title: "Обновления")
+            UpdateCard(checker: updateChecker)
 
             if !model.settings.infoRightsText.isEmpty {
                 SectionTitle(title: rightsTitle)
@@ -1092,6 +1105,171 @@ struct AboutView: View {
         copiedEmail = true
         RmHaptics.selection()
         UIAccessibility.post(notification: .announcement, argument: "Email скопирован")
+    }
+}
+
+/// Карточка «Обновления»: проверка последнего релиза на GitHub без установки IPA.
+private struct UpdateCard: View {
+    @ObservedObject var checker: UpdateChecker
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            content
+        }
+        .rmCard(padding: 16)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.body.weight(.semibold))
+                .foregroundColor(rmAccentText)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(rmFieldFill))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Обновления")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(UpdateText.currentVersion(AppInfo.version))
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Обновления. \(UpdateText.currentVersion(AppInfo.version))")
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch checker.state {
+        case .idle:
+            idleContent
+        case .checking:
+            checkingContent
+        case .upToDate:
+            upToDateContent
+        case .updateAvailable(let version, let releaseURL):
+            updateAvailableContent(version: version, releaseURL: releaseURL)
+        case .error(let message, let releaseURL):
+            errorContent(message: message, releaseURL: releaseURL)
+        }
+    }
+
+    private var idleContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Проверьте, вышла ли новая версия на GitHub. Используется только публичный GitHub API.")
+                .font(.footnote)
+                .foregroundColor(rmTextSub)
+                .fixedSize(horizontal: false, vertical: true)
+            checkButton(isLoading: false)
+        }
+    }
+
+    private var checkingContent: some View {
+        checkButton(isLoading: true)
+    }
+
+    private var upToDateContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            statusBox(
+                systemImage: "checkmark.circle.fill",
+                tint: rmGreen,
+                title: UpdateText.upToDate
+            )
+            checkButton(isLoading: false)
+        }
+    }
+
+    private func updateAvailableContent(version: String, releaseURL: URL) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            statusBox(
+                systemImage: "arrow.down.circle.fill",
+                tint: rmAccentText,
+                title: UpdateText.availableVersion(version),
+                detail: UpdateText.installNote
+            )
+            PrimaryPillButton(title: UpdateText.openReleaseButton, icon: "safari.fill") {
+                openExternalURL(releaseURL.absoluteString)
+            }
+            .accessibilityHint("Открывает страницу релиза на GitHub в Safari")
+            SecondaryPillButton(title: UpdateText.checkButton, icon: "arrow.triangle.2.circlepath") {
+                checker.check()
+            }
+            .accessibilityHint("Повторно запрашивает последний релиз с публичного GitHub API")
+        }
+    }
+
+    private func errorContent(message: String, releaseURL: URL?) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            statusBox(
+                systemImage: "exclamationmark.triangle.fill",
+                tint: rmLiveText,
+                title: message
+            )
+            PrimaryPillButton(title: UpdateText.retryButton, icon: "arrow.clockwise") {
+                checker.check()
+            }
+            .accessibilityHint("Повторяет проверку обновлений")
+            if let releaseURL = releaseURL {
+                SecondaryPillButton(title: UpdateText.openReleasesButton, icon: "safari.fill") {
+                    openExternalURL(releaseURL.absoluteString)
+                }
+                .accessibilityHint("Открывает список релизов на GitHub в Safari")
+            }
+        }
+    }
+
+    private func checkButton(isLoading: Bool) -> some View {
+        PrimaryPillButton(
+            title: UpdateText.checkButton,
+            icon: "arrow.triangle.2.circlepath",
+            isLoading: isLoading,
+            loadingTitle: UpdateText.checkingButton
+        ) {
+            checker.check()
+        }
+        .accessibilityHint("Запрашивает последний релиз с публичного GitHub API")
+    }
+
+    private func statusBox(
+        systemImage: String,
+        tint: Color,
+        title: String,
+        detail: String? = nil
+    ) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(tint)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundColor(rmTextSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(rmFieldFill))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(statusAccessibilityLabel(title: title, detail: detail))
+    }
+
+    private func statusAccessibilityLabel(title: String, detail: String?) -> String {
+        guard let detail = detail, !detail.isEmpty else { return title }
+        return "\(title). \(detail)"
     }
 }
 

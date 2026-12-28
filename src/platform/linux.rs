@@ -152,6 +152,15 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                     controller.borrow_mut().close_menus();
                     area_press.queue_draw();
                 }
+                Some(UiHit::UpdateAction) => {
+                    controller.borrow_mut().activate_update_banner_action();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::UpdateDismiss) => {
+                    controller.borrow_mut().dismiss_update_banner();
+                    area_press.queue_draw();
+                }
+                Some(UiHit::UpdateBanner) => {}
                 Some(UiHit::PrevStation) => {
                     controller.borrow_mut().step_station(-1);
                     area_press.queue_draw();
@@ -296,6 +305,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
     let devices_item = gtk::MenuItem::with_label("Устройство воспроизведения");
     devices_item.set_submenu(Some(&devices_submenu));
     let website_item = gtk::MenuItem::with_label("Открыть radiomedved.ru");
+    let update_item = gtk::MenuItem::with_label("Проверить обновления");
     let stop_item = gtk::MenuItem::with_label("Остановить эфир");
     let exit_item = gtk::MenuItem::with_label("Выход");
     menu.append(&open_item);
@@ -309,6 +319,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
     menu.append(&stop_item);
     menu.append(&gtk::SeparatorMenuItem::new());
     menu.append(&website_item);
+    menu.append(&update_item);
     menu.append(&gtk::SeparatorMenuItem::new());
     menu.append(&exit_item);
     menu.show_all();
@@ -337,6 +348,10 @@ pub fn run(show_initially: bool) -> Result<(), String> {
         website_item.connect_activate(move |_| {
             let _ = tx_site.send(UiEvent::TrayAction(TrayAction::OpenWebsite));
         });
+        let tx_update = tx.clone();
+        update_item.connect_activate(move |_| {
+            let _ = tx_update.send(UiEvent::TrayAction(TrayAction::CheckUpdates));
+        });
         let tx_exit = tx.clone();
         exit_item.connect_activate(move |_| {
             let _ = tx_exit.send(UiEvent::TrayAction(TrayAction::Exit));
@@ -358,6 +373,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
         &devices_submenu,
         &stop_item,
         &track_item,
+        &update_item,
         &tx,
         &controller.borrow().tray_state(),
         &mut last_tray,
@@ -403,6 +419,18 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                     TrayAction::OpenWebsite => {
                         controller_for_poll.borrow_mut().open_website();
                     }
+                    TrayAction::CheckUpdates => {
+                        controller_for_poll.borrow_mut().handle_update_menu_action();
+                        show_window(&window_for_poll);
+                        area_for_poll.grab_focus();
+                        dirty = true;
+                    }
+                    TrayAction::InstallUpdate => {
+                        controller_for_poll.borrow_mut().install_update();
+                        show_window(&window_for_poll);
+                        area_for_poll.grab_focus();
+                        dirty = true;
+                    }
                     TrayAction::Exit => {
                         controller_for_poll.borrow_mut().shutdown();
                         gtk::main_quit();
@@ -426,6 +454,19 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                 }
             }
         }
+        if controller_for_poll.borrow_mut().take_exit_request() {
+            controller_for_poll.borrow_mut().shutdown();
+            gtk::main_quit();
+            return glib::ControlFlow::Break;
+        }
+        let reveal_update = controller_for_poll
+            .borrow_mut()
+            .take_update_reveal_request();
+        if reveal_update {
+            show_window(&window_for_poll);
+            area_for_poll.grab_focus();
+            dirty = true;
+        }
         if controller_for_poll.borrow_mut().lan_tick() {
             dirty = true;
         }
@@ -438,6 +479,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
             &devices_submenu,
             &stop_item,
             &track_item,
+            &update_item,
             &tx,
             &controller_for_poll.borrow().tray_state(),
             &mut last_tray,
@@ -542,6 +584,7 @@ fn update_tray(
     devices_submenu: &gtk::Menu,
     stop_item: &gtk::MenuItem,
     track_item: &gtk::MenuItem,
+    update_item: &gtk::MenuItem,
     tx: &Sender<UiEvent>,
     tray: &TrayState,
     last: &mut Option<TrayState>,
@@ -570,6 +613,8 @@ fn update_tray(
     }
     indicator.set_title(&tray.tooltip);
     track_item.set_label(&tray.track_label);
+    update_item.set_label(&tray.update_label);
+    update_item.set_sensitive(tray.update_enabled);
     stop_item.set_sensitive(tray.icon != TrayIconKind::Idle);
     medved_item.set_label(if tray.icon == TrayIconKind::Station(0) {
         "• Medved"

@@ -31,7 +31,7 @@ jobs:
         working-directory: macos
         run: xcodegen generate
 
-      - name: Run LAN Sync protocol tests
+      - name: Run LAN Sync and updater tests
         working-directory: macos
         run: |
           xcodebuild test \

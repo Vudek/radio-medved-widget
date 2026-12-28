@@ -9,8 +9,9 @@
   для Windows и Linux, Android, iPhone/iPad и macOS: прямой эфир, метаданные и
   обложки, 10-полосный эквалайзер, история, подкасты, поиск, аккаунт, тест
   треков, локальная синхронизация между устройствами в одной сети с выбором
-  активного устройства воспроизведения, а также вывод звука на AirPlay и
-  Bluetooth, CarPlay (только iPhone) и Chromecast (Android).
+  активного устройства воспроизведения, вывод звука на AirPlay и Bluetooth,
+  CarPlay (только iPhone) и Chromecast (Android), а также встроенная проверка
+  обновлений и самообновление там, где это позволяет платформа.
 </p>
 
 <p align="center">
@@ -37,16 +38,17 @@
 
 | Платформа | Что это | Технологии |
 | --- | --- | --- |
-| **Windows / Linux** | Виджет-программа в системном трее: компактное окно 360×432 в стиле Windows 10 Fluent / Flat, встроенный AAC-плеер, эквалайзер и настройки | Rust, `tiny-skia`, `rodio`/`cpal`, `symphonia`, GTK3 / Win32 |
-| **Android** | Приложение радиостанций для телефонов, планшетов и Android TV / Google TV: эфир, эквалайзер, подкасты, история, чарт, поиск, аккаунт, тест треков, медиа-уведомление и плитка быстрых настроек; вывод на Chromecast и системные аудиовыходы | Kotlin, Jetpack Compose, Material 3, Media3/ExoPlayer, Google Cast SDK |
-| **iOS / iPadOS** | Универсальное приложение-компаньон для iPhone и iPad с тем же набором функций, нативным управлением воспроизведением, адаптивными iPad-раскладками и выводом на AirPlay/Bluetooth (CarPlay-аудио — только iPhone) | SwiftUI, AVFoundation, `AVRoutePickerView`, MediaPlayer, `MTAudioProcessingTap` |
-| **macOS** | Компактный виджет-окно в стиле iPhone-версии: тот же набор функций, строка состояния macOS, «Поверх всех окон», LAN Sync и вывод на AirPlay/Bluetooth | SwiftUI, AppKit, AVFoundation, `AVRoutePickerView`, MediaPlayer, `MTAudioProcessingTap` |
+| **Windows / Linux** | Виджет-программа в системном трее: компактное окно 360×432 в стиле Windows 10 Fluent / Flat, встроенный AAC-плеер, эквалайзер, настройки и самообновление из GitHub Releases | Rust, `tiny-skia`, `rodio`/`cpal`, `symphonia`, GTK3 / Win32 |
+| **Android** | Приложение радиостанций для телефонов, планшетов и Android TV / Google TV: эфир, эквалайзер, подкасты, история, чарт, поиск, аккаунт, тест треков, медиа-уведомление, плитка быстрых настроек и встроенное обновление APK; вывод на Chromecast и системные аудиовыходы | Kotlin, Jetpack Compose, Material 3, Media3/ExoPlayer, Google Cast SDK |
+| **iOS / iPadOS** | Универсальное приложение-компаньон для iPhone и iPad с тем же набором функций, нативным управлением воспроизведением, адаптивными iPad-раскладками, проверкой обновлений и выводом на AirPlay/Bluetooth (CarPlay-аудио — только iPhone) | SwiftUI, AVFoundation, `AVRoutePickerView`, MediaPlayer, `MTAudioProcessingTap` |
+| **macOS** | Компактный виджет-окно в стиле iPhone-версии: тот же набор функций, строка состояния macOS, «Поверх всех окон», LAN Sync, самообновление и вывод на AirPlay/Bluetooth | SwiftUI, AppKit, AVFoundation, `AVRoutePickerView`, MediaPlayer, `MTAudioProcessingTap` |
 
 Общая дизайн-система и доступность — в [`docs/DESIGN.md`](docs/DESIGN.md),
 Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS/iPadOS — в
 [`ios/DESIGN.md`](ios/DESIGN.md), macOS — в [`macos/DESIGN.md`](macos/DESIGN.md),
 протокол локальной синхронизации — в [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md),
-маршруты вывода звука — в [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
+маршруты вывода звука — в [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md),
+обновления и самообновление — в [`docs/UPDATES.md`](docs/UPDATES.md).
 Все скриншоты и превью собраны в [`docs/GALLERY.md`](docs/GALLERY.md).
 
 ## Desktop: виджет-программа для Windows и Linux
@@ -84,6 +86,14 @@ Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS/iPadOS — в
     остановкой эфира, сайтом и выходом;
   - Linux — AppIndicator (`libappindicator` / `libayatana-appindicator3`) и
     GTK3 с таким же меню.
+- **Обновления**: пункт «Проверить обновления» в меню трея, статус и прогресс
+  в плоском баннере окна; при доступной версии пункт превращается в
+  «Установить обновление vX». Приложение скачивает файл платформы с GitHub,
+  проверяет SHA-256 по `SHA256SUMS`, корректно завершает работу (звук, LAN
+  `bye`, настройки), helper заменяет исполняемый файл (с резервной копией) и
+  перезапускает виджет. Каталог исполняемого файла должен быть доступен для
+  записи. Диагностика без GUI: `radio-medved-widget --check-update`.
+  Подробности — [`docs/UPDATES.md`](docs/UPDATES.md).
 - **Медиа-кнопки ОС**: Play/Pause, Stop, Next/Previous работают даже при
   скрытом окне; трек отображается в системной панели медиа (SMTC на Windows,
   MPRIS на Linux).
@@ -133,6 +143,9 @@ Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS/iPadOS — в
 
 - **Скрыть в трей** — кнопка `×` или `Esc` (на Windows также потеря фокуса).
 - **Выход** — пункт в меню трея; на Linux также `Ctrl+Q` при фокусе окна.
+- **Обновления** — пункт «Проверить обновления» в меню трея; при найденной
+  версии он показывает «Установить обновление vX». Ход проверки/загрузки и
+  ошибки видны в баннере внизу окна.
 
 ### Превью desktop-окна
 
@@ -172,6 +185,16 @@ TalkBack-семантика, Figtree в заголовках и акцентах
 - **О проекте**: тексты и контакты из `/api/settings`, фирменные иконки VK и
   Telegram, сбор на сайте, соцсети и строка «Связь с разработчиком» —
   [@vudekosu](https://t.me/vudekosu).
+- **Обновления**: в «О проекте» карточка «Обновление приложения» — проверка
+  последнего стабильного релиза GitHub, скачивание `radio-medved-android.apk`
+  с проверкой SHA-256 по `SHA256SUMS`, `packageName`, `versionCode` и подписи
+  установленного приложения. Android показывает системное подтверждение
+  установки (`PackageInstaller`) и перезапускает приложение. Без разрешения
+  «Установка неизвестных приложений» открываются настройки; при несовпадении
+  подписи показывается понятная ошибка и ссылка на страницу релиза. Постоянная
+  release-подпись настраивается секретами GitHub Actions; для v0.5.1 из-за
+  старого эфемерного debug-ключа нужна одноразовая переустановка. Подробности
+  — [`docs/UPDATES.md`](docs/UPDATES.md).
 - **Сезонное и пасхалка**: с 25 декабря по 8 января показывается новогодний
   логотип Medved; в каждом десятом экране загрузки вместо спиннера крутится
   кот. Разделы, донат, гостевой баннер и тест учитывают настройки сайта.
@@ -232,7 +255,7 @@ cd android
 APK появится в `android/app/build/outputs/apk/release/app-release.apk`.
 Проверить, что это универсальная сборка для телефонов, планшетов и Android TV
 (Leanback-лаунчер, баннер, `resizeableActivity`, плитка быстрых настроек,
-MediaSessionService):
+MediaSessionService и разрешение `REQUEST_INSTALL_PACKAGES` для обновлений):
 
 ```sh
 ./scripts/verify-android-apk.sh android/app/build/outputs/apk/release/app-release.apk
@@ -241,8 +264,15 @@ MediaSessionService):
 Workflow `.github/workflows/android.yml` запускается вручную и на изменения в
 `android/**`, выполняет `testDebugUnitTest lintDebug assembleRelease` и
 проверяет APK этим скриптом; `.github/workflows/release.yml` прикладывает
-универсальный `radio-medved-android.apk` к GitHub Release. Подробности — в
-[`android/README.md`](android/README.md).
+универсальный `radio-medved-android.apk` к GitHub Release. Для релизов нужны
+постоянные секреты подписи `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`:
+`release.yml` без них останавливается, чтобы не выпустить APK со случайным
+debug-ключом. APK версий ≤ 0.5.0 подписаны утраченным эфемерным ключом,
+поэтому v0.5.1 один раз устанавливается после удаления старой версии; начиная с
+v0.5.1 обновления поверх сохраняют данные. Подробности — в
+[`android/README.md`](android/README.md), [`RELEASING.md`](RELEASING.md) и
+[`docs/UPDATES.md`](docs/UPDATES.md).
 
 ## iOS / iPadOS-приложение
 
@@ -269,6 +299,12 @@ Increase Contrast, VoiceOver и тактильная обратная связь
   `addresses`/`listenPort` и сохранённые endpoints (устойчивость к VPN); в
   плеере iPhone/iPad — кнопка выбора устройства и лист с активным устройством
   и подписью «Играет на …»; карточка «Локальная сеть» в «О проекте».
+- **Обновления**: в «О проекте» карточка «Обновления» — проверка последнего
+  стабильного релиза GitHub и переход на страницу релиза при наличии новой
+  версии. Скачивания и установки IPA в приложении нет: iOS не позволяет
+  приложению заменить себя, поэтому обновление выполняется через
+  App Store/TestFlight или переустановкой подписанного IPA. Запрос идёт только
+  к публичному GitHub API, без cookies и телеметрии.
 - **Вывод звука**: AirPlay, Bluetooth и системный аудиовыход через нативный
   `AVRoutePickerView` в плеере/листе устройства. CarPlay-аудио поддерживается
   **только на iPhone** и требует одобренного Apple entitlement
@@ -340,6 +376,13 @@ Sideloadly / TrollStore) или собрать в Xcode со своей кома
   сохранённые endpoints (устойчивость к VPN); выбор активного устройства в
   плеере и в меню строки состояния, подпись «Играет на …», карточка «Локальная
   сеть» на главной и в «О проекте».
+- **Обновления**: в «О проекте» карточка «Обновления» — проверка GitHub
+  Releases, скачивание `radio-medved-macos.zip` с проверкой SHA-256 по
+  `SHA256SUMS`, распаковка и сверка версии из `Info.plist`, затем helper ждёт
+  выхода приложения, заменяет `RadioMedved.app` (с `.old`-резервом) и
+  перезапускает его. Из App Translocation/`/Volumes/…` или без прав записи
+  доступна ручная установка со страницы релиза. Подробности —
+  [`docs/UPDATES.md`](docs/UPDATES.md).
 - **Вывод звука**: AirPlay, Bluetooth и системный аудиовыход через нативный
   `AVRoutePickerView` в выборе устройства/плеере. CarPlay на macOS недоступен,
   нативного Chromecast-отправителя нет. См.
@@ -378,8 +421,9 @@ ditto -c -k --sequesterRsrc --keepParent \
 ```
 
 Workflow `.github/workflows/macos.yml` (**macOS Widget**) запускается вручную,
-на изменения в `macos/**` и в PR, прогоняет XCTest протокола LAN Sync, собирает
-unsigned `RadioMedved.app` и выкладывает artifact `radio-medved-macos`
+на изменения в `macos/**` и в PR, прогоняет XCTest (LAN Sync и помощники
+обновлений), собирает unsigned `RadioMedved.app` и выкладывает artifact
+`radio-medved-macos`
 (`radio-medved-macos.zip`). `.github/workflows/release.yml` прикладывает архив к
 GitHub Release. Подробности — в [`macos/README.md`](macos/README.md).
 
@@ -472,6 +516,30 @@ Chromecast-ресивер воспроизводит AAC-поток сам и н
 10-полосного эквалайзера; системный маршрут может иметь собственную громкость
 и обработку, зависящую от ОС.
 
+## Обновления
+
+Во всех приложениях есть проверка последнего стабильного релиза GitHub
+(`releases/latest`) без телеметрии: версии сравниваются как semver, откат
+невозможен, черновые и prerelease-релизы пропускаются. Скачиваемые файлы
+обязательно сверяются по SHA-256 с asset `SHA256SUMS`; без контрольной суммы
+установка отклоняется. Автоматической загрузки без действия пользователя нет.
+
+- **Windows / Linux**: самообновление — скачивание бинарника, проверка
+  SHA-256, корректное завершение, замена исполняемого файла helper'ом и
+  перезапуск; пункт «Проверить обновления» в трее и баннер в окне.
+- **Android**: скачивание APK, проверка SHA-256, пакета, версии и подписи,
+  установка через системное подтверждение `PackageInstaller`; требуется
+  разрешение «Установка неизвестных приложений» и постоянный release-ключ.
+- **iOS / iPadOS**: только проверка версии и кнопка «Открыть релиз» — iOS не
+  позволяет приложению самостоятельно установить IPA.
+- **macOS**: скачивание ZIP, проверка SHA-256, распаковка и сверка версии,
+  замена `RadioMedved.app` после выхода и перезапуск (если папка доступна для
+  записи; из App Translocation/`/Volumes/…` — ручная установка со страницы
+  релиза).
+
+Полная матрица, ограничения, требования к подписи Android и чек-лист ручной
+проверки — в [`docs/UPDATES.md`](docs/UPDATES.md).
+
 ## Галерея
 
 Полная галерея всех приложений — [`docs/GALLERY.md`](docs/GALLERY.md):
@@ -532,31 +600,40 @@ Chromecast-ресивер воспроизводит AAC-поток сам и н
   (`RadioMedved.app`), неподписанная сборка;
 - `SHA256SUMS` — контрольные суммы SHA-256.
 
+Эти же assets используют встроенные обновления приложений. Для Android
+релизный workflow требует постоянные секреты подписи (см. выше и
+[`RELEASING.md`](RELEASING.md)); начиная с v0.5.1 обновления поверх сохраняют
+данные. Для перехода с v0.5.0 (эфемерный debug-ключ CI) нужно один раз удалить
+старую версию Android-приложения и установить APK v0.5.1 вручную.
+
 Каталог `dist/` не коммитится в Git (см. `.gitignore`). Инструкция по
 публикации релизов — в [RELEASING.md](RELEASING.md).
 
 ### GitHub Actions
 
 - `.github/workflows/desktop.yml` — **Desktop Widget** (`cargo fmt --check`,
-  `cargo test --locked`, `cargo clippy -D warnings`, Windows cross-check);
-- `.github/workflows/android.yml` — **Android APK** (`testDebugUnitTest`,
-  `lintDebug`, `assembleRelease` и проверка phone/tablet/TV-манифеста),
-  artifact `radio-medved-android`;
-- `.github/workflows/ios.yml` — **iOS / iPadOS IPA** (XcodeGen + `xcodebuild`
-  на `macos-latest`, проверка iPhone+iPad), artifact `radio-medved-ios`;
-- `.github/workflows/macos.yml` — **macOS Widget** (XCTest протокола LAN Sync +
-  unsigned `.app` → `radio-medved-macos.zip` на `macos-latest`), artifact
-  `radio-medved-macos`;
+  `cargo test --locked` включая updater, `cargo clippy -D warnings`, Windows
+  cross-check);
+- `.github/workflows/android.yml` — **Android APK** (`testDebugUnitTest`
+  включая `UpdatePolicyTest`, `lintDebug`, `assembleRelease` с опциональной
+  постоянной подписью из секретов и проверка phone/tablet/TV-манифеста и
+  `REQUEST_INSTALL_PACKAGES`), artifact `radio-medved-android`;
+- `.github/workflows/ios.yml` — **iOS / iPadOS IPA** (XcodeGen + `xcodebuild
+  test` на симуляторе + сборка на `macos-latest`, проверка iPhone+iPad),
+  artifact `radio-medved-ios`;
+- `.github/workflows/macos.yml` — **macOS Widget** (XCTest LAN Sync и
+  `UpdateSupportTests` + unsigned `.app` → `radio-medved-macos.zip` на
+  `macos-latest`), artifact `radio-medved-macos`;
 - `.github/workflows/release.yml` — запускается при пуше тега `v*`, собирает
-  Linux, Windows, Android, iOS/iPadOS и macOS, считает `SHA256SUMS` и создаёт
-  GitHub Release.
+  Linux, Windows, Android (с обязательной постоянной подписью), iOS/iPadOS и
+  macOS, считает `SHA256SUMS` и создаёт GitHub Release.
 
 Быстрый выпуск новой версии:
 
 ```sh
-git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
+git tag -a v0.5.1 -m "Radio Medved Widget v0.5.1"
 git push origin main
-git push origin v0.4.1
+git push origin v0.5.1
 ```
 
 ### Сборка desktop из исходников
@@ -633,6 +710,7 @@ radio-medved-widget --metadata-test zoomer      # проверить API + об�
 radio-medved-widget --audio-test                # открыть системный аудиовыход
 radio-medved-widget --play-test medved 3        # прогнать поток через аудиовыход
 radio-medved-widget --render-preview docs/images # 7 PNG-превью окна (desktop-*.png)
+radio-medved-widget --check-update              # проверить обновление на GitHub
 radio-medved-widget --hidden                    # стартовать сразу в трей
 ```
 
@@ -647,6 +725,7 @@ src/
   controller.rs       станции/качество, плей/пауза, громкость/mute, эквалайзер
   audio.rs            ADTS-парсер, AAC-декодер, очередь PCM, эквалайзер, rodio
   metadata.rs         now-playing API и обложки
+  updater.rs          GitHub Releases, semver, SHA256SUMS/SHA-256, helper замены и перезапуска
   ui.rs               раскладка 360×432 (Fluent/Flat), hit-test, отрисовка tiny-skia
   platform/
     mod.rs            абстракция платформ (запуск Linux/Windows)
@@ -663,24 +742,27 @@ docs/
   DESIGN.md           обзор дизайн-системы desktop / Android / iOS / macOS
   LAN_SYNC.md         протокол локальной синхронизации LAN Sync v2
   OUTPUT_ROUTES.md    вывод звука: AirPlay/Bluetooth, CarPlay (iPhone), Chromecast (Android), системный вывод
+  UPDATES.md          обновления и самообновление: матрица платформ, SHA-256, подпись Android, ограничения
   images/             логотипы, скриншоты Android, превью desktop, макеты iOS/iPad/macOS
 android/              нативное Android-приложение (Kotlin, Compose, Media3) для телефонов, планшетов и Android TV
   app/src/main/java/ru/radiomedved/app/
     data/             API сайта, cookie-сессия, настройки, авторизация
     audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor) и системные аудиовыходы
     cast/             Chromecast: Google Cast SDK, CastOptionsProvider, CastOutputManager
+    update/           встроенное обновление APK: GitHub API, SHA-256, подпись, PackageInstaller
     playback/         MediaSessionService, ExoPlayer, уведомление, плитка и метаданные
     sync/             LAN Sync v2: протокол, Lamport, активное устройство, MulticastSocket/NSD
     ui/               Compose-экраны, тема, адаптивные phone/tablet/TV раскладки
   DESIGN.md           дизайн-система и аудит Android
 ios/                  универсальное iPhone/iPad-приложение (SwiftUI, AVFoundation, MediaPlayer)
   project.yml         проект XcodeGen (TARGETED_DEVICE_FAMILY = 1,2)
-  RadioMedved/        исходники, LanSync.swift/Protocol.swift, CarPlaySceneDelegate.swift, ресурсы, Info.plist, entitlements, ассеты
-  RadioMedvedTests/   XCTest чистых helper'ов LAN Sync (addresses/listenPort, peer store)
+  RadioMedved/        исходники, UpdateChecker.swift, LanSync.swift/Protocol.swift, CarPlaySceneDelegate.swift, ресурсы, Info.plist, entitlements, ассеты
+  RadioMedvedTests/   XCTest helper'ов LAN Sync и проверки обновлений (UpdateCheckerTests)
   DESIGN.md           дизайн-система, iPad-адаптация и аудит iOS
 macos/                компактный macOS-виджет в стиле iPhone (SwiftUI/AppKit, macOS 13+)
   project.yml         проект XcodeGen: приложение + XCTest протокола LAN Sync
-  RadioMedvedMac/     исходники, LanSync.swift/Protocol.swift, ресурсы, Info.plist
+  RadioMedvedMac/     исходники, AppUpdater.swift/UpdateSupport.swift, LanSync.swift/Protocol.swift, ресурсы, Info.plist
+  RadioMedvedMacTests/ XCTest LAN Sync и помощников обновлений (UpdateSupportTests)
   DESIGN.md           дизайн-система macOS-виджета
 ```
 
@@ -701,6 +783,20 @@ macos/                компактный macOS-виджет в стиле iPho
   по `Tab`; доступность обеспечивается контрастом, хит-зонами, горячими
   клавишами и медиа-кнопками ОС. Визуальная приёмка на Windows/Linux остаётся
   ручной.
+- Обновления: встроенная проверка использует только публичный GitHub API и
+  `SHA256SUMS`, без телеметрии; откат версий невозможен. На iOS/iPadOS
+  приложение не может самостоятельно установить IPA — доступны только проверка
+  и переход на страницу релиза. На Android установка требует разрешения
+  «Установка неизвестных приложений» и системного подтверждения; APK ≤ 0.5.0
+  подписаны несохранившимся эфемерным debug-ключом CI, поэтому для v0.5.1
+  нужна одноразовая ручная переустановка, а с v0.5.1 — постоянный release-ключ
+  из секретов CI. На Windows/Linux замена возможна только при праве записи в
+  каталог исполняемого файла; на macOS — только для `.app` в папке с правом
+  записи (не из App Translocation/`/Volumes/…`). SHA-256 подтверждает
+  целостность относительно `SHA256SUMS`, но не заменяет подпись кода: сборки
+  Windows/macOS/iOS не подписаны, а реальные окна установки, замены и
+  перезапуска требуют ручной smoke-проверки на устройствах/ОС (локально
+  проверяются сборка, тесты, lint и синтаксис helper-скриптов).
 - iOS/iPadOS IPA и macOS-архив в CI не подписаны: для установки IPA нужно
   переподписать своим Apple ID или собрать в Xcode с командой разработчика;
   macOS `.app` при первом запуске может потребовать подтверждение Gatekeeper.
