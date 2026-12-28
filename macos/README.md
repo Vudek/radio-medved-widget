@@ -310,7 +310,7 @@ open build/DerivedData/Build/Products/Debug/RadioMedved.app
 
 Проект использует ad-hoc подпись (`CODE_SIGN_IDENTITY = "-"`), поэтому
 локальная сборка и запуск не требуют Apple Developer Team. Bundle ID —
-`ru.radiomedved.mac`, версия `0.4.1` (сборка `4`), Deployment Target —
+`ru.radiomedved.mac`, версия `0.5.0` (сборка `5`), Deployment Target —
 macOS 13.0, Swift 5.0.
 
 ### Unsigned .app и архив для CI
