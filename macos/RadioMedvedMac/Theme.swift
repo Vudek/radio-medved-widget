@@ -254,7 +254,7 @@ private struct RmTextModifier: ViewModifier {
 
 extension View {
     /// Системный шрифт в iOS-соразмерной роли с поддержкой dynamicTypeSize.
-    func rmText(_ style: RmTextStyle, weight: Font.Weight? = nil, monospacedDigits: Bool = false) -> some View {
+    func rmTypography(_ style: RmTextStyle, weight: Font.Weight? = nil, monospacedDigits: Bool = false) -> some View {
         modifier(RmTextModifier(style: style, weight: weight, monospacedDigits: monospacedDigits))
     }
 
@@ -440,7 +440,7 @@ struct RmGroupHeader: View {
 
     var body: some View {
         Text(title)
-            .rmText(.subheadline, weight: .semibold)
+            .rmTypography(.subheadline, weight: .semibold)
             .foregroundColor(rmTextSub)
             .padding(.leading, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -453,7 +453,7 @@ struct RmFootnote: View {
 
     var body: some View {
         Text(text)
-            .rmText(.footnote)
+            .rmTypography(.footnote)
             .foregroundColor(rmTextSub)
             .lineSpacing(1)
             .fixedSize(horizontal: false, vertical: true)
@@ -524,7 +524,7 @@ struct PrimaryPillButton: View {
                         .font(.system(size: 14, weight: .bold))
                 }
                 Text(isLoading ? (loadingTitle ?? title) : title)
-                    .rmText(.headline)
+                    .rmTypography(.headline)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
@@ -564,7 +564,7 @@ struct SecondaryPillButton: View {
                         .font(.system(size: 13, weight: .semibold))
                 }
                 Text(isLoading ? (loadingTitle ?? title) : title)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.85)
@@ -597,7 +597,7 @@ struct ChipButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .rmText(.subheadline, weight: .semibold)
+                .rmTypography(.subheadline, weight: .semibold)
                 .foregroundColor(selected ? rmOnAccent : rmText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -639,7 +639,7 @@ struct RmSegmentedControl: View {
                     RmHaptics.selection()
                 } label: {
                     Text(segment.title)
-                        .rmText(.subheadline, weight: .semibold)
+                        .rmTypography(.subheadline, weight: .semibold)
                         .foregroundColor(selected ? rmText : rmTextSub)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -719,11 +719,11 @@ struct RmMenuPicker: View {
             HStack(spacing: 5) {
                 if showsTitle {
                     Text("\(title):")
-                        .rmText(.subheadline, weight: .semibold)
+                        .rmTypography(.subheadline, weight: .semibold)
                         .foregroundColor(tint)
                 }
                 Text(displayValue)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(tint)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 10, weight: .bold))
@@ -821,12 +821,12 @@ struct MediaRow: View {
                         .frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title.isEmpty ? "Без названия" : title)
-                            .rmText(.body, weight: .semibold)
+                            .rmTypography(.body, weight: .semibold)
                             .foregroundColor(rmText)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         Text(subtitle)
-                            .rmText(.subheadline)
+                            .rmTypography(.subheadline)
                             .foregroundColor(rmTextSub)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -875,7 +875,7 @@ struct SectionTitle: View {
             Spacer(minLength: 8)
             if let actionTitle = actionTitle {
                 Button(actionTitle, action: action)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmAccentText)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
@@ -900,7 +900,7 @@ struct RmSearchField: View {
                 .accessibilityHidden(true)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
-                .rmText(.body)
+                .rmTypography(.body)
                 .foregroundColor(rmText)
                 .frame(minHeight: 44)
                 .accessibilityLabel(placeholder)
@@ -965,7 +965,7 @@ struct LoadingView: View {
                     .tint(rmAccentText)
             }
             Text(text)
-                .rmText(.subheadline)
+                .rmTypography(.subheadline)
                 .foregroundColor(rmTextSub)
                 .multilineTextAlignment(.center)
         }
@@ -994,12 +994,12 @@ struct EmptyStateView: View {
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmFieldFill))
                 .accessibilityHidden(true)
             Text(title)
-                .rmText(.title3)
+                .rmTypography(.title3)
                 .foregroundColor(rmText)
                 .multilineTextAlignment(.center)
             if let subtitle = subtitle, !subtitle.isEmpty {
                 Text(subtitle)
-                    .rmText(.subheadline)
+                    .rmTypography(.subheadline)
                     .foregroundColor(rmTextSub)
                     .multilineTextAlignment(.center)
                     .lineSpacing(2)
@@ -1024,7 +1024,7 @@ struct ErrorBannerView: View {
                     .foregroundColor(rmLiveText)
                     .accessibilityHidden(true)
                 Text(message)
-                    .rmText(.subheadline, weight: .medium)
+                    .rmTypography(.subheadline, weight: .medium)
                     .foregroundColor(rmLiveText)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -1050,7 +1050,7 @@ struct SuccessBannerView: View {
                     .foregroundColor(rmGreen)
                     .accessibilityHidden(true)
                 Text(message)
-                    .rmText(.subheadline, weight: .medium)
+                    .rmTypography(.subheadline, weight: .medium)
                     .foregroundColor(rmGreen)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)

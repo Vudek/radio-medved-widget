@@ -105,10 +105,10 @@ struct ProfileView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("О проекте и контакты")
-                            .rmText(.body)
+                            .rmTypography(.body)
                             .foregroundColor(rmText)
                         Text("Правообладателям, контакты, поддержка")
-                            .rmText(.footnote)
+                            .rmTypography(.footnote)
                             .foregroundColor(rmTextSub)
                     }
                     Spacer()
@@ -175,7 +175,7 @@ struct ProfileView: View {
                     text: Binding(get: { username }, set: { username = String($0.prefix(50)) })
                 )
                 .textFieldStyle(.plain)
-                .rmText(.body)
+                .rmTypography(.body)
                 .foregroundColor(rmText)
                 .rmField()
                 .accessibilityLabel("Имя или ник")
@@ -186,7 +186,7 @@ struct ProfileView: View {
                     axis: .vertical
                 )
                 .textFieldStyle(.plain)
-                .rmText(.body)
+                .rmTypography(.body)
                 .foregroundColor(rmText)
                 .lineLimit(3...6)
                 .rmField(minHeight: 76)
@@ -210,19 +210,19 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 10) {
                 SecureField("Текущий пароль", text: $currentPassword)
                     .textFieldStyle(.plain)
-                    .rmText(.body)
+                    .rmTypography(.body)
                     .foregroundColor(rmText)
                     .rmField()
                     .accessibilityLabel("Текущий пароль")
                 SecureField("Новый пароль", text: $nextPassword)
                     .textFieldStyle(.plain)
-                    .rmText(.body)
+                    .rmTypography(.body)
                     .foregroundColor(rmText)
                     .rmField()
                     .accessibilityLabel("Новый пароль")
                 SecureField("Повторите новый пароль", text: $confirmPassword)
                     .textFieldStyle(.plain)
-                    .rmText(.body)
+                    .rmTypography(.body)
                     .foregroundColor(rmText)
                     .rmField()
                     .accessibilityLabel("Повторите новый пароль")
@@ -244,11 +244,11 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if displayUser.emailVerified {
                     Label("Почта подтверждена", systemImage: "checkmark.seal.fill")
-                        .rmText(.body, weight: .medium)
+                        .rmTypography(.body, weight: .medium)
                         .foregroundColor(rmGreen)
                 } else {
                     Text("Подтвердите почту, чтобы завершить настройку аккаунта.")
-                        .rmText(.subheadline)
+                        .rmTypography(.subheadline)
                         .foregroundColor(rmTextSub)
                         .fixedSize(horizontal: false, vertical: true)
                     if verifyCodeSent {
@@ -260,7 +260,7 @@ struct ProfileView: View {
                             )
                         )
                         .textFieldStyle(.plain)
-                        .rmText(.title3, weight: .medium, monospacedDigits: true)
+                        .rmTypography(.title3, weight: .medium, monospacedDigits: true)
                         .foregroundColor(rmText)
                         .rmField()
                         .accessibilityLabel("Код подтверждения из письма")
@@ -274,13 +274,13 @@ struct ProfileView: View {
                         }
                         if verifyCooldown > 0 {
                             Text("Повторно отправить код можно через \(verifyCooldown) с")
-                                .rmText(.footnote)
+                                .rmTypography(.footnote)
                                 .foregroundColor(rmTextSub)
                         } else {
                             Button("Отправить код ещё раз") {
                                 sendVerifyCode()
                             }
-                            .rmText(.subheadline, weight: .semibold)
+                            .rmTypography(.subheadline, weight: .semibold)
                             .foregroundColor(rmAccentText)
                             .frame(minHeight: 44)
                             .buttonStyle(.plain)
@@ -330,21 +330,21 @@ struct ProfileView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(comment.title.isEmpty ? "Трек" : comment.title)
-                                    .rmText(.subheadline, weight: .semibold)
+                                    .rmTypography(.subheadline, weight: .semibold)
                                     .foregroundColor(rmText)
                                     .lineLimit(2)
                                 if comment.isHidden {
                                     Text("Скрыт")
-                                        .rmText(.caption, weight: .semibold)
+                                        .rmTypography(.caption, weight: .semibold)
                                         .foregroundColor(rmLiveText)
                                 }
                             }
                             Text(comment.body)
-                                .rmText(.subheadline)
+                                .rmTypography(.subheadline)
                                 .foregroundColor(rmTextSub)
                                 .lineLimit(3)
                             Text(formatDateTime(comment.createdAt))
-                                .rmText(.caption)
+                                .rmTypography(.caption)
                                 .foregroundColor(rmTextSub)
                         }
                         .padding(.horizontal, 12)
@@ -369,7 +369,7 @@ struct ProfileView: View {
                 Image(systemName: "rectangle.portrait.and.arrow.right")
                     .font(.system(size: 14, weight: .semibold))
                 Text("Выйти из аккаунта")
-                    .rmText(.body, weight: .medium)
+                    .rmTypography(.body, weight: .medium)
                 Spacer()
             }
             .foregroundColor(rmLiveText)
@@ -390,11 +390,11 @@ struct ProfileView: View {
                 .frame(width: 26)
                 .accessibilityHidden(true)
             Text(title)
-                .rmText(.body)
+                .rmTypography(.body)
                 .foregroundColor(rmText)
             Spacer()
             Text(value)
-                .rmText(.subheadline, weight: .semibold, monospacedDigits: true)
+                .rmTypography(.subheadline, weight: .semibold, monospacedDigits: true)
                 .foregroundColor(rmTextSub)
         }
         .padding(.horizontal, 12)
@@ -442,7 +442,7 @@ struct ProfileView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(user.displayName)
-                    .rmText(.title3)
+                    .rmTypography(.title3)
                     .foregroundColor(rmText)
                     .lineLimit(2)
                 if user.emailVerified {
@@ -453,12 +453,12 @@ struct ProfileView: View {
                 }
             }
             Text(user.email)
-                .rmText(.subheadline)
+                .rmTypography(.subheadline)
                 .foregroundColor(rmTextSub)
                 .lineLimit(2)
             if let bio = user.bio, !bio.isEmpty {
                 Text(bio)
-                    .rmText(.footnote)
+                    .rmTypography(.footnote)
                     .foregroundColor(rmTextSub)
                     .lineLimit(2)
             }
@@ -489,7 +489,7 @@ struct ProfileView: View {
                 Image(systemName: "photo")
                     .font(.system(size: 12, weight: .semibold))
                 Text(uploadingAvatar ? "Загрузка…" : "Изменить фото")
-                    .rmText(.footnote, weight: .semibold)
+                    .rmTypography(.footnote, weight: .semibold)
                     .lineLimit(1)
             }
             .foregroundColor(rmText)
@@ -716,11 +716,11 @@ private struct RatingRow: View {
                 .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(rating.title.isEmpty ? "Трек #\(rating.trackId)" : rating.title)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmText)
                     .lineLimit(1)
                 Text(rating.artist)
-                    .rmText(.footnote)
+                    .rmTypography(.footnote)
                     .foregroundColor(rmTextSub)
                     .lineLimit(1)
             }

@@ -86,7 +86,7 @@ struct HistoryView: View {
                                 onTap: { navigate(.track(item.id)) },
                                 leading: AnyView(
                                     Text(formatTime(item.playedAt))
-                                        .rmText(.footnote, weight: .semibold, monospacedDigits: true)
+                                        .rmTypography(.footnote, weight: .semibold, monospacedDigits: true)
                                         .foregroundColor(rmAccentText)
                                         .frame(minWidth: 40, alignment: .leading)
                                 ),
@@ -157,17 +157,17 @@ struct HistoryView: View {
             }
             VStack(spacing: 2) {
                 Text(relativeDayLabel(selectedDate))
-                    .rmText(.body, weight: .semibold)
+                    .rmTypography(.body, weight: .semibold)
                     .foregroundColor(rmText)
                 Text(dateKeyString)
-                    .rmText(.caption)
+                    .rmTypography(.caption)
                     .foregroundColor(rmTextSub)
                 if dateKeyString != todayKey {
                     Button("Вернуться к сегодня") {
                         dateKeyString = todayKey
                         selectedHour = nil
                     }
-                    .rmText(.footnote, weight: .semibold)
+                    .rmTypography(.footnote, weight: .semibold)
                     .foregroundColor(rmAccentText)
                     .frame(minHeight: 32)
                     .buttonStyle(.plain)

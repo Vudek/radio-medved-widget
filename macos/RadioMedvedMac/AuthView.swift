@@ -147,7 +147,7 @@ struct AuthView: View {
                 Button("Готово") {
                     finishVK()
                 }
-                .rmText(.subheadline, weight: .semibold)
+                .rmTypography(.subheadline, weight: .semibold)
                 .foregroundColor(rmAccentText)
                 .frame(minHeight: 44)
                 .buttonStyle(.plain)
@@ -161,7 +161,7 @@ struct AuthView: View {
                 Button("Отмена") {
                     dismiss()
                 }
-                .rmText(.subheadline, weight: .semibold)
+                .rmTypography(.subheadline, weight: .semibold)
                 .foregroundColor(rmAccentText)
                 .frame(minHeight: 44)
                 .buttonStyle(.plain)
@@ -184,7 +184,7 @@ struct AuthView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("name@example.com", text: $email)
                         .textFieldStyle(.plain)
-                        .rmText(.body)
+                        .rmTypography(.body)
                         .foregroundColor(rmText)
                         .rmField()
                         .accessibilityLabel("Электронная почта")
@@ -207,10 +207,10 @@ struct AuthView: View {
                     HStack(alignment: .center, spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Код отправлен на")
-                                .rmText(.caption)
+                                .rmTypography(.caption)
                                 .foregroundColor(rmTextSub)
                             Text(email)
-                                .rmText(.subheadline, weight: .semibold)
+                                .rmTypography(.subheadline, weight: .semibold)
                                 .foregroundColor(rmText)
                                 .lineLimit(1)
                         }
@@ -219,14 +219,14 @@ struct AuthView: View {
                             step = .email
                             error = nil
                         }
-                        .rmText(.subheadline, weight: .semibold)
+                        .rmTypography(.subheadline, weight: .semibold)
                         .foregroundColor(rmAccentText)
                         .frame(minHeight: 44)
                         .buttonStyle(.plain)
                     }
                     TextField("6-значный код", text: codeBinding)
                         .textFieldStyle(.plain)
-                        .rmText(.title3, weight: .medium, monospacedDigits: true)
+                        .rmTypography(.title3, weight: .medium, monospacedDigits: true)
                         .foregroundColor(rmText)
                         .rmField()
                         .accessibilityLabel("Код из письма")
@@ -234,7 +234,7 @@ struct AuthView: View {
                     if isNew {
                         RmDivider()
                         Text("Регистрация")
-                            .rmText(.subheadline, weight: .semibold)
+                            .rmTypography(.subheadline, weight: .semibold)
                             .foregroundColor(rmTextSub)
                         HStack(spacing: 8) {
                             RmMenuPicker(
@@ -247,12 +247,12 @@ struct AuthView: View {
                         }
                         TextField("Имя или ник (необязательно)", text: usernameBinding)
                             .textFieldStyle(.plain)
-                            .rmText(.body)
+                            .rmTypography(.body)
                             .foregroundColor(rmText)
                             .rmField()
                             .accessibilityLabel("Имя или ник")
                         Text("Пол нужен для завершения регистрации, имя можно указать позже.")
-                            .rmText(.caption)
+                            .rmTypography(.caption)
                             .foregroundColor(rmTextSub)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -268,13 +268,13 @@ struct AuthView: View {
 
                     if cooldown > 0 {
                         Text("Отправить код повторно можно через \(cooldown) с")
-                            .rmText(.footnote)
+                            .rmTypography(.footnote)
                             .foregroundColor(rmTextSub)
                     } else {
                         Button("Отправить код повторно") {
                             sendCode(email)
                         }
-                        .rmText(.subheadline, weight: .semibold)
+                        .rmTypography(.subheadline, weight: .semibold)
                         .foregroundColor(rmAccentText)
                         .frame(minHeight: 44)
                         .buttonStyle(.plain)
@@ -295,7 +295,7 @@ struct AuthView: View {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Email", text: $email)
                     .textFieldStyle(.plain)
-                    .rmText(.body)
+                    .rmTypography(.body)
                     .foregroundColor(rmText)
                     .rmField()
                     .accessibilityLabel("Email")
@@ -308,7 +308,7 @@ struct AuthView: View {
                         }
                     }
                     .textFieldStyle(.plain)
-                    .rmText(.body)
+                    .rmTypography(.body)
                     .foregroundColor(rmText)
                     .rmField()
                     .accessibilityLabel("Пароль")
@@ -348,7 +348,7 @@ struct AuthView: View {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     Text("Войти через ВКонтакте")
-                        .rmText(.headline)
+                        .rmTypography(.headline)
                     Spacer(minLength: 0)
                 }
                 .foregroundColor(.white)
@@ -383,7 +383,7 @@ struct AuthView: View {
                         .tint(rmAccentText)
                         .scaleEffect(0.8)
                     Text("Проверяем вход…")
-                        .rmText(.footnote)
+                        .rmTypography(.footnote)
                         .foregroundColor(rmTextSub)
                 }
                 .padding(.vertical, 8)

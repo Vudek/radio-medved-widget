@@ -97,7 +97,7 @@ struct ChartView: View {
                 HStack(spacing: 10) {
                     VStack(spacing: 2) {
                         Text("\(item.position)")
-                            .rmText(.title3, weight: .bold, monospacedDigits: true)
+                            .rmTypography(.title3, weight: .bold, monospacedDigits: true)
                             .foregroundColor(item.position <= 3 ? rmAccentText : rmText)
                         Image(systemName: arrowSymbol(item.arrow))
                             .font(.system(size: 10, weight: .bold))
@@ -109,11 +109,11 @@ struct ChartView: View {
                         .frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title)
-                            .rmText(.body, weight: .semibold)
+                            .rmTypography(.body, weight: .semibold)
                             .foregroundColor(rmText)
                             .lineLimit(2)
                         Text(item.artist)
-                            .rmText(.subheadline)
+                            .rmTypography(.subheadline)
                             .foregroundColor(rmTextSub)
                             .lineLimit(1)
                         HStack(spacing: 8) {
@@ -121,12 +121,12 @@ struct ChartView: View {
                                 Image(systemName: "heart")
                                     .font(.system(size: 10, weight: .semibold))
                                 Text("\(item.likeCount)")
-                                    .rmText(.caption)
+                                    .rmTypography(.caption)
                             }
                             .foregroundColor(rmTextSub)
                             if let previous = item.prevPosition, previous != item.position {
                                 Text("Было: #\(previous)")
-                                    .rmText(.caption)
+                                    .rmTypography(.caption)
                                     .foregroundColor(rmTextSub)
                             }
                         }
@@ -315,7 +315,7 @@ struct NewView: View {
                         CoverArt(url: track.coverURL, cornerRadius: 10)
                             .frame(width: 54, height: 54)
                         Text("#\(slot.sortOrder)")
-                            .rmText(.caption2, weight: .bold)
+                            .rmTypography(.caption2, weight: .bold)
                             .foregroundColor(rmOnAccent)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -325,18 +325,18 @@ struct NewView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .rmText(.body, weight: .semibold)
+                            .rmTypography(.body, weight: .semibold)
                             .foregroundColor(rmText)
                             .lineLimit(2)
                         Text(track.artist)
-                            .rmText(.subheadline)
+                            .rmTypography(.subheadline)
                             .foregroundColor(rmTextSub)
                             .lineLimit(2)
                         HStack(spacing: 10) {
                             Label("\(track.likeCount)", systemImage: "heart")
                             Label(formatCount(track.playCount), systemImage: "play.fill")
                         }
-                        .rmText(.caption)
+                        .rmTypography(.caption)
                         .foregroundColor(rmTextSub)
                     }
                     Spacer(minLength: 4)
@@ -414,10 +414,10 @@ struct PodcastsView: View {
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Telegram")
-                                    .rmText(.body, weight: .semibold)
+                                    .rmTypography(.body, weight: .semibold)
                                     .foregroundColor(rmText)
                                 Text("Новые выпуски и анонсы")
-                                    .rmText(.footnote)
+                                    .rmTypography(.footnote)
                                     .foregroundColor(rmTextSub)
                             }
                             Spacer()
@@ -469,24 +469,24 @@ struct PodcastsView: View {
                     .frame(width: 78, height: 78)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(podcast.title)
-                        .rmText(.headline)
+                        .rmTypography(.headline)
                         .foregroundColor(rmText)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if !podcast.description.isEmpty {
                         Text(podcast.description.components(separatedBy: "\n").first ?? "")
-                            .rmText(.subheadline)
+                            .rmTypography(.subheadline)
                             .foregroundColor(rmTextSub)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
                     HStack(spacing: 8) {
                         Text(podcast.isComingSoon ? "Скоро" : rmCount(podcast.episodes.count, "выпуск", "выпуска", "выпусков"))
-                            .rmText(.caption, weight: .semibold)
+                            .rmTypography(.caption, weight: .semibold)
                             .foregroundColor(podcast.isComingSoon ? rmAccentText : rmTextSub)
                         if let first = podcast.episodes.first {
                             Text(first.date)
-                                .rmText(.caption)
+                                .rmTypography(.caption)
                                 .foregroundColor(rmTextSub)
                         }
                     }
@@ -609,11 +609,11 @@ struct PodcastDetailView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if podcast.isComingSoon {
                         Text("Скоро")
-                            .rmText(.subheadline, weight: .semibold)
+                            .rmTypography(.subheadline, weight: .semibold)
                             .foregroundColor(rmAccentText)
                     } else {
                         Text(rmCount(podcast.episodes.count, "выпуск", "выпуска", "выпусков"))
-                            .rmText(.subheadline, weight: .semibold)
+                            .rmTypography(.subheadline, weight: .semibold)
                             .foregroundColor(rmTextSub)
                     }
                 }
@@ -621,7 +621,7 @@ struct PodcastDetailView: View {
             }
             if !podcast.description.isEmpty {
                 Text(podcast.description)
-                    .rmText(.subheadline)
+                    .rmTypography(.subheadline)
                     .foregroundColor(rmTextSub)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -668,12 +668,12 @@ struct PodcastDetailView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Выпуск #\(episode.num)")
-                        .rmText(.body, weight: .semibold)
+                        .rmTypography(.body, weight: .semibold)
                         .foregroundColor(rmText)
                         .lineLimit(2)
                     if !meta.isEmpty {
                         Text(meta)
-                            .rmText(.subheadline)
+                            .rmTypography(.subheadline)
                             .foregroundColor(rmTextSub)
                             .lineLimit(2)
                     }
@@ -684,7 +684,7 @@ struct PodcastDetailView: View {
                         expandedEpisodeId = expanded ? nil : episode.id
                         RmHaptics.selection()
                     }
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmAccentText)
                     .frame(minHeight: 44)
                     .buttonStyle(.plain)
@@ -693,7 +693,7 @@ struct PodcastDetailView: View {
             }
             if expanded && !episode.description.isEmpty {
                 Text(episode.description)
-                    .rmText(.subheadline)
+                    .rmTypography(.subheadline)
                     .foregroundColor(rmTextSub)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)

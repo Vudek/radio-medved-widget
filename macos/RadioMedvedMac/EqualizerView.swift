@@ -37,7 +37,7 @@ struct EqualizerView: View {
                             )
                         ) {
                             Text("Эквалайзер")
-                                .rmText(.headline)
+                                .rmTypography(.headline)
                                 .foregroundColor(rmText)
                         }
                         .toggleStyle(.switch)
@@ -50,7 +50,7 @@ struct EqualizerView: View {
                                     .foregroundColor(player.isPlaying ? rmAccentText : rmTextSub)
                                     .accessibilityHidden(true)
                                 Text(nowPlayingText(current))
-                                    .rmText(.footnote)
+                                    .rmTypography(.footnote)
                                     .foregroundColor(rmTextSub)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -66,7 +66,7 @@ struct EqualizerView: View {
                 RmListCard {
                     HStack(spacing: 8) {
                         Text("Пресет")
-                            .rmText(.body)
+                            .rmTypography(.body)
                             .foregroundColor(rmText)
                         Spacer(minLength: 8)
                         presetMenu
@@ -88,11 +88,11 @@ struct EqualizerView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Предусилитель")
-                                .rmText(.body)
+                                .rmTypography(.body)
                                 .foregroundColor(rmText)
                             Spacer()
                             Text(formatDb(settings.preampDb))
-                                .rmText(.subheadline, weight: .semibold, monospacedDigits: true)
+                                .rmTypography(.subheadline, weight: .semibold, monospacedDigits: true)
                                 .foregroundColor(rmTextSub)
                         }
                         Slider(
@@ -116,7 +116,7 @@ struct EqualizerView: View {
                     RmHaptics.impact(.medium)
                 } label: {
                     Text("Сбросить настройки эквалайзера")
-                        .rmText(.headline)
+                        .rmTypography(.headline)
                         .foregroundColor(rmAccentText)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(rmBgElev))
@@ -150,7 +150,7 @@ struct EqualizerView: View {
         } label: {
             HStack(spacing: 6) {
                 Text(isCustom ? "Пользовательская" : selectedPresetName)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmAccentText)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
@@ -201,7 +201,7 @@ struct EqualizerView: View {
         let gain = settings.gains.indices.contains(index) ? settings.gains[index] : 0
         return VStack(spacing: 4) {
             Text(formatDb(gain))
-                .rmText(.caption2, weight: .semibold, monospacedDigits: true)
+                .rmTypography(.caption2, weight: .semibold, monospacedDigits: true)
                 .foregroundColor(abs(gain) > 0.05 ? rmAccentText : rmTextSub)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -214,7 +214,7 @@ struct EqualizerView: View {
             }
             .frame(height: 172)
             Text(eqBandLabels[index])
-                .rmText(.caption2, weight: .medium)
+                .rmTypography(.caption2, weight: .medium)
                 .foregroundColor(rmTextSub)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

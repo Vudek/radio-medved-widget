@@ -58,7 +58,7 @@ struct PlayerView: View {
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(artist.isEmpty ? "Radio Medved" : artist)
-                    .rmText(.subheadline)
+                    .rmTypography(.subheadline)
                     .foregroundColor(rmTextSub)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -66,15 +66,15 @@ struct PlayerView: View {
                     let channelName = model.channels.first(where: { $0.id == current.channelId })?.displayName
                         ?? (current.channelId == "zoomer" ? "Zoomer Radio" : "Radio Medved")
                     Text("\(channelName) · AAC \(current.quality ?? "320")")
-                        .rmText(.footnote, weight: .semibold)
+                        .rmTypography(.footnote, weight: .semibold)
                         .foregroundColor(rmAccentText)
                 } else if current.kind == .episode {
                     Text("Подкаст")
-                        .rmText(.footnote, weight: .semibold)
+                        .rmTypography(.footnote, weight: .semibold)
                         .foregroundColor(rmAccentText)
                 } else if current.kind == .preview {
                     Text("Превью трека")
-                        .rmText(.footnote, weight: .semibold)
+                        .rmTypography(.footnote, weight: .semibold)
                         .foregroundColor(rmAccentText)
                 }
             }
@@ -107,7 +107,7 @@ struct PlayerView: View {
             }
 
             Text("Системная громкость, вывод звука и экран блокировки Mac управляются в Пункте управления macOS. Уровень радио меняет только громкость этого приложения.")
-                .rmText(.caption)
+                .rmTypography(.caption)
                 .foregroundColor(rmTextSub)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -126,7 +126,7 @@ struct PlayerView: View {
                         .fill(Color.white)
                         .frame(width: 5, height: 5)
                     Text("В ЭФИРЕ")
-                        .rmText(.caption2, weight: .bold)
+                        .rmTypography(.caption2, weight: .bold)
                         .foregroundColor(.white)
                 }
                 .padding(.horizontal, 9)
@@ -161,7 +161,7 @@ struct PlayerView: View {
                 Spacer()
                 Text(formatDuration(player.duration))
             }
-            .rmText(.caption, weight: .medium, monospacedDigits: true)
+            .rmTypography(.caption, weight: .medium, monospacedDigits: true)
             .foregroundColor(rmTextSub)
         }
         .frame(maxWidth: .infinity)
@@ -303,12 +303,12 @@ struct PlayerView: View {
                     ? "Звук выключен"
                     : "\(Int((player.volume * 100).rounded())) процентов")
                 Text("\(Int((player.volume * 100).rounded()))%")
-                    .rmText(.caption, weight: .medium, monospacedDigits: true)
+                    .rmTypography(.caption, weight: .medium, monospacedDigits: true)
                     .foregroundColor(rmTextSub)
                     .frame(width: 40, alignment: .trailing)
             }
             Text("Уровень радио синхронизируется с аккаунтом и устройствами в локальной сети. Системная громкость и аудиовыход — в Пункте управления macOS.")
-                .rmText(.caption)
+                .rmTypography(.caption)
                 .foregroundColor(rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -334,7 +334,7 @@ struct AboutView: View {
                                 .foregroundColor(rmText)
                             if !model.settings.aboutText.isEmpty {
                                 Text(model.settings.aboutText)
-                                    .rmText(.subheadline)
+                                    .rmTypography(.subheadline)
                                     .foregroundColor(rmTextSub)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -342,7 +342,7 @@ struct AboutView: View {
                     }
                     if !model.settings.infoAboutText.isEmpty {
                         Text(model.settings.infoAboutText)
-                            .rmText(.body)
+                            .rmTypography(.body)
                             .foregroundColor(rmText)
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -361,7 +361,7 @@ struct AboutView: View {
                     if !model.settings.infoContactsText.isEmpty {
                         RmDivider()
                         Text(model.settings.infoContactsText)
-                            .rmText(.subheadline)
+                            .rmTypography(.subheadline)
                             .foregroundColor(rmTextSub)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 12)
@@ -410,7 +410,7 @@ struct AboutView: View {
                 if !model.settings.infoRightsText.isEmpty {
                     RmGroupHeader(title: model.settings.infoRightsTitle.isEmpty ? "Правообладателям" : model.settings.infoRightsTitle)
                     Text(model.settings.infoRightsText)
-                        .rmText(.subheadline)
+                        .rmTypography(.subheadline)
                         .foregroundColor(rmTextSub)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -422,10 +422,10 @@ struct AboutView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Radio Medved для macOS · версия \(AppInfo.version)")
-                        .rmText(.footnote, weight: .semibold)
+                        .rmTypography(.footnote, weight: .semibold)
                         .foregroundColor(rmTextSub)
                     Text("Потоки, метаданные, обложки, каталог и аккаунт — с официального сайта radiomedved.ru. Названия, логотипы, контент и аудиопотоки принадлежат их правообладателям.")
-                        .rmText(.caption)
+                        .rmTypography(.caption)
                         .foregroundColor(rmTextSub)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -454,16 +454,16 @@ struct AboutView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Email")
-                        .rmText(.body, weight: .semibold)
+                        .rmTypography(.body, weight: .semibold)
                         .foregroundColor(rmText)
                     Text(model.settings.infoEmail)
-                        .rmText(.footnote)
+                        .rmTypography(.footnote)
                         .foregroundColor(rmTextSub)
                         .lineLimit(2)
                 }
                 Spacer()
                 Text(copiedEmail ? "Скопировано" : "Копировать")
-                    .rmText(.footnote, weight: .semibold)
+                    .rmTypography(.footnote, weight: .semibold)
                     .foregroundColor(rmAccentText)
             }
             .frame(minHeight: 44)
@@ -511,10 +511,10 @@ private struct LinkRow: View {
                 iconView
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .rmText(.body, weight: .semibold)
+                        .rmTypography(.body, weight: .semibold)
                         .foregroundColor(rmText)
                     Text(subtitle)
-                        .rmText(.footnote)
+                        .rmTypography(.footnote)
                         .foregroundColor(rmTextSub)
                         .lineLimit(2)
                 }

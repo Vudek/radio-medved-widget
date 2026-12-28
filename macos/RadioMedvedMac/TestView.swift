@@ -157,7 +157,7 @@ struct TestView: View {
                     .foregroundColor(rmText)
                     .multilineTextAlignment(.center)
                 Text("Прослушайте короткие фрагменты, поставьте оценку от 1 до 5 и выберите реакцию. Ответы помогут редакции составить эфир.")
-                    .rmText(.subheadline)
+                    .rmTypography(.subheadline)
                     .foregroundColor(rmTextSub)
                     .multilineTextAlignment(.center)
                     .lineSpacing(2)
@@ -254,7 +254,7 @@ struct TestView: View {
                 .foregroundColor(rmText)
                 .multilineTextAlignment(.center)
             Text("Ответы сохранены. Они помогают редакции эфира.")
-                .rmText(.subheadline)
+                .rmTypography(.subheadline)
                 .foregroundColor(rmTextSub)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -276,7 +276,7 @@ struct TestView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Трек \(currentIndex + 1) из \(session.tracks.count)")
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmTextSub)
                 ProgressView(value: Double(currentIndex + 1), total: Double(max(session.tracks.count, 1)))
                     .tint(rmAccentText)
@@ -300,7 +300,7 @@ struct TestView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Оценка")
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmText)
                 HStack(spacing: 2) {
                     ForEach(1..<6, id: \.self) { value in
@@ -323,7 +323,7 @@ struct TestView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Реакция")
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmText)
                 LazyVGrid(
                     columns: [GridItem(.adaptive(minimum: 96), spacing: 8)],
@@ -341,7 +341,7 @@ struct TestView: View {
                                     .frame(width: 8, height: 8)
                                     .accessibilityHidden(true)
                                 Text(option.label)
-                                    .rmText(.footnote, weight: .semibold)
+                                    .rmTypography(.footnote, weight: .semibold)
                                     .foregroundColor(rmText)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
@@ -431,19 +431,19 @@ struct TestView: View {
         let centered = dynamicTypeSize.isAccessibilitySize
         return VStack(alignment: centered ? .center : .leading, spacing: 5) {
             Text(track.title)
-                .rmText(.title3)
+                .rmTypography(.title3)
                 .foregroundColor(rmText)
                 .lineLimit(3)
                 .multilineTextAlignment(centered ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)
             Text(track.artist)
-                .rmText(.subheadline)
+                .rmTypography(.subheadline)
                 .foregroundColor(rmTextSub)
                 .lineLimit(2)
             Text(isPreviewPlaying && player.isPlaying
                  ? "Фрагмент воспроизводится"
                  : "Нажмите на обложку, чтобы прослушать фрагмент")
-                .rmText(.footnote)
+                .rmTypography(.footnote)
                 .foregroundColor(isPreviewPlaying && player.isPlaying ? rmAccentText : rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)
         }

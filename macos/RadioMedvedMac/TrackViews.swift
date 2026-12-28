@@ -215,14 +215,14 @@ struct TrackDetailView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Text(track.artist)
-                .rmText(.subheadline, weight: .semibold)
+                .rmTypography(.subheadline, weight: .semibold)
                 .foregroundColor(rmTextSub)
                 .multilineTextAlignment(.center)
             HStack(spacing: 12) {
                 Label("\(track.likeCount)", systemImage: "heart")
                 Label(formatCount(track.playCount), systemImage: "play.fill")
             }
-            .rmText(.footnote)
+            .rmTypography(.footnote)
             .foregroundColor(rmTextSub)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(track.likeCount) отметок «Нравится», \(track.playCount) прослушиваний")
@@ -250,7 +250,7 @@ struct TrackDetailView: View {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 13, weight: .semibold))
                         Text("Поделиться треком")
-                            .rmText(.subheadline, weight: .semibold)
+                            .rmTypography(.subheadline, weight: .semibold)
                     }
                     .foregroundColor(rmAccentText)
                     .frame(minHeight: 44)
@@ -307,7 +307,7 @@ struct TrackDetailView: View {
                 SectionTitle(title: "Комментарии (\(comments.count))")
                 if comments.isEmpty {
                     Text("Пока нет комментариев. Напишите первым.")
-                        .rmText(.subheadline)
+                        .rmTypography(.subheadline)
                         .foregroundColor(rmTextSub)
                         .padding(.vertical, 4)
                 }
@@ -329,7 +329,7 @@ struct TrackDetailView: View {
                     VStack(alignment: .trailing, spacing: 8) {
                         TextField("Поделитесь впечатлением о треке…", text: $commentText, axis: .vertical)
                             .textFieldStyle(.plain)
-                            .rmText(.body)
+                            .rmTypography(.body)
                             .foregroundColor(rmText)
                             .lineLimit(3...6)
                             .rmField(minHeight: 72)
@@ -347,7 +347,7 @@ struct TrackDetailView: View {
                 }
             } else {
                 Text("Комментарии отключены")
-                    .rmText(.subheadline)
+                    .rmTypography(.subheadline)
                     .foregroundColor(rmTextSub)
             }
         }
@@ -479,7 +479,7 @@ private struct ExternalLinkChip: View {
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Text(link.name)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmText)
                     .lineLimit(1)
             }
@@ -504,17 +504,17 @@ private struct CommentCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
                 Text(String(comment.username.prefix(1)).uppercased())
-                    .rmText(.subheadline, weight: .bold)
+                    .rmTypography(.subheadline, weight: .bold)
                     .foregroundColor(rmAccentText)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(rmFieldFill))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(comment.username)
-                        .rmText(.subheadline, weight: .semibold)
+                        .rmTypography(.subheadline, weight: .semibold)
                         .foregroundColor(rmText)
                     Text(formatDateTime(comment.createdAt))
-                        .rmText(.caption)
+                        .rmTypography(.caption)
                         .foregroundColor(rmTextSub)
                 }
                 Spacer()
@@ -530,7 +530,7 @@ private struct CommentCardView: View {
                 }
             }
             Text(comment.body)
-                .rmText(.body)
+                .rmTypography(.body)
                 .foregroundColor(rmText)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -541,7 +541,7 @@ private struct CommentCardView: View {
                         Image(systemName: comment.isLiked ? "heart.fill" : "heart")
                             .font(.system(size: 12, weight: .semibold))
                         Text("\(comment.likesCount)")
-                            .rmText(.footnote, weight: .semibold, monospacedDigits: true)
+                            .rmTypography(.footnote, weight: .semibold, monospacedDigits: true)
                     }
                     .foregroundColor(comment.isLiked ? rmLiveText : rmTextSub)
                     .padding(.horizontal, 10)

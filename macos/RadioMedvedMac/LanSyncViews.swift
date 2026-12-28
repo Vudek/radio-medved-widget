@@ -33,17 +33,17 @@ struct LanSyncCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Локальная сеть")
-                        .rmText(.body, weight: .semibold)
+                        .rmTypography(.body, weight: .semibold)
                         .foregroundColor(rmText)
                     Text(statusText)
-                        .rmText(.footnote)
+                        .rmTypography(.footnote)
                         .foregroundColor(rmTextSub)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 if !lan.peers.isEmpty {
                     Text("\(lan.peers.count)")
-                        .rmText(.subheadline, weight: .bold, monospacedDigits: true)
+                        .rmTypography(.subheadline, weight: .bold, monospacedDigits: true)
                         .foregroundColor(rmAccentText)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 28)
@@ -63,7 +63,7 @@ struct LanSyncCard: View {
             }
 
             Text("Локальная сеть · без шифрования. Эфир, громкость и эквалайзер синхронизируются с устройствами Radio Medved в этой же сети автоматически. Канал: \(transportText).")
-                .rmText(.caption)
+                .rmTypography(.caption)
                 .foregroundColor(rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -81,11 +81,11 @@ struct LanSyncCard: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(peer.name)
-                    .rmText(.subheadline, weight: .semibold)
+                    .rmTypography(.subheadline, weight: .semibold)
                     .foregroundColor(rmText)
                     .lineLimit(1)
                 Text(peerSubtitle(peer))
-                    .rmText(.caption)
+                    .rmTypography(.caption)
                     .foregroundColor(rmTextSub)
                     .lineLimit(1)
             }

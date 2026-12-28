@@ -381,7 +381,7 @@ struct WidgetTabBar: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .frame(height: 20)
                             Text(tab.title)
-                                .rmText(.caption2, weight: selected ? .semibold : .medium)
+                                .rmTypography(.caption2, weight: selected ? .semibold : .medium)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
@@ -438,12 +438,12 @@ struct MiniPlayerBar: View {
                                             .accessibilityHidden(true)
                                     }
                                     Text(title.isEmpty ? "Сейчас играет" : title)
-                                        .rmText(.subheadline, weight: .semibold)
+                                        .rmTypography(.subheadline, weight: .semibold)
                                         .foregroundColor(rmText)
                                         .lineLimit(1)
                                 }
                                 Text(subtitle.isEmpty ? (isLive ? "Прямой эфир" : "") : subtitle)
-                                    .rmText(.caption)
+                                    .rmTypography(.caption)
                                     .foregroundColor(rmTextSub)
                                     .lineLimit(1)
                             }
