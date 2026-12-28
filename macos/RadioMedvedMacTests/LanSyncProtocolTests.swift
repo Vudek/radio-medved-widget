@@ -11,7 +11,7 @@ final class LanSyncProtocolTests: XCTestCase {
     private func makeState(
         rev: Int = 0,
         deviceId: String? = nil,
-        activeDeviceId: String? = activeId,
+        activeDeviceId: String? = "8a7e6c1b-2d3f-4a5b-9c0d-1e2f3a4b5c6d",
         volume: Float = 0.8,
         muted: Bool = false,
         playback: LanSyncPlayback? = LanSyncPlayback(station: "medved", quality: "320", playing: true),

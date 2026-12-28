@@ -115,14 +115,14 @@ final class AppModel: ObservableObject {
         return LanNowPlayingPayload(title: title, artist: artist)
     }
 
-    private func channel(for station: String) -> Channel {
+    private func channelForStation(_ station: String) -> Channel {
         channels.first(where: { $0.id == station })
             ?? Channel.fallback.first(where: { $0.id == station })
             ?? Channel.fallback[0]
     }
 
     private func applyRemotePlayback(_ playback: LanPlaybackPayload) {
-        let channel = playback.station.map { channel(for: $0) }
+        let channel = playback.station.map { channelForStation($0) }
         player.applyRemotePlayback(channel: channel, quality: playback.quality, playing: playback.playing)
     }
 
@@ -148,7 +148,7 @@ final class AppModel: ObservableObject {
             if activeDeviceId == lanSync.deviceId {
                 player.clearSavedRemoteLive()
             } else if let remotePlayback = rememberedRemote {
-                let channel = remotePlayback.station.map { channel(for: $0) }
+                let channel = remotePlayback.station.map { channelForStation($0) }
                 player.rememberRemotePlayback(
                     channel: channel,
                     quality: remotePlayback.quality,
@@ -160,7 +160,7 @@ final class AppModel: ObservableObject {
         case .applyLocally(let remotePlayback):
             applyRemotePlayback(remotePlayback)
         case .mirrorLocally(let remotePlayback):
-            let channel = remotePlayback.station.map { channel(for: $0) }
+            let channel = remotePlayback.station.map { channelForStation($0) }
             player.applyMirroredPlayback(
                 channel: channel,
                 quality: remotePlayback.quality,
