@@ -323,7 +323,7 @@ final class UpdateSupportTests: XCTestCase {
         let data = try PropertyListSerialization.data(
             fromPropertyList: plist,
             format: .xml,
-            options: []
+            options: 0
         )
         try data.write(to: contents.appendingPathComponent("Info.plist"))
 
