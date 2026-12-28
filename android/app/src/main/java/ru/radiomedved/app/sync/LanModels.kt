@@ -2,14 +2,15 @@ package ru.radiomedved.app.sync
 
 import kotlinx.serialization.Serializable
 
-/** Protocol constants for LAN Sync v1 (docs/LAN_SYNC.md). */
-const val LAN_PROTOCOL_VERSION = 1
+/** Protocol constants for LAN Sync v2 (docs/LAN_SYNC.md). */
+const val LAN_PROTOCOL_VERSION = 2
 const val LAN_PORT = 47820
 const val LAN_MULTICAST_GROUP = "239.255.77.77"
 const val LAN_BROADCAST_ADDRESS = "255.255.255.255"
 const val LAN_NSD_SERVICE_TYPE = "_radiomedved._udp"
 const val LAN_PLATFORM_ANDROID = "android"
 const val LAN_MAX_DEVICE_NAME = 48
+const val LAN_MAX_DEVICE_ID_LENGTH = 128
 const val LAN_HEARTBEAT_MS = 2_000L
 const val LAN_PEER_TIMEOUT_MS = 6_000L
 const val LAN_DIRTY_THROTTLE_MS = 40L
@@ -51,6 +52,7 @@ data class LanStatePacket(
     val platform: String,
     val rev: Long,
     val sentAt: Long = 0L,
+    val activeDeviceId: String? = null,
     val volume: Float = 1f,
     val muted: Boolean = false,
     val playback: LanPlayback? = null,
@@ -88,6 +90,7 @@ data class LanSyncPayload(
     val muted: Boolean,
     val playback: LanPlayback?,
     val equalizer: LanEqualizer,
+    val activeDeviceId: String? = null,
 )
 
 fun LanStatePacket.syncPayload(): LanSyncPayload = LanSyncPayload(
@@ -95,6 +98,7 @@ fun LanStatePacket.syncPayload(): LanSyncPayload = LanSyncPayload(
     muted = muted,
     playback = playback,
     equalizer = equalizer,
+    activeDeviceId = activeDeviceId,
 )
 
 /** Planned local effect of an accepted remote state packet. */
@@ -103,6 +107,8 @@ data class LanRemoteApply(
     val muted: Boolean,
     val equalizer: LanEqualizer,
     val playback: LanPlayback?,
+    val activeDeviceId: String? = null,
+    val applyActiveDeviceId: Boolean = false,
 )
 
 /** Result of feeding a received state packet to the Lamport/peer state machine. */

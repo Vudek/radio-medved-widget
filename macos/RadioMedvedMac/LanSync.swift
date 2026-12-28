@@ -4,10 +4,10 @@ import Network
 import Darwin
 import AppKit
 
-// LAN Sync v1 для macOS (docs/LAN_SYNC.md).
+// LAN Sync v2 для macOS (docs/LAN_SYNC.md).
 //
 // Транспорт:
-//  • Bonjour/mDNS: NWListener публикует `_radiomedved._udp` (TXT: v=1, id, name,
+//  • Bonjour/mDNS: NWListener публикует `_radiomedved._udp` (TXT: v=2, id, name,
 //    platform=macos) и принимает unicast; NWBrowser ищет соседей и отправляет
 //    им state-датаграммы unicast через NWConnection.
 //  • Multicast 239.255.77.77:47820 (TTL=1, loopback) + broadcast
@@ -208,12 +208,15 @@ final class LanUDPTransport {
 @MainActor
 final class LanSyncService: ObservableObject {
     @Published private(set) var peers: [LanSyncPeer] = []
+    /// deviceId активного устройства эфира или nil, если владелец ещё не выбран.
+    @Published private(set) var activeDeviceId: String? = nil
     @Published private(set) var isRunning = false
     @Published private(set) var udpAvailable = false
     @Published private(set) var bonjourReady = false
 
     let deviceId: String
     let deviceName: String
+    var platform: String { LanSyncConstants.platform }
 
     private static let deviceIdKey = "rm_lan_device_id"
 
@@ -240,8 +243,31 @@ final class LanSyncService: ObservableObject {
     private var lastSentAt: Date?
     private var lastAnnouncedPayload: LanSyncPayload?
     private var isApplyingRemote = false
+    private var isApplyingLocalSelection = false
     private var started = false
     private var activityToken: NSObjectProtocol?
+
+    var onlinePeerIds: Set<String> {
+        Set(peerRegistry.peers.keys)
+    }
+
+    /// Роль этого устройства для live-эфира (owner / mirror / unassigned).
+    var audioRole: LanSyncAudioRole {
+        LanSyncOwnership.audioRole(
+            activeDeviceId: activeDeviceId,
+            selfDeviceId: deviceId,
+            onlinePeerIds: onlinePeerIds
+        )
+    }
+
+    /// Активный peer исчез из сети (bye/таймаут), но activeDeviceId ещё указывает на него.
+    var isActiveUnavailable: Bool {
+        LanSyncOwnership.isActiveUnavailable(
+            activeDeviceId: activeDeviceId,
+            selfDeviceId: deviceId,
+            onlinePeerIds: onlinePeerIds
+        )
+    }
 
     private var bonjourServiceName: String {
         "RadioMedved-\(deviceId.prefix(8))"
@@ -266,6 +292,54 @@ final class LanSyncService: ObservableObject {
             self.deviceId = generated
         }
         self.deviceName = LanSyncNormalize.defaultMacDeviceName()
+        player.audioRoleProvider = { [weak self] in
+            self?.audioRole ?? .owner
+        }
+        player.isRemoteActiveDeviceProvider = { [weak self] in
+            guard let self = self, let active = self.activeDeviceId else { return false }
+            return active != self.deviceId
+        }
+        player.onLocalLiveCommand = { [weak self] in
+            self?.handleLocalLiveCommand()
+        }
+    }
+
+    // MARK: Active device selection
+
+    /// Выбор устройства воспроизведения: только self или онлайн-peer.
+    /// Меняет activeDeviceId, переносит/освобождает локальный звук, поднимает
+    /// rev и рассылает state. Повторный выбор уже активного устройства не
+    /// создаёт лишний пакет, если состояние не изменилось.
+    func selectActiveDevice(_ id: String) {
+        guard let candidate = LanSyncNormalize.activeDeviceId(id),
+              LanSyncOwnership.canSelect(
+                candidate,
+                selfDeviceId: deviceId,
+                onlinePeerIds: onlinePeerIds
+              ) else { return }
+
+        let context = localPlaybackContext()
+        let sharedPlayback = currentPlayback()
+        let action = LanSyncReducer.selectionAction(
+            selectedId: candidate,
+            selfDeviceId: deviceId,
+            localActiveDeviceId: activeDeviceId,
+            localKind: context.kind,
+            localStation: context.station,
+            localQuality: context.quality,
+            localPlaying: context.playing,
+            localAudioActive: player.hasLocalLiveAudio,
+            sharedPlayback: sharedPlayback
+        )
+
+        isApplyingLocalSelection = true
+        if activeDeviceId != candidate {
+            activeDeviceId = candidate
+            player.clearSavedRemoteLive()
+        }
+        applyPlaybackAction(action)
+        isApplyingLocalSelection = false
+        commitLocalChangeIfNeeded()
     }
 
     // MARK: Lifecycle
@@ -274,6 +348,8 @@ final class LanSyncService: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        activeDeviceId = nil
+        player.clearSavedRemoteLive()
         clock = LamportClock()
         lastAnnouncedPayload = currentPayload()
         isRunning = true
@@ -341,6 +417,11 @@ final class LanSyncService: ObservableObject {
         bonjourEndpoints = [:]
         directEndpoints = [:]
         peers = []
+        activeDeviceId = nil
+        player.clearSavedRemoteLive()
+        lastAnnouncedPayload = nil
+        isApplyingRemote = false
+        isApplyingLocalSelection = false
     }
 
     // MARK: Transport setup
@@ -432,6 +513,11 @@ final class LanSyncService: ObservableObject {
         let ownName = bonjourServiceName
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let endpoints = results.compactMap { result -> NWEndpoint? in
+                // Старые v1-соседи игнорируются по TXT-записи Bonjour.
+                if case let .bonjour(txt) = result.metadata,
+                   txt["v"] != String(LanSyncConstants.protocolVersion) {
+                    return nil
+                }
                 if case .service(let name, _, _, _) = result.endpoint, name == ownName {
                     return nil
                 }
@@ -579,7 +665,7 @@ final class LanSyncService: ObservableObject {
     }
 
     private func localStateMayHaveChanged() {
-        guard started, !isApplyingRemote, !player.isApplyingServerChange else { return }
+        guard started, !isApplyingRemote, !isApplyingLocalSelection, !player.isApplyingServerChange else { return }
         // @Published испускает значение в willSet — читаем модель после завершения мутации.
         Task { @MainActor [weak self] in
             self?.processLocalChange()
@@ -587,12 +673,35 @@ final class LanSyncService: ObservableObject {
     }
 
     private func processLocalChange() {
-        guard started, !isApplyingRemote else { return }
+        guard started, !isApplyingRemote, !isApplyingLocalSelection else { return }
+        commitLocalChangeIfNeeded()
+    }
+
+    /// Помечает локальное изменение (rev+1) и отправляет state, если payload
+    /// действительно изменился. Тихие remote-пути сюда не попадают.
+    private func commitLocalChangeIfNeeded() {
+        guard started else { return }
         let payload = currentPayload()
         guard payload != lastAnnouncedPayload else { return }
         lastAnnouncedPayload = payload
         _ = clock.nextLocalRevision()
         scheduleDirtySend()
+    }
+
+    /// Локальная live-команда из AudioPlayer: при active == nil/оффлайн и
+    /// непустом эфире автоматически назначаем active=self, затем отправляем state.
+    private func handleLocalLiveCommand() {
+        guard started, !isApplyingRemote, !isApplyingLocalSelection else { return }
+        let desired = LanSyncOwnership.activeAfterLocalLiveCommand(
+            current: activeDeviceId,
+            selfDeviceId: deviceId,
+            onlinePeerIds: onlinePeerIds,
+            playback: currentPlayback()
+        )
+        if desired != activeDeviceId {
+            activeDeviceId = desired
+        }
+        commitLocalChangeIfNeeded()
     }
 
     private func scheduleDirtySend() {
@@ -695,6 +804,7 @@ final class LanSyncService: ObservableObject {
             preset: settings.preset
         )
         return LanSyncPayload(
+            activeDeviceId: activeDeviceId,
             volume: LanSyncNormalize.volume(player.volume),
             muted: player.muted,
             playback: currentPlayback(),
@@ -722,6 +832,7 @@ final class LanSyncService: ObservableObject {
             platform: LanSyncConstants.platform,
             rev: rev,
             sentAt: LanSyncCodec.nowMillis(),
+            activeDeviceId: payload.activeDeviceId,
             volume: payload.volume,
             muted: payload.muted,
             playback: payload.playback,
@@ -769,6 +880,8 @@ final class LanSyncService: ObservableObject {
         switch packet {
         case .bye(let bye):
             guard bye.deviceId != deviceId else { return }
+            // Исчезновение активного peer'а не запускает звук локально:
+            // activeDeviceId остаётся указателем на недоступное устройство.
             if peerRegistry.remove(deviceId: bye.deviceId) {
                 publishPeers()
             }
@@ -789,16 +902,21 @@ final class LanSyncService: ObservableObject {
             let plan = LanSyncReducer.plan(
                 remote: remotePayload,
                 local: localPayload,
+                selfDeviceId: deviceId,
                 localKind: context.kind,
                 localStation: context.station,
                 localQuality: context.quality,
-                localPlaying: context.playing
+                localPlaying: context.playing,
+                localAudioActive: player.hasLocalLiveAudio
             )
             if accepted, plan.hasChanges {
                 applyRemote(remotePayload, plan: plan)
                 // Применённое удалённое состояние не увеличивает rev и не переотправляется;
                 // фиксируем актуальный payload, чтобы последующие локальные сигналы не создавали эхо.
                 lastAnnouncedPayload = currentPayload()
+            }
+            if accepted, context.kind == .other, let remotePlayback = remotePayload.playback {
+                rememberRemoteLiveWhileLocalNonLive(remotePlayback)
             }
             publishPeers()
 
@@ -812,10 +930,41 @@ final class LanSyncService: ObservableObject {
 
     // MARK: Applying remote state
 
+    /// Пока локально играет подкаст/превью, принятый удалённый live-эфир не
+    /// применяется к звуку/UI, но тихо запоминается для восстановления при
+    /// остановке локального контента, если активным остаётся удалённый peer.
+    /// `playback: null` сюда не попадает и сохранённую сессию не затирает.
+    private func rememberRemoteLiveWhileLocalNonLive(_ playback: LanSyncPlayback) {
+        guard let active = activeDeviceId, active != deviceId else {
+            player.clearSavedRemoteLive()
+            return
+        }
+        guard let station = LanSyncNormalize.station(playback.station) else {
+            player.clearSavedRemoteLive()
+            return
+        }
+        player.rememberRemotePlayback(
+            station: station,
+            quality: LanSyncNormalize.quality(playback.quality, station: station),
+            playing: playback.playing
+        )
+    }
+
     private func applyRemote(_ remote: LanSyncPayload, plan: LanSyncApplyPlan) {
         isApplyingRemote = true
         defer { isApplyingRemote = false }
 
+        if plan.applyActiveDeviceId {
+            activeDeviceId = plan.activeDeviceId
+            if plan.activeDeviceId == deviceId {
+                // Владение перешло этому устройству: сохранённый чужой эфир
+                // больше не нужен (owner-stop должен отправлять stopped).
+                player.clearSavedRemoteLive()
+            }
+        }
+        if let playback = remote.playback, LanSyncNormalize.station(playback.station) == nil {
+            player.clearSavedRemoteLive()
+        }
         // Громкость и mute применяются всегда, даже если playback проигнорирован.
         if plan.applyVolume {
             player.setVolume(remote.volume, syncServer: false)
@@ -835,7 +984,11 @@ final class LanSyncService: ObservableObject {
             }
         }
 
-        switch plan.playback {
+        applyPlaybackAction(plan.playback)
+    }
+
+    private func applyPlaybackAction(_ action: LanSyncPlaybackAction) {
+        switch action {
         case .none:
             break
         case .startLive(let station, let quality):
@@ -847,6 +1000,14 @@ final class LanSyncService: ObservableObject {
             player.applyPausedLive(channel: channelForSync(station), quality: quality)
         case .stopLive:
             player.stop()
+        case .releaseLive:
+            player.releaseLiveAudioForMirror()
+        case .mirrorLive(let station, let quality, let playing):
+            player.applyMirrorLive(
+                channel: channelForSync(station),
+                quality: quality,
+                playing: playing
+            )
         }
     }
 

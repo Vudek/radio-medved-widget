@@ -1,15 +1,17 @@
 import XCTest
 
-/// Юнит-тесты чистого протокола LAN Sync v1 (без сети и UI).
+/// Юнит-тесты чистого протокола LAN Sync v2 (без сети и UI).
 /// Цель RadioMedvedMacTests компилирует LanSyncProtocol.swift напрямую,
 /// поэтому тесты не запускают hosted-приложение и не требуют окна/сети.
 final class LanSyncProtocolTests: XCTestCase {
     private let selfId = "11111111-1111-4111-8111-111111111111"
     private let remoteId = "22222222-2222-4222-8222-222222222222"
+    private let activeId = "8a7e6c1b-2d3f-4a5b-9c0d-1e2f3a4b5c6d"
 
     private func makeState(
         rev: Int = 0,
         deviceId: String? = nil,
+        activeDeviceId: String? = "8a7e6c1b-2d3f-4a5b-9c0d-1e2f3a4b5c6d",
         volume: Float = 0.8,
         muted: Bool = false,
         playback: LanSyncPlayback? = LanSyncPlayback(station: "medved", quality: "320", playing: true),
@@ -26,6 +28,7 @@ final class LanSyncProtocolTests: XCTestCase {
             platform: "macos",
             rev: rev,
             sentAt: 1_730_000_000_000,
+            activeDeviceId: activeDeviceId,
             volume: volume,
             muted: muted,
             playback: playback,
@@ -37,11 +40,15 @@ final class LanSyncProtocolTests: XCTestCase {
     // MARK: 1. Codec / normalization
 
     func testStateRoundTrip() throws {
-        let state = makeState(rev: 12)
+        let state = makeState(rev: 12, activeDeviceId: "Active-Device")
         let data = try XCTUnwrap(LanSyncCodec.encode(.state(state)))
         let text = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertFalse(text.contains("\n"))
         XCTAssertLessThanOrEqual(data.count, 1200)
+
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((object["v"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual(object["activeDeviceId"] as? String, "Active-Device")
 
         let decoded = try XCTUnwrap(LanSyncCodec.decode(data))
         guard case .state(let parsed) = decoded else {
@@ -52,7 +59,7 @@ final class LanSyncProtocolTests: XCTestCase {
     }
 
     func testStateWithPodcastSendsPlaybackNull() throws {
-        let state = makeState(rev: 3, playback: nil)
+        let state = makeState(rev: 3, activeDeviceId: remoteId, playback: nil)
         let data = try XCTUnwrap(LanSyncCodec.encode(.state(state)))
         let text = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertTrue(text.contains("\"playback\":null"))
@@ -63,13 +70,157 @@ final class LanSyncProtocolTests: XCTestCase {
             return
         }
         XCTAssertNil(parsed.playback)
+        XCTAssertEqual(parsed.activeDeviceId, remoteId)
         XCTAssertEqual(parsed.volume, state.volume)
         XCTAssertEqual(parsed.equalizer, state.equalizer)
     }
 
+    func testActiveDeviceIdRoundTripStringAndNull() throws {
+        // Строковый activeDeviceId кодируется явной строкой и сохраняется.
+        let stringState = makeState(rev: 4, activeDeviceId: "Active-Device")
+        let stringData = try XCTUnwrap(LanSyncCodec.encode(.state(stringState)))
+        let stringObject = try XCTUnwrap(JSONSerialization.jsonObject(with: stringData) as? [String: Any])
+        XCTAssertEqual(stringObject["activeDeviceId"] as? String, "Active-Device")
+        guard case .state(let parsedString)? = LanSyncCodec.decode(stringData) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(parsedString.activeDeviceId, "Active-Device")
+
+        // nil кодируется явным JSON null (ключ не исчезает).
+        let nullState = makeState(rev: 4, activeDeviceId: nil)
+        let nullData = try XCTUnwrap(LanSyncCodec.encode(.state(nullState)))
+        let nullText = try XCTUnwrap(String(data: nullData, encoding: .utf8))
+        XCTAssertTrue(nullText.contains("\"activeDeviceId\":null"))
+        let nullObject = try XCTUnwrap(JSONSerialization.jsonObject(with: nullData) as? [String: Any])
+        XCTAssertTrue(nullObject.keys.contains("activeDeviceId"))
+        XCTAssertTrue(nullObject["activeDeviceId"] is NSNull)
+        guard case .state(let parsedNull)? = LanSyncCodec.decode(nullData) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(parsedNull.activeDeviceId)
+        XCTAssertEqual(parsedNull, nullState)
+    }
+
+    func testActiveDeviceIdMissingAndNormalization() throws {
+        // Отсутствующее поле и явный null нормализуются к nil.
+        let missing = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"volume":0.5,"playback":null}"#
+        guard case .state(let missingState)? = LanSyncCodec.decode(Data(missing.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(missingState.activeDeviceId)
+
+        let explicitNull = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"activeDeviceId":null}"#
+        guard case .state(let explicitNullState)? = LanSyncCodec.decode(Data(explicitNull.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(explicitNullState.activeDeviceId)
+
+        // Пробелы обрезаются, регистр сохраняется, собственный id разрешён.
+        let normalized = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"activeDeviceId":"  Peer-ABC  "}"#
+        guard case .state(let normalizedState)? = LanSyncCodec.decode(Data(normalized.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(normalizedState.activeDeviceId, "Peer-ABC")
+
+        let ownJSON = "{\"v\":2,\"type\":\"state\",\"deviceId\":\"\(selfId)\",\"rev\":1,\"activeDeviceId\":\"\(selfId)\"}"
+        guard case .state(let ownState)? = LanSyncCodec.decode(Data(ownJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(ownState.activeDeviceId, selfId)
+
+        // Пустая строка, >128 символов и управляющие символы → nil.
+        let empty = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"activeDeviceId":"   "}"#
+        guard case .state(let emptyState)? = LanSyncCodec.decode(Data(empty.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(emptyState.activeDeviceId)
+
+        let maxValue = String(repeating: "A", count: 128)
+        let maxJSON = "{\"v\":2,\"type\":\"state\",\"deviceId\":\"remote\",\"rev\":1,\"activeDeviceId\":\"\(maxValue)\"}"
+        guard case .state(let maxState)? = LanSyncCodec.decode(Data(maxJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(maxState.activeDeviceId, maxValue)
+
+        let tooLong = String(repeating: "A", count: 129)
+        let longJSON = "{\"v\":2,\"type\":\"state\",\"deviceId\":\"remote\",\"rev\":1,\"activeDeviceId\":\"\(tooLong)\"}"
+        guard case .state(let longState)? = LanSyncCodec.decode(Data(longJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(longState.activeDeviceId)
+
+        let control = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"activeDeviceId":"peer\u0001id"}"#
+        guard case .state(let controlState)? = LanSyncCodec.decode(Data(control.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(controlState.activeDeviceId)
+
+        let nonString = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"activeDeviceId":123}"#
+        guard case .state(let nonStringState)? = LanSyncCodec.decode(Data(nonString.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertNil(nonStringState.activeDeviceId)
+
+        XCTAssertEqual(LanSyncNormalize.activeDeviceId("  ABC-DEF \n"), "ABC-DEF")
+        XCTAssertNil(LanSyncNormalize.activeDeviceId(""))
+        XCTAssertNil(LanSyncNormalize.activeDeviceId("   "))
+        XCTAssertNil(LanSyncNormalize.activeDeviceId(nil))
+        XCTAssertNil(LanSyncNormalize.activeDeviceId(tooLong))
+        XCTAssertNil(LanSyncNormalize.activeDeviceId("peer\u{0001}id"))
+        XCTAssertEqual(LanSyncNormalize.activeDeviceId("Peer-ABC"), "Peer-ABC")
+    }
+
+    func testPayloadEqualityIncludesActiveDeviceId() {
+        let base = LanSyncPayload(
+            activeDeviceId: selfId,
+            volume: 0.5,
+            muted: false,
+            playback: LanSyncPlayback(station: "medved", quality: "320", playing: true),
+            equalizer: LanSyncEqualizer()
+        )
+        let otherActive = LanSyncPayload(
+            activeDeviceId: remoteId,
+            volume: 0.5,
+            muted: false,
+            playback: LanSyncPlayback(station: "medved", quality: "320", playing: true),
+            equalizer: LanSyncEqualizer()
+        )
+        let same = LanSyncPayload(
+            activeDeviceId: selfId,
+            volume: 0.5,
+            muted: false,
+            playback: LanSyncPlayback(station: "medved", quality: "320", playing: true),
+            equalizer: LanSyncEqualizer()
+        )
+        XCTAssertNotEqual(base, otherActive)
+        XCTAssertEqual(base, same)
+        XCTAssertEqual(makeState(activeDeviceId: remoteId).payload.activeDeviceId, remoteId)
+        XCTAssertNil(makeState(activeDeviceId: nil).payload.activeDeviceId)
+    }
+
+    func testVersion1PacketsAreRejected() {
+        let v1State = #"{"v":1,"type":"state","deviceId":"remote","rev":5,"volume":0.5,"playback":null}"#
+        XCTAssertNil(LanSyncCodec.decode(Data(v1State.utf8)))
+        let v1Bye = #"{"v":1,"type":"bye","deviceId":"remote"}"#
+        XCTAssertNil(LanSyncCodec.decode(Data(v1Bye.utf8)))
+        let v2Bye = #"{"v":2,"type":"bye","deviceId":"remote"}"#
+        XCTAssertEqual(LanSyncCodec.decode(Data(v2Bye.utf8)), LanSyncPacket.bye(LanSyncBye(deviceId: "remote")))
+    }
+
     func testStoppedPlaybackRoundTrip() throws {
         let stopped = LanSyncPlayback(station: nil, quality: "320", playing: false)
-        let state = makeState(rev: 1, playback: stopped)
+        let state = makeState(rev: 1, activeDeviceId: nil, playback: stopped)
         let data = try XCTUnwrap(LanSyncCodec.encode(.state(state)))
         let decoded = try XCTUnwrap(LanSyncCodec.decode(data))
         guard case .state(let parsed) = decoded else {
@@ -77,18 +228,21 @@ final class LanSyncProtocolTests: XCTestCase {
             return
         }
         XCTAssertEqual(parsed.playback, stopped)
+        XCTAssertNil(parsed.activeDeviceId)
     }
 
     func testByeRoundTrip() throws {
         let bye = LanSyncBye(deviceId: "abcdef01-2345-4678-9abc-def012345678")
         let data = try XCTUnwrap(LanSyncCodec.encode(.bye(bye)))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((object["v"] as? NSNumber)?.intValue, 2)
         let decoded = try XCTUnwrap(LanSyncCodec.decode(data))
         XCTAssertEqual(decoded, .bye(bye))
     }
 
     func testNormalizationClampsAndSanitizes() throws {
         let json = #"""
-        {"v":1,"type":"state","deviceId":" AABBCCDD-0000-4000-8000-000000000000 ","deviceName":"  Mac\u0007Book\nPro  ","platform":"MACOS","rev":3,"sentAt":1730000000000,"volume":4.2,"muted":1,"playback":{"station":"zoomer","quality":"128","playing":true},"equalizer":{"enabled":true,"gains":[20,-20,3.333,0,0,0,0,0,0,0,99],"preampDb":99,"preset":"BASS BOOST"},"unknownField":"ignored"}
+        {"v":2,"type":"state","deviceId":" AABBCCDD-0000-4000-8000-000000000000 ","deviceName":"  Mac\u0007Book\nPro  ","platform":"MACOS","rev":3,"sentAt":1730000000000,"activeDeviceId":"  Active-Device  ","volume":4.2,"muted":1,"playback":{"station":"zoomer","quality":"128","playing":true},"equalizer":{"enabled":true,"gains":[20,-20,3.333,0,0,0,0,0,0,0,99],"preampDb":99,"preset":"BASS BOOST"},"unknownField":"ignored"}
         """#
         let packet = try XCTUnwrap(LanSyncCodec.decode(Data(json.utf8)))
         guard case .state(let state) = packet else {
@@ -96,6 +250,7 @@ final class LanSyncProtocolTests: XCTestCase {
             return
         }
         XCTAssertEqual(state.deviceId, "AABBCCDD-0000-4000-8000-000000000000")
+        XCTAssertEqual(state.activeDeviceId, "Active-Device")
         XCTAssertEqual(state.deviceName, "Mac Book Pro")
         XCTAssertEqual(state.platform, "macos")
         XCTAssertEqual(state.rev, 3)
@@ -113,13 +268,14 @@ final class LanSyncProtocolTests: XCTestCase {
 
     func testUnknownValuesNormalizeToDefaults() throws {
         let json = #"""
-        {"v":1,"type":"state","deviceId":"remote-1","rev":0,"volume":-1,"playback":{"station":"unknown","quality":"256","playing":true},"equalizer":{"enabled":false,"gains":[1,2],"preampDb":-100,"preset":"Disco"}}
+        {"v":2,"type":"state","deviceId":"remote-1","rev":0,"volume":-1,"playback":{"station":"unknown","quality":"256","playing":true},"equalizer":{"enabled":false,"gains":[1,2],"preampDb":-100,"preset":"Disco"}}
         """#
         let packet = try XCTUnwrap(LanSyncCodec.decode(Data(json.utf8)))
         guard case .state(let state) = packet else {
             XCTFail("Ожидался state")
             return
         }
+        XCTAssertNil(state.activeDeviceId)
         XCTAssertEqual(state.volume, 0.0)
         XCTAssertEqual(state.playback, LanSyncPlayback(station: nil, quality: "320", playing: false))
         XCTAssertEqual(state.equalizer.gains, [1, 2, 0, 0, 0, 0, 0, 0, 0, 0])
@@ -131,7 +287,7 @@ final class LanSyncProtocolTests: XCTestCase {
 
     func testPausedLiveKeepsStationAndQuality() throws {
         let json = #"""
-        {"v":1,"type":"state","deviceId":"remote-1","rev":2,"volume":0.5,"playback":{"station":"medved","quality":"128","playing":false}}
+        {"v":2,"type":"state","deviceId":"remote-1","rev":2,"activeDeviceId":"remote-1","volume":0.5,"playback":{"station":"medved","quality":"128","playing":false}}
         """#
         let packet = try XCTUnwrap(LanSyncCodec.decode(Data(json.utf8)))
         guard case .state(let state) = packet else {
@@ -139,21 +295,25 @@ final class LanSyncProtocolTests: XCTestCase {
             return
         }
         XCTAssertEqual(state.playback, LanSyncPlayback(station: "medved", quality: "128", playing: false))
+        XCTAssertEqual(state.activeDeviceId, "remote-1")
     }
 
     func testMalformedAndUnsupportedPacketsAreIgnored() {
         let cases: [String] = [
             "",
             "not-json",
-            #"{"v":2,"type":"state","deviceId":"a","rev":1}"#,
+            #"{"v":1,"type":"state","deviceId":"a","rev":1}"#,
+            #"{"v":1,"type":"bye","deviceId":"a"}"#,
             #"{"v":1,"type":"other","deviceId":"a"}"#,
-            #"{"v":1,"type":"state","deviceId":"","rev":1}"#,
-            #"{"v":1,"type":"state","deviceId":"a","rev":-1}"#,
-            #"{"v":1,"type":"state","deviceId":"a"}"#,
-            #"{"v":1,"type":"state","rev":1}"#,
+            #"{"v":2,"type":"other","deviceId":"a"}"#,
+            #"{"v":2,"type":"state","deviceId":"","rev":1}"#,
+            #"{"v":2,"type":"state","deviceId":"a","rev":-1}"#,
+            #"{"v":2,"type":"state","deviceId":"a"}"#,
+            #"{"v":2,"type":"state","rev":1}"#,
             #"{"type":"state","deviceId":"a","rev":1}"#,
             #"{"v":true,"type":"state","deviceId":"a","rev":1}"#,
-            #"{"v":1,"type":"bye"}"#,
+            #"{"v":3,"type":"state","deviceId":"a","rev":1}"#,
+            #"{"v":2,"type":"bye"}"#,
             #"[]"#,
         ]
         for text in cases {
@@ -182,9 +342,6 @@ final class LanSyncProtocolTests: XCTestCase {
         XCTAssertEqual(clock.maxSeenRev, 5)
 
         // Повторное/эховое состояние с тем же rev не увеличивает localRev.
-        // При равном rev и remoteId > selfId правило tie-break формально разрешает
-        // применение, но payload совпадает, поэтому сервис не трогает UI/аудио и не
-        // переотправляет пакет; часы остаются на 5.
         _ = clock.receive(remoteRev: 5, remoteDeviceId: remoteId, selfDeviceId: selfId)
         XCTAssertEqual(clock.localRev, 5)
         XCTAssertEqual(clock.maxSeenRev, 5)
@@ -225,7 +382,7 @@ final class LanSyncProtocolTests: XCTestCase {
 
     func testPlaybackNullStillCarriesVolumeAndEqualizer() throws {
         let json = #"""
-        {"v":1,"type":"state","deviceId":"remote","rev":4,"volume":0.42,"muted":true,"playback":null,"equalizer":{"enabled":true,"gains":[1,2,3,4,5,6,7,8,9,10],"preampDb":1.5,"preset":"Rock"}}
+        {"v":2,"type":"state","deviceId":"remote","rev":4,"activeDeviceId":"remote","volume":0.42,"muted":true,"playback":null,"equalizer":{"enabled":true,"gains":[1,2,3,4,5,6,7,8,9,10],"preampDb":1.5,"preset":"Rock"}}
         """#
         let packet = try XCTUnwrap(LanSyncCodec.decode(Data(json.utf8)))
         guard case .state(let remote) = packet else {
@@ -234,6 +391,7 @@ final class LanSyncProtocolTests: XCTestCase {
         }
         XCTAssertNil(remote.playback)
         let payload = remote.payload
+        XCTAssertEqual(payload.activeDeviceId, "remote")
         XCTAssertNil(payload.playback)
         XCTAssertEqual(Double(payload.volume), 0.42, accuracy: 0.0005)
         XCTAssertEqual(payload.muted, true)
@@ -245,6 +403,7 @@ final class LanSyncProtocolTests: XCTestCase {
         // Локальный эфир не должен считаться изменённым: payload с playback: null
         // не равен эфирному payload, но volume/muted/equalizer из него применяются всегда.
         let live = LanSyncPayload(
+            activeDeviceId: selfId,
             volume: 0.9,
             muted: false,
             playback: LanSyncPlayback(station: "medved", quality: "320", playing: true),
@@ -255,20 +414,28 @@ final class LanSyncProtocolTests: XCTestCase {
         XCTAssertNotEqual(payload.equalizer, live.equalizer)
     }
 
-    // MARK: 3b. Reducer: семантика playback
+    // MARK: 3b. Reducer: семантика playback и владения
 
     private func payload(
+        active: String? = "11111111-1111-4111-8111-111111111111",
         volume: Float = 0.8,
         muted: Bool = false,
         playback: LanSyncPlayback? = LanSyncPlayback(station: "medved", quality: "320", playing: true),
         equalizer: LanSyncEqualizer = LanSyncEqualizer()
     ) -> LanSyncPayload {
-        LanSyncPayload(volume: volume, muted: muted, playback: playback, equalizer: equalizer)
+        LanSyncPayload(
+            activeDeviceId: active,
+            volume: volume,
+            muted: muted,
+            playback: playback,
+            equalizer: equalizer
+        )
     }
 
     func testPlaybackNullUpdatesOtherFieldsButNotPlayback() {
-        let local = payload(volume: 0.5, playback: LanSyncPlayback(station: "medved", quality: "320", playing: true))
+        let local = payload(active: selfId, volume: 0.5, playback: LanSyncPlayback(station: "medved", quality: "320", playing: true))
         let remote = payload(
+            active: selfId,
             volume: 0.75,
             muted: true,
             playback: nil,
@@ -282,11 +449,14 @@ final class LanSyncProtocolTests: XCTestCase {
         let plan = LanSyncReducer.plan(
             remote: remote,
             local: local,
+            selfDeviceId: selfId,
             localKind: .live,
             localStation: "medved",
             localQuality: "320",
-            localPlaying: true
+            localPlaying: true,
+            localAudioActive: true
         )
+        XCTAssertFalse(plan.applyActiveDeviceId)
         XCTAssertTrue(plan.applyVolume)
         XCTAssertTrue(plan.applyMuted)
         XCTAssertTrue(plan.applyEqualizer)
@@ -294,17 +464,52 @@ final class LanSyncProtocolTests: XCTestCase {
         XCTAssertTrue(plan.hasChanges)
     }
 
-    func testPlaybackIgnoredWhileLocalPodcastOrPreviewPlays() {
-        let remote = payload(volume: 0.9, playback: LanSyncPlayback(station: "zoomer", quality: "320", playing: true))
-        let local = payload(volume: 0.2, playback: nil)
+    func testPlaybackNullKeepsLocalActiveAndIgnoresLocalPodcastPlayback() {
+        let local = payload(active: remoteId, volume: 0.5, playback: nil)
+        let remote = payload(
+            active: activeId,
+            volume: 0.7,
+            muted: true,
+            playback: nil,
+            equalizer: LanSyncEqualizer(
+                enabled: true,
+                gains: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                preampDb: 1,
+                preset: "Rock"
+            )
+        )
         let plan = LanSyncReducer.plan(
             remote: remote,
             local: local,
+            selfDeviceId: selfId,
+            localKind: .other,
+            localStation: nil,
+            localQuality: nil,
+            localPlaying: true,
+            localAudioActive: false
+        )
+        XCTAssertFalse(plan.applyActiveDeviceId)
+        XCTAssertEqual(plan.activeDeviceId, remoteId)
+        XCTAssertEqual(plan.playback, .none)
+        XCTAssertTrue(plan.applyVolume)
+        XCTAssertTrue(plan.applyMuted)
+        XCTAssertTrue(plan.applyEqualizer)
+        XCTAssertTrue(plan.hasChanges)
+    }
+
+    func testPlaybackIgnoredWhileLocalPodcastOrPreviewPlays() {
+        let remote = payload(active: selfId, volume: 0.9, playback: LanSyncPlayback(station: "zoomer", quality: "320", playing: true))
+        let local = payload(active: selfId, volume: 0.2, playback: nil)
+        let plan = LanSyncReducer.plan(
+            remote: remote,
+            local: local,
+            selfDeviceId: selfId,
             localKind: .other,
             localStation: nil,
             localQuality: nil,
             localPlaying: true
         )
+        XCTAssertFalse(plan.applyActiveDeviceId)
         XCTAssertEqual(plan.playback, .none)
         XCTAssertTrue(plan.applyVolume)
         XCTAssertFalse(plan.applyEqualizer)
@@ -316,21 +521,32 @@ final class LanSyncProtocolTests: XCTestCase {
             _ station: String?,
             _ quality: String?,
             _ playing: Bool,
-            _ remote: LanSyncPlayback?
+            _ remote: LanSyncPlayback?,
+            audioActive: Bool = false,
+            localActiveIsSelf: Bool = true,
+            remoteActiveIsSelf: Bool = true
         ) -> LanSyncPlaybackAction {
             LanSyncReducer.playbackAction(
                 localKind: kind,
                 localStation: station,
                 localQuality: quality,
                 localPlaying: playing,
+                localAudioActive: audioActive,
+                localActiveIsSelf: localActiveIsSelf,
+                remoteActiveIsSelf: remoteActiveIsSelf,
                 remote: remote
             )
         }
 
-        // Уже играет эта станция с этим качеством — поток не перезапускаем.
+        // Уже реально играет эта станция с этим качеством — поток не перезапускаем.
+        XCTAssertEqual(
+            action(.live, "medved", "320", true, LanSyncPlayback(station: "medved", quality: "320", playing: true), audioActive: true),
+            .none
+        )
+        // Зеркало показывает playing, но локального звука нет — запускаем поток.
         XCTAssertEqual(
             action(.live, "medved", "320", true, LanSyncPlayback(station: "medved", quality: "320", playing: true)),
-            .none
+            .resumeLive
         )
         // Пауза → свежее подключение к эфиру.
         XCTAssertEqual(
@@ -339,12 +555,12 @@ final class LanSyncProtocolTests: XCTestCase {
         )
         // Смена качества на играющей станции → перезапуск с новым качеством.
         XCTAssertEqual(
-            action(.live, "medved", "320", true, LanSyncPlayback(station: "medved", quality: "128", playing: true)),
+            action(.live, "medved", "320", true, LanSyncPlayback(station: "medved", quality: "128", playing: true), audioActive: true),
             .startLive(station: "medved", quality: "128")
         )
         // Смена станции; Zoomer всегда нормализуется к 320.
         XCTAssertEqual(
-            action(.live, "medved", "320", true, LanSyncPlayback(station: "zoomer", quality: "128", playing: true)),
+            action(.live, "medved", "320", true, LanSyncPlayback(station: "zoomer", quality: "128", playing: true), audioActive: true),
             .startLive(station: "zoomer", quality: "320")
         )
         // Ничего не играло → запускаем эфир.
@@ -354,7 +570,7 @@ final class LanSyncProtocolTests: XCTestCase {
         )
         // Играет → удалённая пауза: пауза без подключения к потоку.
         XCTAssertEqual(
-            action(.live, "medved", "320", true, LanSyncPlayback(station: "medved", quality: "320", playing: false)),
+            action(.live, "medved", "320", true, LanSyncPlayback(station: "medved", quality: "320", playing: false), audioActive: true),
             .pauseLive(station: "medved", quality: "320")
         )
         // Ничего не играло → удалённая пауза: выбираем станцию на паузе, поток не открываем.
@@ -369,7 +585,7 @@ final class LanSyncProtocolTests: XCTestCase {
         )
         // station=null → остановить эфир; если эфира не было — ничего.
         XCTAssertEqual(
-            action(.live, "medved", "320", true, LanSyncPlayback(station: nil, quality: "320", playing: false)),
+            action(.live, "medved", "320", true, LanSyncPlayback(station: nil, quality: "320", playing: false), audioActive: true),
             .stopLive
         )
         XCTAssertEqual(
@@ -377,7 +593,7 @@ final class LanSyncProtocolTests: XCTestCase {
             .none
         )
         // playback: null не трогает воспроизведение.
-        XCTAssertEqual(action(.live, "medved", "320", true, nil), .none)
+        XCTAssertEqual(action(.live, "medved", "320", true, nil, audioActive: true), .none)
         // Локальный подкаст/превью игнорирует любой входящий playback.
         XCTAssertEqual(
             action(.other, nil, nil, true, LanSyncPlayback(station: nil, quality: "320", playing: false)),
@@ -387,6 +603,406 @@ final class LanSyncProtocolTests: XCTestCase {
             action(.other, nil, nil, true, LanSyncPlayback(station: "medved", quality: "320", playing: true)),
             .none
         )
+
+        // Активно другое устройство: локальный звук освобождается, UI зеркалируется.
+        XCTAssertEqual(
+            action(
+                .live, "medved", "320", true,
+                LanSyncPlayback(station: "medved", quality: "320", playing: true),
+                audioActive: true,
+                localActiveIsSelf: true,
+                remoteActiveIsSelf: false
+            ),
+            .mirrorLive(station: "medved", quality: "320", playing: true)
+        )
+        XCTAssertEqual(
+            action(
+                .live, "medved", "320", true,
+                LanSyncPlayback(station: "zoomer", quality: "320", playing: true),
+                audioActive: true,
+                localActiveIsSelf: true,
+                remoteActiveIsSelf: false
+            ),
+            .mirrorLive(station: "zoomer", quality: "320", playing: true)
+        )
+        // Уже зеркало с тем же состоянием и без звука — no-op.
+        XCTAssertEqual(
+            action(
+                .live, "medved", "320", true,
+                LanSyncPlayback(station: "medved", quality: "320", playing: true),
+                audioActive: false,
+                localActiveIsSelf: false,
+                remoteActiveIsSelf: false
+            ),
+            .none
+        )
+        // playback: null не освобождает и не останавливает звук даже при
+        // потере владения: активное устройство и эфир не меняются.
+        XCTAssertEqual(
+            action(
+                .live, "medved", "320", true, nil,
+                audioActive: true,
+                localActiveIsSelf: true,
+                remoteActiveIsSelf: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            action(
+                .live, "medved", "320", true, nil,
+                audioActive: false,
+                localActiveIsSelf: false,
+                remoteActiveIsSelf: false
+            ),
+            .none
+        )
+        // Возврат владения на паузе из зеркала: пауза без подключения к потоку.
+        XCTAssertEqual(
+            action(
+                .live, "medved", "320", false,
+                LanSyncPlayback(station: "medved", quality: "320", playing: false),
+                audioActive: false,
+                localActiveIsSelf: false,
+                remoteActiveIsSelf: true
+            ),
+            .pauseLive(station: "medved", quality: "320")
+        )
+    }
+
+    // MARK: 3c. Чистые правила активного устройства
+
+    func testOwnershipRules() {
+        let peers: Set<String> = [remoteId]
+        XCTAssertEqual(
+            LanSyncOwnership.audioRole(activeDeviceId: selfId, selfDeviceId: selfId, onlinePeerIds: peers),
+            .owner
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.audioRole(activeDeviceId: remoteId, selfDeviceId: selfId, onlinePeerIds: peers),
+            .mirror
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.audioRole(activeDeviceId: nil, selfDeviceId: selfId, onlinePeerIds: peers),
+            .unassigned
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.audioRole(activeDeviceId: "offline", selfDeviceId: selfId, onlinePeerIds: peers),
+            .unassigned
+        )
+
+        XCTAssertTrue(LanSyncOwnership.canSelect(selfId, selfDeviceId: selfId, onlinePeerIds: peers))
+        XCTAssertTrue(LanSyncOwnership.canSelect(remoteId, selfDeviceId: selfId, onlinePeerIds: peers))
+        XCTAssertFalse(LanSyncOwnership.canSelect("offline", selfDeviceId: selfId, onlinePeerIds: peers))
+
+        XCTAssertFalse(LanSyncOwnership.isActiveUnavailable(activeDeviceId: nil, selfDeviceId: selfId, onlinePeerIds: peers))
+        XCTAssertFalse(LanSyncOwnership.isActiveUnavailable(activeDeviceId: selfId, selfDeviceId: selfId, onlinePeerIds: peers))
+        XCTAssertFalse(LanSyncOwnership.isActiveUnavailable(activeDeviceId: remoteId, selfDeviceId: selfId, onlinePeerIds: peers))
+        XCTAssertTrue(LanSyncOwnership.isActiveUnavailable(activeDeviceId: "offline", selfDeviceId: selfId, onlinePeerIds: peers))
+
+        let playing = LanSyncPlayback(station: "medved", quality: "320", playing: true)
+        let paused = LanSyncPlayback(station: "medved", quality: "320", playing: false)
+        let stopped = LanSyncPlayback(station: nil, quality: "320", playing: false)
+
+        // active == nil/оффлайн + непустой эфир → автоназначение self.
+        XCTAssertEqual(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: nil, selfDeviceId: selfId, onlinePeerIds: peers, playback: playing
+            ),
+            selfId
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: nil, selfDeviceId: selfId, onlinePeerIds: peers, playback: paused
+            ),
+            selfId
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: "offline", selfDeviceId: selfId, onlinePeerIds: peers, playback: playing
+            ),
+            selfId
+        )
+        // Пустое состояние / stop не назначает владельца.
+        XCTAssertNil(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: nil, selfDeviceId: selfId, onlinePeerIds: peers, playback: stopped
+            )
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: "offline", selfDeviceId: selfId, onlinePeerIds: peers, playback: stopped
+            ),
+            "offline"
+        )
+        XCTAssertNil(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: nil, selfDeviceId: selfId, onlinePeerIds: peers, playback: nil
+            )
+        )
+        // Онлайн-peer и self не перехватываются локальной командой.
+        XCTAssertEqual(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: remoteId, selfDeviceId: selfId, onlinePeerIds: peers, playback: playing
+            ),
+            remoteId
+        )
+        XCTAssertEqual(
+            LanSyncOwnership.activeAfterLocalLiveCommand(
+                current: selfId, selfDeviceId: selfId, onlinePeerIds: peers, playback: playing
+            ),
+            selfId
+        )
+    }
+
+    func testLocalSelectionTransferRules() {
+        let playing = LanSyncPlayback(station: "medved", quality: "320", playing: true)
+        let paused = LanSyncPlayback(station: "medved", quality: "320", playing: false)
+        let stopped = LanSyncPlayback(station: nil, quality: "320", playing: false)
+
+        // Выбор self из зеркала с playing → локально запускаем/переподключаем поток.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: selfId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: remoteId,
+                localKind: .live,
+                localStation: "medved",
+                localQuality: "320",
+                localPlaying: true,
+                localAudioActive: false,
+                sharedPlayback: playing
+            ),
+            .resumeLive
+        )
+        // Выбор self из зеркала на паузе → пауза без подключения.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: selfId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: remoteId,
+                localKind: .live,
+                localStation: "medved",
+                localQuality: "320",
+                localPlaying: false,
+                localAudioActive: false,
+                sharedPlayback: paused
+            ),
+            .pauseLive(station: "medved", quality: "320")
+        )
+        // Выбор другого устройства при локальном звуке → освободить звук и зеркалировать.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: remoteId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: selfId,
+                localKind: .live,
+                localStation: "medved",
+                localQuality: "320",
+                localPlaying: true,
+                localAudioActive: true,
+                sharedPlayback: playing
+            ),
+            .mirrorLive(station: "medved", quality: "320", playing: true)
+        )
+        // Выбор другого устройства при playback: null → releaseLive без смены UI.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: remoteId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: selfId,
+                localKind: .live,
+                localStation: "medved",
+                localQuality: "320",
+                localPlaying: true,
+                localAudioActive: true,
+                sharedPlayback: nil
+            ),
+            .releaseLive
+        )
+        // Выбор другого при пустом локальном UI → показать зеркало общей сессии.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: remoteId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: nil,
+                localKind: .none,
+                localStation: nil,
+                localQuality: nil,
+                localPlaying: false,
+                localAudioActive: false,
+                sharedPlayback: playing
+            ),
+            .mirrorLive(station: "medved", quality: "320", playing: true)
+        )
+        // Выбор self при остановленном эфире → ничего не запускаем.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: selfId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: remoteId,
+                localKind: .none,
+                localStation: nil,
+                localQuality: nil,
+                localPlaying: false,
+                localAudioActive: false,
+                sharedPlayback: stopped
+            ),
+            .none
+        )
+        // Локальный подкаст/превью выбор устройства не прерывает.
+        XCTAssertEqual(
+            LanSyncReducer.selectionAction(
+                selectedId: selfId,
+                selfDeviceId: selfId,
+                localActiveDeviceId: remoteId,
+                localKind: .other,
+                localStation: nil,
+                localQuality: nil,
+                localPlaying: true,
+                localAudioActive: false,
+                sharedPlayback: playing
+            ),
+            .none
+        )
+    }
+
+    func testIncomingOwnershipPlanTransitions() {
+        let playing = LanSyncPlayback(station: "medved", quality: "320", playing: true)
+        let paused = LanSyncPlayback(station: "medved", quality: "320", playing: false)
+
+        // Зеркало получает active=self и playing → запускает реальный поток.
+        let mirrorLocal = payload(active: remoteId, playback: playing)
+        let mirrorRemote = payload(active: selfId, playback: playing)
+        let toSelf = LanSyncReducer.plan(
+            remote: mirrorRemote,
+            local: mirrorLocal,
+            selfDeviceId: selfId,
+            localKind: .live,
+            localStation: "medved",
+            localQuality: "320",
+            localPlaying: true,
+            localAudioActive: false
+        )
+        XCTAssertTrue(toSelf.applyActiveDeviceId)
+        XCTAssertEqual(toSelf.activeDeviceId, selfId)
+        XCTAssertEqual(toSelf.playback, .resumeLive)
+        XCTAssertFalse(toSelf.applyVolume)
+        XCTAssertFalse(toSelf.applyMuted)
+        XCTAssertFalse(toSelf.applyEqualizer)
+
+        // Владелец получает active=peer → освобождает локальный звук и зеркалирует.
+        let ownerLocal = payload(active: selfId, playback: playing)
+        let ownerRemote = payload(active: remoteId, playback: playing)
+        let toOther = LanSyncReducer.plan(
+            remote: ownerRemote,
+            local: ownerLocal,
+            selfDeviceId: selfId,
+            localKind: .live,
+            localStation: "medved",
+            localQuality: "320",
+            localPlaying: true,
+            localAudioActive: true
+        )
+        XCTAssertTrue(toOther.applyActiveDeviceId)
+        XCTAssertEqual(toOther.activeDeviceId, remoteId)
+        XCTAssertEqual(toOther.playback, .mirrorLive(station: "medved", quality: "320", playing: true))
+
+        // playback: null (подкаст/превью у соседа) не меняет active и не
+        // останавливает/освобождает локальный эфир, но применяет
+        // громкость/mute/эквалайзер.
+        let nullRemote = payload(
+            active: remoteId,
+            volume: 0.75,
+            muted: true,
+            playback: nil,
+            equalizer: LanSyncEqualizer(
+                enabled: true,
+                gains: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                preampDb: 1,
+                preset: "Rock"
+            )
+        )
+        let lostWithNull = LanSyncReducer.plan(
+            remote: nullRemote,
+            local: ownerLocal,
+            selfDeviceId: selfId,
+            localKind: .live,
+            localStation: "medved",
+            localQuality: "320",
+            localPlaying: true,
+            localAudioActive: true
+        )
+        XCTAssertFalse(lostWithNull.applyActiveDeviceId)
+        XCTAssertEqual(lostWithNull.activeDeviceId, selfId)
+        XCTAssertEqual(lostWithNull.playback, .none)
+        XCTAssertTrue(lostWithNull.applyVolume)
+        XCTAssertTrue(lostWithNull.applyMuted)
+        XCTAssertTrue(lostWithNull.applyEqualizer)
+        XCTAssertTrue(lostWithNull.hasChanges)
+
+        // Локальный подкаст игнорирует playback, но active/громкость применяются.
+        let podcastLocal = payload(active: selfId, volume: 0.5, playback: nil)
+        let podcastRemote = payload(active: remoteId, volume: 0.5, playback: playing)
+        let podcastPlan = LanSyncReducer.plan(
+            remote: podcastRemote,
+            local: podcastLocal,
+            selfDeviceId: selfId,
+            localKind: .other,
+            localStation: nil,
+            localQuality: nil,
+            localPlaying: true,
+            localAudioActive: false
+        )
+        XCTAssertTrue(podcastPlan.applyActiveDeviceId)
+        XCTAssertEqual(podcastPlan.playback, .none)
+        XCTAssertFalse(podcastPlan.applyVolume)
+        XCTAssertTrue(podcastPlan.hasChanges)
+
+        // Смена активного peer'а без изменения зеркального playback.
+        let otherA = payload(active: remoteId, playback: playing)
+        let otherB = payload(active: "33333333-3333-4333-8333-333333333333", playback: playing)
+        let switchPeer = LanSyncReducer.plan(
+            remote: otherB,
+            local: otherA,
+            selfDeviceId: selfId,
+            localKind: .live,
+            localStation: "medved",
+            localQuality: "320",
+            localPlaying: true,
+            localAudioActive: false
+        )
+        XCTAssertTrue(switchPeer.applyActiveDeviceId)
+        XCTAssertEqual(switchPeer.activeDeviceId, "33333333-3333-4333-8333-333333333333")
+        XCTAssertEqual(switchPeer.playback, .none)
+        XCTAssertTrue(switchPeer.hasChanges)
+
+        // Получение владения на паузе → показать паузу без подключения к потоку.
+        let gainedPaused = LanSyncReducer.plan(
+            remote: payload(active: selfId, playback: paused),
+            local: payload(active: remoteId, playback: paused),
+            selfDeviceId: selfId,
+            localKind: .live,
+            localStation: "medved",
+            localQuality: "320",
+            localPlaying: false,
+            localAudioActive: false
+        )
+        XCTAssertTrue(gainedPaused.applyActiveDeviceId)
+        XCTAssertEqual(gainedPaused.playback, .pauseLive(station: "medved", quality: "320"))
+
+        // Повторный одинаковый state не создаёт изменений и не перезапускает поток.
+        let repeated = LanSyncReducer.plan(
+            remote: ownerLocal,
+            local: ownerLocal,
+            selfDeviceId: selfId,
+            localKind: .live,
+            localStation: "medved",
+            localQuality: "320",
+            localPlaying: true,
+            localAudioActive: true
+        )
+        XCTAssertFalse(repeated.hasChanges)
+        XCTAssertEqual(repeated.playback, .none)
     }
 
     // MARK: 4. Двухузловая симуляция сходимости (без сети)
@@ -400,6 +1016,7 @@ final class LanSyncProtocolTests: XCTestCase {
 
         func nodePayload(
             _ volume: Float,
+            active: String,
             station: String? = "medved",
             playing: Bool = true,
             gains: [Float] = Array(repeating: 0, count: 10)
@@ -408,6 +1025,7 @@ final class LanSyncProtocolTests: XCTestCase {
                 LanSyncPlayback(station: $0, quality: "320", playing: playing)
             }
             return LanSyncPayload(
+                activeDeviceId: active,
                 volume: volume,
                 muted: false,
                 playback: playback,
@@ -422,6 +1040,7 @@ final class LanSyncProtocolTests: XCTestCase {
                 platform: "macos",
                 rev: node.clock.localRev,
                 sentAt: 1,
+                activeDeviceId: node.payload.activeDeviceId,
                 volume: node.payload.volume,
                 muted: node.payload.muted,
                 playback: node.payload.playback,
@@ -455,10 +1074,12 @@ final class LanSyncProtocolTests: XCTestCase {
                 let plan = LanSyncReducer.plan(
                     remote: remote.payload,
                     local: node.payload,
+                    selfDeviceId: node.id,
                     localKind: localPlayback == nil ? .other : .live,
                     localStation: localPlayback?.station,
                     localQuality: localPlayback?.quality ?? "320",
-                    localPlaying: localPlayback?.playing ?? false
+                    localPlaying: localPlayback?.playing ?? false,
+                    localAudioActive: localPlayback?.playing ?? false
                 )
                 if accepted, plan.hasChanges {
                     node.payload = remote.payload
@@ -468,15 +1089,16 @@ final class LanSyncProtocolTests: XCTestCase {
 
         let idA = "aaaaaaaa-0000-4000-8000-000000000000"
         let idB = "bbbbbbbb-0000-4000-8000-000000000000"
-        var a = Node(id: idA, payload: nodePayload(0.5))
-        var b = Node(id: idB, payload: nodePayload(0.5))
+        var a = Node(id: idA, payload: nodePayload(0.5, active: idA))
+        var b = Node(id: idB, payload: nodePayload(0.5, active: idB))
         var netAB: [Data] = []
         var netBA: [Data] = []
 
-        // A меняет громкость → B применяет (rev 1).
-        try localChange(&a, nodePayload(0.8), queue: &netAB)
+        // A меняет громкость → B применяет (rev 1), active тоже сходится к A.
+        try localChange(&a, nodePayload(0.8, active: idA), queue: &netAB)
         try deliver(&netAB, to: &b)
         XCTAssertEqual(b.payload.volume, 0.8)
+        XCTAssertEqual(b.payload.activeDeviceId, idA)
         XCTAssertEqual(b.clock.localRev, 1)
 
         // Эхо от B (если бы B переотправил своё состояние) не меняет rev и payload A.
@@ -489,14 +1111,15 @@ final class LanSyncProtocolTests: XCTestCase {
 
         // B двигает полосу эквалайзера → rev = 2, A применяет.
         let bassBoost: [Float] = [7, 6, 4.5, 2, 0, 0, 0, 0, 0, 0]
-        try localChange(&b, nodePayload(0.8, gains: bassBoost), queue: &netBA)
+        try localChange(&b, nodePayload(0.8, active: idA, gains: bassBoost), queue: &netBA)
         XCTAssertEqual(b.clock.localRev, 2)
         try deliver(&netBA, to: &a)
         XCTAssertEqual(a.clock.localRev, 2)
         XCTAssertEqual(a.payload.equalizer.gains, LanSyncNormalize.gains(bassBoost))
+        XCTAssertEqual(a.payload.activeDeviceId, idA)
 
         // A переключает на Zoomer Radio на паузе → rev = 3 побеждает у B.
-        try localChange(&a, nodePayload(0.8, station: "zoomer", playing: false, gains: bassBoost), queue: &netAB)
+        try localChange(&a, nodePayload(0.8, active: idA, station: "zoomer", playing: false, gains: bassBoost), queue: &netAB)
         XCTAssertEqual(a.clock.localRev, 3)
         try deliver(&netAB, to: &b)
         XCTAssertEqual(b.clock.localRev, 3)
@@ -510,7 +1133,7 @@ final class LanSyncProtocolTests: XCTestCase {
     func testPeerRegistryNewPeerByeAndTimeout() {
         var registry = LanSyncPeerRegistry()
         let start = Date(timeIntervalSince1970: 1_000)
-        let state = makeState(rev: 1, deviceId: remoteId)
+        let state = makeState(rev: 1, deviceId: remoteId, activeDeviceId: selfId)
 
         XCTAssertTrue(registry.recordState(state, at: start)) // первый пакет от незнакомца
         XCTAssertFalse(registry.recordState(state, at: start.addingTimeInterval(1))) // уже знаком
@@ -559,6 +1182,6 @@ final class LanSyncProtocolTests: XCTestCase {
             entries.append(String(decoding: data[index..<end], as: UTF8.self))
             index = end
         }
-        XCTAssertEqual(Set(entries), ["v=1", "id=abc", "name=macOS · Mac", "platform=macos"])
+        XCTAssertEqual(Set(entries), ["v=2", "id=abc", "name=macOS · Mac", "platform=macos"])
     }
 }

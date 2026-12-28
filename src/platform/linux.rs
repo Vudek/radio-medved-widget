@@ -292,6 +292,9 @@ pub fn run(show_initially: bool) -> Result<(), String> {
     let quality_submenu = gtk::Menu::new();
     let quality_item = gtk::MenuItem::with_label("Качество вещания");
     quality_item.set_submenu(Some(&quality_submenu));
+    let devices_submenu = gtk::Menu::new();
+    let devices_item = gtk::MenuItem::with_label("Устройство воспроизведения");
+    devices_item.set_submenu(Some(&devices_submenu));
     let website_item = gtk::MenuItem::with_label("Открыть radiomedved.ru");
     let stop_item = gtk::MenuItem::with_label("Остановить эфир");
     let exit_item = gtk::MenuItem::with_label("Выход");
@@ -301,6 +304,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
     menu.append(&medved_item);
     menu.append(&zoomer_item);
     menu.append(&quality_item);
+    menu.append(&devices_item);
     menu.append(&gtk::SeparatorMenuItem::new());
     menu.append(&stop_item);
     menu.append(&gtk::SeparatorMenuItem::new());
@@ -351,6 +355,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
         &medved_item,
         &zoomer_item,
         &quality_submenu,
+        &devices_submenu,
         &stop_item,
         &track_item,
         &tx,
@@ -390,6 +395,11 @@ pub fn run(show_initially: bool) -> Result<(), String> {
                         controller_for_poll.borrow_mut().set_quality_id(id);
                         dirty = true;
                     }
+                    TrayAction::SelectDevice(id) => {
+                        if controller_for_poll.borrow_mut().select_active_device(&id) {
+                            dirty = true;
+                        }
+                    }
                     TrayAction::OpenWebsite => {
                         controller_for_poll.borrow_mut().open_website();
                     }
@@ -425,6 +435,7 @@ pub fn run(show_initially: bool) -> Result<(), String> {
             &medved_item,
             &zoomer_item,
             &quality_submenu,
+            &devices_submenu,
             &stop_item,
             &track_item,
             &tx,
@@ -528,6 +539,7 @@ fn update_tray(
     medved_item: &gtk::MenuItem,
     zoomer_item: &gtk::MenuItem,
     quality_submenu: &gtk::Menu,
+    devices_submenu: &gtk::Menu,
     stop_item: &gtk::MenuItem,
     track_item: &gtk::MenuItem,
     tx: &Sender<UiEvent>,
@@ -540,6 +552,10 @@ fn update_tray(
     let qualities_changed = last
         .as_ref()
         .map(|previous| previous.qualities != tray.qualities)
+        .unwrap_or(true);
+    let devices_changed = last
+        .as_ref()
+        .map(|previous| previous.devices != tray.devices)
         .unwrap_or(true);
     let name = match tray.icon {
         TrayIconKind::Idle => "idle",
@@ -580,6 +596,31 @@ fn update_tray(
             quality_submenu.append(&item);
         }
         quality_submenu.show_all();
+    }
+    if devices_changed {
+        for child in devices_submenu.children() {
+            devices_submenu.remove(&child);
+        }
+        for entry in &tray.devices {
+            let label = if entry.checked {
+                format!("• {}", entry.label)
+            } else {
+                entry.label.clone()
+            };
+            let item = gtk::MenuItem::with_label(&label);
+            item.set_sensitive(entry.enabled);
+            if entry.enabled {
+                let tx = tx.clone();
+                let device_id = entry.device_id.clone();
+                item.connect_activate(move |_| {
+                    let _ = tx.send(UiEvent::TrayAction(TrayAction::SelectDevice(
+                        device_id.clone(),
+                    )));
+                });
+            }
+            devices_submenu.append(&item);
+        }
+        devices_submenu.show_all();
     }
     *last = Some(tray.clone());
 }

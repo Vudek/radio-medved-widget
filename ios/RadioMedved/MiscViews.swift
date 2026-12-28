@@ -6,6 +6,7 @@ struct PlayerView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showDevicePicker = false
     let navigate: (AppRoute) -> Void
 
     var body: some View {
@@ -41,10 +42,21 @@ struct PlayerView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    showDevicePicker = true
+                } label: {
+                    Image(systemName: "hifispeaker.2")
+                }
+                .accessibilityLabel("Подключиться к устройству")
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
                 RoutePickerButton()
                     .frame(width: 44, height: 44)
                     .accessibilityLabel("Выбрать аудиовыход")
             }
+        }
+        .sheet(isPresented: $showDevicePicker) {
+            LanDevicePickerSheet(service: model.lanSync)
         }
     }
 
@@ -61,6 +73,10 @@ struct PlayerView: View {
                 RmHaptics.impact(.light)
             }
             .frame(maxWidth: 320)
+            PlayerDeviceSelectorBar(service: model.lanSync) {
+                showDevicePicker = true
+            }
+            .frame(maxWidth: 360)
         }
         .frame(maxWidth: 520)
     }
@@ -76,6 +92,9 @@ struct PlayerView: View {
                 seekControls
             }
             playbackControls(isLive: isLive)
+            PlayerDeviceSelectorBar(service: model.lanSync) {
+                showDevicePicker = true
+            }
             if isLive {
                 liveChannelSwitcher(current)
             }
@@ -102,6 +121,9 @@ struct PlayerView: View {
                     seekControls
                 }
                 playbackControls(isLive: isLive)
+                PlayerDeviceSelectorBar(service: model.lanSync) {
+                    showDevicePicker = true
+                }
                 if isLive {
                     liveChannelSwitcher(current)
                 }
@@ -378,6 +400,368 @@ private struct RoutePickerButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+/// Inline-статус активного устройства эфира в плеере; открывает выбор устройства.
+private struct PlayerDeviceSelectorBar: View {
+    @ObservedObject var service: LanSyncService
+    let openPicker: () -> Void
+
+    private var activePeer: LanPeer? {
+        guard let activeId = service.activeDeviceId, activeId != service.deviceId else { return nil }
+        return service.peers.first(where: { $0.id == activeId })
+    }
+
+    private var statusTitle: String {
+        guard let activeId = service.activeDeviceId else {
+            return "Устройство не выбрано"
+        }
+        if activeId == service.deviceId {
+            return "Играет здесь"
+        }
+        if let peer = activePeer {
+            return "Играет на: \(peer.name)"
+        }
+        return "Устройство недоступно"
+    }
+
+    private var statusDetail: String {
+        guard let activeId = service.activeDeviceId else {
+            return "Выберите, где будет звучать эфир"
+        }
+        if activeId == service.deviceId {
+            return "Это устройство"
+        }
+        if let peer = activePeer {
+            return peer.platformLabel
+        }
+        return "Активное устройство не в сети"
+    }
+
+    private var statusIcon: String {
+        guard let activeId = service.activeDeviceId else {
+            return "hifispeaker.2"
+        }
+        if activeId == service.deviceId {
+            return "hifispeaker.fill"
+        }
+        if activePeer != nil {
+            return "hifispeaker.2.fill"
+        }
+        return "wifi.exclamationmark"
+    }
+
+    private var iconColor: Color {
+        if service.isActiveDeviceUnavailable {
+            return rmLiveText
+        }
+        if service.activeDeviceId == nil {
+            return rmAccentText
+        }
+        return rmGreen
+    }
+
+    private var titleColor: Color {
+        if service.isActiveDeviceUnavailable {
+            return rmLiveText
+        }
+        if service.activeDeviceId == nil {
+            return rmText
+        }
+        return rmGreen
+    }
+
+    var body: some View {
+        Button(action: openPicker) {
+            HStack(spacing: 12) {
+                Image(systemName: statusIcon)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(iconColor)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(service.isActiveDeviceUnavailable ? rmLive.opacity(0.12) : rmFieldFill)
+                    )
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(statusTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(titleColor)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(statusDetail)
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmTextMuted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(rmBgElev)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(service.isActiveDeviceUnavailable ? rmLive.opacity(0.28) : rmBorder, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Устройство воспроизведения")
+        .accessibilityValue("\(statusTitle). \(statusDetail)")
+        .accessibilityHint("Открыть список устройств")
+    }
+}
+
+/// Spotify-Connect-подобный лист выбора активного устройства эфира.
+private struct LanDevicePickerSheet: View {
+    @ObservedObject var service: LanSyncService
+    @Environment(\.dismiss) private var dismiss
+
+    private var selfSystemImage: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    }
+
+    private var selfSubtitle: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "Этот iPad" : "Этот iPhone"
+    }
+
+    var body: some View {
+        NavigationStack {
+            RmBackground {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        header
+                        if service.isActiveDeviceUnavailable {
+                            unavailableNotice
+                        }
+                        deviceList
+                        footerNote
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .navigationTitle("Подключиться к устройству")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Готово") {
+                        dismiss()
+                    }
+                    .accessibilityLabel("Закрыть выбор устройства")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(rmFieldFill)
+                    .frame(width: 76, height: 76)
+                Circle()
+                    .stroke(rmAccentText.opacity(0.25), lineWidth: 1.5)
+                    .frame(width: 96, height: 96)
+                Image(systemName: "hifispeaker.2.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundColor(rmAccentText)
+            }
+            .accessibilityHidden(true)
+            Text("Выберите, где будет звучать прямой эфир")
+                .font(.headline.weight(.semibold))
+                .foregroundColor(rmText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Звук эфира играет только на выбранном устройстве. Громкость, mute и эквалайзер синхронизируются на всех устройствах.")
+                .font(.footnote)
+                .foregroundColor(rmTextSub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var unavailableNotice: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmLiveText)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Устройство недоступно")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmLiveText)
+                Text("Активное устройство не в сети. Выберите это устройство или другой компьютер рядом.")
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(rmLive.opacity(0.10)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(rmLive.opacity(0.28), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private var deviceList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Устройства")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmTextSub)
+            selfRow
+            ForEach(service.peers) { peer in
+                peerRow(peer)
+            }
+            if service.peers.isEmpty {
+                emptyPeersHint
+            }
+        }
+    }
+
+    private var selfRow: some View {
+        let isActive = service.activeDeviceId == service.deviceId
+        return deviceRow(
+            id: service.deviceId,
+            title: "Это устройство",
+            subtitle: isActive ? "Играет здесь" : selfSubtitle,
+            systemImage: selfSystemImage,
+            isActive: isActive
+        )
+    }
+
+    private func peerRow(_ peer: LanPeer) -> some View {
+        let isActive = service.activeDeviceId == peer.id
+        let subtitle = isActive
+            ? "Играет на этом устройстве · \(peer.platformLabel)"
+            : peer.detailText
+        return deviceRow(
+            id: peer.id,
+            title: peer.name,
+            subtitle: subtitle,
+            systemImage: peer.systemImage,
+            isActive: isActive
+        )
+    }
+
+    private func deviceRow(
+        id: String,
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        isActive: Bool
+    ) -> some View {
+        Button {
+            guard !isActive else { return }
+            service.selectActiveDevice(id)
+            RmHaptics.selection()
+            UIAccessibility.post(notification: .announcement, argument: "Активное устройство: \(title)")
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(isActive ? rmGreen : rmAccentText)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(isActive ? rmGreen.opacity(0.14) : rmFieldFill)
+                    )
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundColor(isActive ? rmGreen : rmTextSub)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    if isActive {
+                        Image(systemName: "hifispeaker.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(rmGreen)
+                    }
+                    Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                        .font(.body)
+                        .foregroundColor(isActive ? rmGreen : rmTextMuted)
+                }
+                .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isActive ? rmGreen.opacity(0.10) : rmBgElev)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(isActive ? rmGreen.opacity(0.45) : rmBorder, lineWidth: isActive ? 1.5 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle)
+        .accessibilityHint(isActive ? "Активное устройство" : "Выбрать устройство воспроизведения")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var emptyPeersHint: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote.weight(.semibold))
+                .foregroundColor(rmTextSub)
+                .accessibilityHidden(true)
+            Text(service.isRunning
+                 ? "Другие устройства Radio Medved появятся здесь, когда будут в этой сети."
+                 : "Синхронизация по локальной сети не запущена.")
+                .font(.footnote)
+                .foregroundColor(rmTextSub)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(rmFieldFill))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var footerNote: some View {
+        Text("Локальная сеть · без шифрования. Подкасты и превью треков остаются на этом устройстве.")
+            .font(.caption)
+            .foregroundColor(rmTextSub)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct AboutView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -640,6 +1024,36 @@ struct AboutView: View {
 private struct LanSyncCard: View {
     @ObservedObject var service: LanSyncService
 
+    private var activeStatusTitle: String {
+        guard let activeId = service.activeDeviceId else {
+            return "Активное устройство не выбрано"
+        }
+        if activeId == service.deviceId {
+            return "Эфир звучит на этом устройстве"
+        }
+        if let peer = service.peers.first(where: { $0.id == activeId }) {
+            return "Эфир звучит на: \(peer.name)"
+        }
+        return "Устройство недоступно"
+    }
+
+    private var activeStatusIcon: String {
+        if service.isActiveDeviceUnavailable {
+            return "wifi.exclamationmark"
+        }
+        return "hifispeaker.fill"
+    }
+
+    private var activeStatusColor: Color {
+        if service.isActiveDeviceUnavailable {
+            return rmLiveText
+        }
+        if service.activeDeviceId == nil {
+            return rmTextSub
+        }
+        return rmGreen
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
@@ -654,12 +1068,36 @@ private struct LanSyncCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(rmText)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Синхронизация с приложениями Radio Medved")
+                    Text("Синхронизация Radio Medved · v2")
                         .font(.footnote)
                         .foregroundColor(rmTextSub)
                 }
                 Spacer(minLength: 0)
             }
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: activeStatusIcon)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(activeStatusColor)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(activeStatusTitle)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(activeStatusColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Звук эфира идёт только на выбранном устройстве, остальные работают как пульт.")
+                        .font(.caption)
+                        .foregroundColor(rmTextSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(service.isActiveDeviceUnavailable ? rmLive.opacity(0.10) : rmFieldFill)
+            )
+            .accessibilityElement(children: .combine)
 
             if service.peers.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
@@ -681,7 +1119,7 @@ private struct LanSyncCard: View {
                 }
             }
 
-            Text("Станция, качество, громкость и эквалайзер обновляются на всех устройствах одновременно.")
+            Text("Звук эфира играет только на выбранном в плеере устройстве. Станция, качество, громкость и эквалайзер обновляются на всех устройствах; подкасты и превью остаются локальными.")
                 .font(.caption)
                 .foregroundColor(rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)
@@ -690,10 +1128,11 @@ private struct LanSyncCard: View {
     }
 
     private func peerRow(_ peer: LanPeer) -> some View {
-        HStack(spacing: 10) {
+        let isActive = service.activeDeviceId == peer.id
+        return HStack(spacing: 10) {
             Image(systemName: peer.systemImage)
                 .font(.subheadline.weight(.semibold))
-                .foregroundColor(rmAccentText)
+                .foregroundColor(isActive ? rmGreen : rmAccentText)
                 .frame(width: 32, height: 32)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(rmFieldFill))
                 .accessibilityHidden(true)
@@ -702,20 +1141,29 @@ private struct LanSyncCard: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(rmText)
                     .lineLimit(2)
-                Text(peer.detailText)
+                Text(isActive ? "Играет на этом устройстве · \(peer.detailText)" : peer.detailText)
                     .font(.caption)
-                    .foregroundColor(rmTextSub)
+                    .foregroundColor(isActive ? rmGreen : rmTextSub)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
-            Circle()
-                .fill(rmGreen)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                if isActive {
+                    Image(systemName: "hifispeaker.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(rmGreen)
+                }
+                Circle()
+                    .fill(rmGreen)
+                    .frame(width: 8, height: 8)
+            }
+            .accessibilityHidden(true)
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(peer.name), \(peer.detailText), в сети")
+        .accessibilityLabel(isActive
+            ? "\(peer.name), \(peer.detailText), в сети, активное устройство"
+            : "\(peer.name), \(peer.detailText), в сети")
     }
 }
 

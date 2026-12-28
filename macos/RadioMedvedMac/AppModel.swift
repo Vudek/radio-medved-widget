@@ -24,9 +24,11 @@ final class AppModel: ObservableObject {
     /// Запрос навигации из меню в строке состояния или команд меню.
     @Published var pendingSection: PendingSection?
 
-    /// LAN Sync v1 (docs/LAN_SYNC.md): автоматическая синхронизация с другими
-    /// приложениями Radio Medved в локальной сети. Создаётся лениво после
-    /// инициализации player/equalizer и сразу запускается.
+    /// LAN Sync v2 (docs/LAN_SYNC.md): автоматическая синхронизация с другими
+    /// приложениями Radio Medved в локальной сети, включая выбор активного
+    /// устройства воспроизведения. Создаётся лениво после инициализации
+    /// player/equalizer (сервис подключает audioRoleProvider/onLocalLiveCommand)
+    /// и сразу запускается.
     private(set) lazy var lanSync: LanSyncService = {
         LanSyncService(
             player: self.player,

@@ -78,6 +78,22 @@ class PlaybackController(
     /** Called only for local user mutations (LAN sync dirty hook), never for remote/server updates. */
     var onLocalChange: (() -> Unit)? = null
 
+    /**
+     * LAN Sync v2 ownership hooks, wired by LanSyncManager.
+     * `lanAudioOwnerProvider` reports whether this device is the active audio device;
+     * `lanLocalLiveCommandResolver` auto-assigns self when allowed and returns whether
+     * a local live command should touch ExoPlayer (false while an online remote peer owns it).
+     */
+    var lanAudioOwnerProvider: (() -> Boolean)? = null
+    var lanLocalLiveCommandResolver: ((station: String?, playing: Boolean) -> Boolean)? = null
+
+    /** True when PlayerUiState mirrors a LAN live session while ExoPlayer has no live stream. */
+    private var mirroringLanLive = false
+    private var suppressListenerUpdates = false
+
+    private data class SavedRemoteLive(val station: String, val quality: String, val playing: Boolean)
+    private var savedRemoteLive: SavedRemoteLive? = null
+
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             updateState()
@@ -107,6 +123,26 @@ class PlaybackController(
     private fun normalizeQualityForStation(channelId: String, quality: String?): String =
         if (channelId == "zoomer") "320" else if (quality == "128") "128" else "320"
 
+    private fun normalizeStation(channelId: String?): String? = when (channelId?.trim()?.lowercase()) {
+        "medved" -> "medved"
+        "zoomer" -> "zoomer"
+        else -> null
+    }
+
+    private fun isLanAudioOwner(): Boolean = lanAudioOwnerProvider?.invoke() ?: true
+
+    private fun resolveLiveCommand(station: String?, playing: Boolean): Boolean =
+        lanLocalLiveCommandResolver?.invoke(station, playing) ?: true
+
+    private inline fun quietly(block: () -> Unit) {
+        suppressListenerUpdates = true
+        try {
+            block()
+        } finally {
+            suppressListenerUpdates = false
+        }
+    }
+
     private fun connect() {
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
@@ -117,11 +153,11 @@ class PlaybackController(
                         controller = mediaController
                         mediaController.addListener(listener)
                         mediaController.volume = effectiveVolume(_state.value)
-                        updateState()
                         pendingAction?.let { action ->
                             pendingAction = null
                             action(mediaController)
                         }
+                        updateState()
                     }
                     .onFailure { err ->
                         _state.value = _state.value.copy(
@@ -198,20 +234,182 @@ class PlaybackController(
         )
     }
 
-    private fun playLiveInternal(channel: Channel, quality: String, notifyLocal: Boolean) {
+    /** Mirrors a live session owned by another LAN device without connecting ExoPlayer. */
+    private fun updateMirroredLiveState(channel: Channel, quality: String, playing: Boolean) {
         val normalizedQuality = normalizeQualityForStation(channel.id, quality)
+        val prev = _state.value
+        _state.value = prev.copy(
+            mediaId = "live:${channel.id}:$normalizedQuality",
+            kind = PlaybackKind.LIVE,
+            channelId = channel.id,
+            quality = normalizedQuality,
+            podcastId = null,
+            episodeId = null,
+            title = channel.name,
+            artist = "Прямой эфир",
+            artworkUrl = channel.logoUrl ?: localLogoUri(channel.id).toString(),
+            isPlaying = playing,
+            playWhenReady = playing,
+            isBuffering = false,
+            playbackState = if (playing) Player.STATE_READY else Player.STATE_IDLE,
+            positionMs = 0L,
+            durationMs = 0L,
+            bufferedPositionMs = 0L,
+            error = null,
+        )
+    }
+
+    private fun updateStoppedState() {
+        val prev = _state.value
+        _state.value = prev.copy(
+            mediaId = null,
+            kind = PlaybackKind.NONE,
+            channelId = null,
+            quality = null,
+            podcastId = null,
+            episodeId = null,
+            title = "",
+            artist = "",
+            artworkUrl = null,
+            isPlaying = false,
+            playWhenReady = false,
+            isBuffering = false,
+            playbackState = Player.STATE_IDLE,
+            positionMs = 0L,
+            durationMs = 0L,
+            bufferedPositionMs = 0L,
+            error = null,
+        )
+    }
+
+    /** Stops/clears the local audio engine without calling local-change hooks. */
+    private fun releaseLocalAudioQuietly() {
+        val player = controller
+        if (player == null) {
+            pendingAction = null
+            return
+        }
+        quietly {
+            if (player.currentMediaItem != null ||
+                player.playbackState != Player.STATE_IDLE ||
+                player.playWhenReady
+            ) {
+                runCatching { player.stop() }
+                runCatching { player.clearMediaItems() }
+            }
+        }
+    }
+
+    private fun localLiveIsPlaying(channelId: String, quality: String): Boolean {
+        if (mirroringLanLive) return false
+        val current = _state.value
+        if (current.kind != PlaybackKind.LIVE || current.channelId != channelId ||
+            normalizeQualityForStation(channelId, current.quality) != quality || !current.isPlaying
+        ) {
+            return false
+        }
+        val player = controller ?: return false
+        val mediaId = player.currentMediaItem?.mediaId ?: return false
+        return mediaId == "live:$channelId:$quality" &&
+            player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+    }
+
+    private fun startLocalLive(channel: Channel, quality: String) {
+        val normalizedQuality = normalizeQualityForStation(channel.id, quality)
+        mirroringLanLive = false
         prefs.edit()
             .putString("last_channel", channel.id)
             .putString("last_quality", normalizedQuality)
             .apply()
-        val hasController = controller != null
         withController { player ->
             val item = buildLiveItem(channel, normalizedQuality, timestamped = true)
             player.setMediaItem(item)
             player.prepare()
             player.play()
         }
-        if (hasController) updateLiveStateEager(channel, normalizedQuality, playing = true)
+        updateLiveStateEager(channel, normalizedQuality, playing = true)
+    }
+
+    /** Selects a paused live item without prepare()/connecting to the stream. */
+    private fun pauseLocalLive(channel: Channel, quality: String) {
+        val normalizedQuality = normalizeQualityForStation(channel.id, quality)
+        mirroringLanLive = false
+        prefs.edit()
+            .putString("last_channel", channel.id)
+            .putString("last_quality", normalizedQuality)
+            .apply()
+        withController { player ->
+            quietly {
+                val desiredId = "live:${channel.id}:$normalizedQuality"
+                val existing = player.currentMediaItem
+                if (existing?.mediaId == desiredId) {
+                    if (player.playWhenReady || player.playbackState != Player.STATE_IDLE) {
+                        player.pause()
+                        player.stop()
+                    }
+                } else {
+                    runCatching { player.pause() }
+                    runCatching { player.stop() }
+                    player.setMediaItem(buildLiveItem(channel, normalizedQuality, timestamped = false))
+                    player.pause()
+                }
+            }
+        }
+        updateLiveStateEager(channel, normalizedQuality, playing = false)
+    }
+
+    private fun rememberCurrentRemoteMirror() {
+        val current = _state.value
+        if (current.kind != PlaybackKind.LIVE || isLanAudioOwner()) return
+        val station = normalizeStation(current.channelId) ?: return
+        savedRemoteLive = SavedRemoteLive(
+            station = station,
+            quality = normalizeQualityForStation(station, current.quality),
+            playing = current.isPlaying,
+        )
+    }
+
+    /** Quietly remembers the shared live session while a local podcast/preview plays. */
+    fun rememberRemotePlayback(station: String?, quality: String, playing: Boolean) {
+        runOnMain {
+            val normalizedStation = normalizeStation(station)
+            if (normalizedStation == null) {
+                savedRemoteLive = null
+                return@runOnMain
+            }
+            savedRemoteLive = SavedRemoteLive(
+                station = normalizedStation,
+                quality = normalizeQualityForStation(normalizedStation, quality),
+                playing = playing,
+            )
+        }
+    }
+
+    private fun restoreSavedRemoteMirrorIfNeeded(): Boolean {
+        val saved = savedRemoteLive ?: return false
+        if (isLanAudioOwner()) return false
+        val channel = Channel.fallback.firstOrNull { it.id == saved.station } ?: return false
+        mirroringLanLive = true
+        updateMirroredLiveState(channel, saved.quality, saved.playing)
+        return true
+    }
+
+    private fun playLiveInternal(channel: Channel, quality: String, notifyLocal: Boolean) {
+        val normalizedQuality = normalizeQualityForStation(channel.id, quality)
+        val applyLocally = resolveLiveCommand(channel.id, playing = true)
+        if (!applyLocally) {
+            mirroringLanLive = true
+            releaseLocalAudioQuietly()
+            prefs.edit()
+                .putString("last_channel", channel.id)
+                .putString("last_quality", normalizedQuality)
+                .apply()
+            updateMirroredLiveState(channel, normalizedQuality, playing = true)
+        } else {
+            startLocalLive(channel, normalizedQuality)
+        }
         if (notifyLocal) onLocalChange?.invoke()
     }
 
@@ -221,7 +419,8 @@ class PlaybackController(
 
     fun playEpisode(podcast: Podcast, episode: Episode) {
         val url = episode.previewUrl ?: return
-        val hasController = controller != null
+        rememberCurrentRemoteMirror()
+        mirroringLanLive = false
         withController { player ->
             val mediaId = "episode:${podcast.id}:${episode.id}"
             val metadata = MediaMetadata.Builder()
@@ -241,28 +440,26 @@ class PlaybackController(
             player.prepare()
             player.play()
         }
-        if (hasController) {
-            val prev = _state.value
-            _state.value = prev.copy(
-                mediaId = "episode:${podcast.id}:${episode.id}",
-                kind = PlaybackKind.EPISODE,
-                channelId = null,
-                quality = null,
-                podcastId = podcast.id,
-                episodeId = episode.id,
-                title = "${podcast.title} · Выпуск ${episode.num}",
-                artist = episode.date,
-                artworkUrl = podcast.imageUrl,
-                isPlaying = true,
-                playWhenReady = true,
-                isBuffering = true,
-                playbackState = Player.STATE_BUFFERING,
-                positionMs = 0L,
-                durationMs = 0L,
-                bufferedPositionMs = 0L,
-                error = null,
-            )
-        }
+        val prev = _state.value
+        _state.value = prev.copy(
+            mediaId = "episode:${podcast.id}:${episode.id}",
+            kind = PlaybackKind.EPISODE,
+            channelId = null,
+            quality = null,
+            podcastId = podcast.id,
+            episodeId = episode.id,
+            title = "${podcast.title} · Выпуск ${episode.num}",
+            artist = episode.date,
+            artworkUrl = podcast.imageUrl,
+            isPlaying = true,
+            playWhenReady = true,
+            isBuffering = true,
+            playbackState = Player.STATE_BUFFERING,
+            positionMs = 0L,
+            durationMs = 0L,
+            bufferedPositionMs = 0L,
+            error = null,
+        )
         onLocalChange?.invoke()
     }
 
@@ -274,7 +471,8 @@ class PlaybackController(
         mediaId: String,
         notifyLocal: Boolean,
     ) {
-        val hasController = controller != null
+        rememberCurrentRemoteMirror()
+        mirroringLanLive = false
         withController { player ->
             val metadata = MediaMetadata.Builder()
                 .setTitle(title)
@@ -292,28 +490,26 @@ class PlaybackController(
             player.prepare()
             player.play()
         }
-        if (hasController) {
-            val prev = _state.value
-            _state.value = prev.copy(
-                mediaId = mediaId,
-                kind = PlaybackKind.PREVIEW,
-                channelId = null,
-                quality = null,
-                podcastId = null,
-                episodeId = null,
-                title = title,
-                artist = artist,
-                artworkUrl = artworkUrl,
-                isPlaying = true,
-                playWhenReady = true,
-                isBuffering = true,
-                playbackState = Player.STATE_BUFFERING,
-                positionMs = 0L,
-                durationMs = 0L,
-                bufferedPositionMs = 0L,
-                error = null,
-            )
-        }
+        val prev = _state.value
+        _state.value = prev.copy(
+            mediaId = mediaId,
+            kind = PlaybackKind.PREVIEW,
+            channelId = null,
+            quality = null,
+            podcastId = null,
+            episodeId = null,
+            title = title,
+            artist = artist,
+            artworkUrl = artworkUrl,
+            isPlaying = true,
+            playWhenReady = true,
+            isBuffering = true,
+            playbackState = Player.STATE_BUFFERING,
+            positionMs = 0L,
+            durationMs = 0L,
+            bufferedPositionMs = 0L,
+            error = null,
+        )
         if (notifyLocal) onLocalChange?.invoke()
     }
 
@@ -341,38 +537,9 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        withController { player ->
-            val item = player.currentMediaItem
-            if (item == null) {
-                val channelId = prefs.getString("last_channel", "medved") ?: "medved"
-                val quality = prefs.getString("last_quality", "320") ?: "320"
-                val channel = Channel.fallback.firstOrNull { it.id == channelId } ?: Channel.fallback.first()
-                playLiveInternal(channel, quality, notifyLocal = false)
-                return@withController
-            }
-            val mediaId = item.mediaId
-            if (mediaId.startsWith("live:")) {
-                val active = player.playWhenReady &&
-                    player.playbackState != Player.STATE_IDLE &&
-                    player.playbackState != Player.STATE_ENDED
-                val parts = mediaId.split(':')
-                val channelId = parts.getOrNull(1) ?: "medved"
-                val quality = normalizeQualityForStation(channelId, parts.getOrNull(2))
-                val channel = Channel.fallback.firstOrNull { it.id == channelId } ?: Channel.fallback.first()
-                if (active) {
-                    // Pausing live radio stops the stream; resuming reconnects to the live edge.
-                    player.pause()
-                    player.stop()
-                    updateLiveStateEager(channel, quality, playing = false)
-                } else {
-                    val uri = qualityStreamUrl(channelId, quality) + "?t=${System.currentTimeMillis()}"
-                    val freshItem = item.buildUpon().setUri(uri).build()
-                    player.setMediaItem(freshItem)
-                    player.prepare()
-                    player.play()
-                    updateLiveStateEager(channel, quality, playing = true)
-                }
-            } else {
+        val current = _state.value
+        if (current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW) {
+            withController { player ->
                 if (player.playWhenReady &&
                     player.playbackState != Player.STATE_IDLE &&
                     player.playbackState != Player.STATE_ENDED
@@ -386,39 +553,65 @@ class PlaybackController(
                     player.play()
                 }
             }
+            onLocalChange?.invoke()
+            return
         }
-        onLocalChange?.invoke()
+        if (current.kind == PlaybackKind.LIVE && current.channelId != null) {
+            val channelId = normalizeStation(current.channelId) ?: "medved"
+            val channel = Channel.fallback.firstOrNull { it.id == channelId } ?: Channel.fallback.first()
+            val quality = normalizeQualityForStation(channelId, current.quality)
+            val targetPlaying = !current.isPlaying
+            val applyLocally = resolveLiveCommand(channelId, targetPlaying)
+            prefs.edit()
+                .putString("last_channel", channelId)
+                .putString("last_quality", quality)
+                .apply()
+            if (!applyLocally) {
+                mirroringLanLive = true
+                releaseLocalAudioQuietly()
+                updateMirroredLiveState(channel, quality, targetPlaying)
+            } else if (targetPlaying) {
+                // Resuming live radio reconnects to the live edge.
+                startLocalLive(channel, quality)
+            } else {
+                // Pausing live radio stops the stream but keeps the station/quality mirrored.
+                pauseLocalLive(channel, quality)
+            }
+            onLocalChange?.invoke()
+            return
+        }
+        val channelId = prefs.getString("last_channel", "medved") ?: "medved"
+        val quality = prefs.getString("last_quality", "320") ?: "320"
+        val channel = Channel.fallback.firstOrNull { it.id == channelId } ?: Channel.fallback.first()
+        playLiveInternal(channel, quality, notifyLocal = true)
     }
 
     fun stop() {
-        val hadMedia = controller?.currentMediaItem != null || _state.value.mediaId != null
-        val hasController = controller != null
-        withController { player ->
-            player.stop()
-            player.clearMediaItems()
+        val current = _state.value
+        val hadMedia = controller?.currentMediaItem != null || current.mediaId != null
+        if (current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW) {
+            // Podcasts and previews are local-only. If a remote peer owns live
+            // playback, return to its mirrored session instead of sending a stop
+            // command that would interrupt the shared live stream.
+            mirroringLanLive = false
+            releaseLocalAudioQuietly()
+            if (!restoreSavedRemoteMirrorIfNeeded()) {
+                updateStoppedState()
+            }
+            if (hadMedia) onLocalChange?.invoke()
+            return
         }
-        if (hasController) {
-            val prev = _state.value
-            _state.value = prev.copy(
-                mediaId = null,
-                kind = PlaybackKind.NONE,
-                channelId = null,
-                quality = null,
-                podcastId = null,
-                episodeId = null,
-                title = "",
-                artist = "",
-                artworkUrl = null,
-                isPlaying = false,
-                playWhenReady = false,
-                isBuffering = false,
-                playbackState = Player.STATE_IDLE,
-                positionMs = 0L,
-                durationMs = 0L,
-                bufferedPositionMs = 0L,
-                error = null,
-            )
+        val applyLocally = resolveLiveCommand(null, playing = false)
+        if (!applyLocally) {
+            // Active remote peer: mirror the stop command, never touch local ExoPlayer.
+            mirroringLanLive = true
+            updateStoppedState()
+            if (hadMedia || current.kind == PlaybackKind.LIVE) onLocalChange?.invoke()
+            return
         }
+        mirroringLanLive = false
+        releaseLocalAudioQuietly()
+        updateStoppedState()
         if (hadMedia) onLocalChange?.invoke()
     }
 
@@ -499,102 +692,164 @@ class PlaybackController(
     }
 
     /**
-     * Applies remote live playback without invoking local hooks.
-     * - station == null: stop and clear live media
-     * - playing == false: select paused live item without prepare()/connecting
-     * - playing == true: start/reconnect with a fresh URL; quality/station changes restart
-     * - skipped entirely when the local player is playing a podcast/preview
+     * Quietly transfers live audio ownership after a local device selection:
+     * - selecting self starts/reconnects a playing session, shows pause without
+     *   connecting, or clears a stopped session;
+     * - selecting a remote peer stops/clears local live audio while preserving
+     *   the mirrored PlayerUiState.
+     * Local podcast/preview playback stays local and is not interrupted.
      */
-    fun applyRemotePlayback(station: String?, quality: String, playing: Boolean) {
+    fun applyLocalOwnershipSelection(isSelfActive: Boolean) {
         runOnMain {
             val current = _state.value
             if (current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW) {
                 return@runOnMain
             }
-            val normalizedStation = when (station?.trim()?.lowercase()) {
-                "medved" -> "medved"
-                "zoomer" -> "zoomer"
-                else -> null
-            }
-            if (normalizedStation == null) {
-                if (current.kind == PlaybackKind.NONE && current.mediaId == null && controller?.currentMediaItem == null) {
-                    return@runOnMain
-                }
-                withController { player ->
-                    if (player.currentMediaItem != null ||
-                        player.playbackState != Player.STATE_IDLE ||
-                        player.playWhenReady
-                    ) {
-                        player.stop()
-                        player.clearMediaItems()
+            if (!isSelfActive) {
+                mirroringLanLive = true
+                releaseLocalAudioQuietly()
+                if (current.kind == PlaybackKind.LIVE) {
+                    val channelId = normalizeStation(current.channelId)
+                    if (channelId != null) {
+                        val channel = Channel.fallback.firstOrNull { it.id == channelId }
+                        if (channel != null) {
+                            updateMirroredLiveState(channel, current.quality.orEmpty(), current.isPlaying)
+                        } else {
+                            updateStoppedState()
+                        }
+                    } else {
+                        updateStoppedState()
                     }
                 }
-                _state.value = current.copy(
-                    mediaId = null,
-                    kind = PlaybackKind.NONE,
-                    channelId = null,
-                    quality = null,
-                    podcastId = null,
-                    episodeId = null,
-                    title = "",
-                    artist = "",
-                    artworkUrl = null,
-                    isPlaying = false,
-                    playWhenReady = false,
-                    isBuffering = false,
-                    playbackState = Player.STATE_IDLE,
-                    positionMs = 0L,
-                    durationMs = 0L,
-                    bufferedPositionMs = 0L,
-                    error = null,
-                )
                 return@runOnMain
             }
-            val normalizedQuality = normalizeQualityForStation(normalizedStation, quality)
+            when (current.kind) {
+                PlaybackKind.LIVE -> {
+                    val channelId = normalizeStation(current.channelId)
+                    if (channelId == null) {
+                        mirroringLanLive = false
+                        releaseLocalAudioQuietly()
+                        updateStoppedState()
+                        return@runOnMain
+                    }
+                    val channel = Channel.fallback.firstOrNull { it.id == channelId } ?: return@runOnMain
+                    val quality = normalizeQualityForStation(channelId, current.quality)
+                    if (current.isPlaying) {
+                        if (localLiveIsPlaying(channelId, quality)) return@runOnMain
+                        startLocalLive(channel, quality)
+                    } else {
+                        if (!mirroringLanLive && !current.isPlaying) return@runOnMain
+                        pauseLocalLive(channel, quality)
+                    }
+                }
+                PlaybackKind.NONE -> {
+                    mirroringLanLive = false
+                    releaseLocalAudioQuietly()
+                    updateStoppedState()
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * Quietly applies an accepted remote LAN session (no local-change hooks).
+     * - activeIsSelf=false: mirror playback in UI, never keep/start local live audio;
+     * - activeIsSelf=true: apply live playback to ExoPlayer (idempotently);
+     * - station == null: stop and clear live media;
+     * - playing == false: paused live item without prepare()/connecting;
+     * - local podcast/preview ignores incoming live playback entirely.
+     */
+    fun applyRemoteSession(
+        activeIsSelf: Boolean,
+        station: String?,
+        quality: String,
+        playing: Boolean,
+        ownershipChanged: Boolean,
+    ) {
+        runOnMain {
+            val current = _state.value
+            if (current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW) {
+                return@runOnMain
+            }
+            val normalizedStation = normalizeStation(station)
+            val normalizedQuality = if (normalizedStation != null) {
+                normalizeQualityForStation(normalizedStation, quality)
+            } else {
+                "320"
+            }
+            if (!activeIsSelf) {
+                val wasMirroring = mirroringLanLive
+                mirroringLanLive = true
+                releaseLocalAudioQuietly()
+                if (normalizedStation == null) {
+                    if (current.kind != PlaybackKind.NONE || current.mediaId != null) {
+                        updateStoppedState()
+                    }
+                    return@runOnMain
+                }
+                val channel = Channel.fallback.firstOrNull { it.id == normalizedStation } ?: return@runOnMain
+                prefs.edit()
+                    .putString("last_channel", normalizedStation)
+                    .putString("last_quality", normalizedQuality)
+                    .apply()
+                val sameMirror = wasMirroring &&
+                    current.kind == PlaybackKind.LIVE &&
+                    current.channelId == normalizedStation &&
+                    normalizeQualityForStation(normalizedStation, current.quality) == normalizedQuality &&
+                    current.mediaId == "live:$normalizedStation:$normalizedQuality" &&
+                    current.isPlaying == playing &&
+                    current.playWhenReady == playing
+                if (!sameMirror) {
+                    updateMirroredLiveState(channel, normalizedQuality, playing)
+                }
+                return@runOnMain
+            }
+            if (normalizedStation == null) {
+                val sameStopped = current.kind == PlaybackKind.NONE &&
+                    current.mediaId == null &&
+                    controller?.currentMediaItem == null &&
+                    !mirroringLanLive
+                if (!ownershipChanged && sameStopped) return@runOnMain
+                mirroringLanLive = false
+                releaseLocalAudioQuietly()
+                updateStoppedState()
+                return@runOnMain
+            }
             val channel = Channel.fallback.firstOrNull { it.id == normalizedStation } ?: return@runOnMain
             val sameLive = current.kind == PlaybackKind.LIVE &&
                 current.channelId == normalizedStation &&
                 normalizeQualityForStation(normalizedStation, current.quality) == normalizedQuality &&
                 current.mediaId == "live:$normalizedStation:$normalizedQuality"
-            if (!playing) {
-                if (sameLive && !current.isPlaying && !current.playWhenReady) return@runOnMain
-                withController { player ->
-                    val existingItem = player.currentMediaItem
-                    if (sameLive && existingItem?.mediaId == "live:$normalizedStation:$normalizedQuality") {
-                        if (player.playWhenReady || player.playbackState != Player.STATE_IDLE) {
-                            player.pause()
-                            player.stop()
-                        }
-                    } else {
-                        player.pause()
-                        player.stop()
-                        player.setMediaItem(buildLiveItem(channel, normalizedQuality, timestamped = false))
-                        player.pause()
-                    }
+            if (playing) {
+                if (!ownershipChanged && sameLive && current.isPlaying && !mirroringLanLive) {
+                    return@runOnMain
                 }
-                prefs.edit()
-                    .putString("last_channel", normalizedStation)
-                    .putString("last_quality", normalizedQuality)
-                    .apply()
-                updateLiveStateEager(channel, normalizedQuality, playing = false)
+                startLocalLive(channel, normalizedQuality)
             } else {
-                if (sameLive && current.isPlaying) return@runOnMain
-                withController { player ->
-                    val item = buildLiveItem(channel, normalizedQuality, timestamped = true)
-                    player.setMediaItem(item)
-                    player.prepare()
-                    player.play()
+                if (!ownershipChanged && sameLive && !current.isPlaying && !current.playWhenReady && !mirroringLanLive) {
+                    return@runOnMain
                 }
-                prefs.edit()
-                    .putString("last_channel", normalizedStation)
-                    .putString("last_quality", normalizedQuality)
-                    .apply()
-                updateLiveStateEager(channel, normalizedQuality, playing = true)
+                pauseLocalLive(channel, normalizedQuality)
             }
         }
     }
 
+    /** Backwards-compatible quiet owner playback apply (used by tests/integrations). */
+    fun applyRemotePlayback(station: String?, quality: String, playing: Boolean) {
+        applyRemoteSession(
+            activeIsSelf = true,
+            station = station,
+            quality = quality,
+            playing = playing,
+            ownershipChanged = false,
+        )
+    }
+
     private fun updateState() {
+        if (mirroringLanLive || suppressListenerUpdates) return
+        // ExoPlayer is never the source of truth for a live session owned by a peer.
+        if (_state.value.kind == PlaybackKind.LIVE && !isLanAudioOwner()) return
         val player = controller ?: return
         val item = player.currentMediaItem
         val mediaId = item?.mediaId

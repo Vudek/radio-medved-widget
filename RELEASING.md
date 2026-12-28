@@ -17,7 +17,7 @@
 
 ## Как это устроено
 
-При пуше тега вида `v0.4.0` запускаются шесть заданий:
+При пуше тега вида `v0.4.1` запускаются шесть заданий:
 
 | Job | Runner | Что делает | Артефакт |
 | --- | --- | --- | --- |
@@ -58,15 +58,15 @@
 
 ## 1. Подготовка версии
 
-Перед релизом обновите версию во всех местах (пример для `0.4.0`, build 3):
+Перед релизом обновите версию во всех местах (пример для `0.4.1`, build 4):
 
 | Файл | Что менять |
 | --- | --- |
-| `Cargo.toml` | `version = "0.4.0"` |
-| `Cargo.lock` | версия корневого пакета `radio-medved-widget` (`0.4.0`) |
-| `android/app/build.gradle.kts` | `versionName = "0.4.0"`, `versionCode = 3` (увеличивать на 1) |
-| `ios/project.yml` | `MARKETING_VERSION: "0.4.0"`, `CURRENT_PROJECT_VERSION: "3"` (увеличивать на 1) |
-| `macos/project.yml` | `MARKETING_VERSION: "0.4.0"`, `CURRENT_PROJECT_VERSION: "3"` (увеличивать на 1) |
+| `Cargo.toml` | `version = "0.4.1"` |
+| `Cargo.lock` | версия корневого пакета `radio-medved-widget` (`0.4.1`) |
+| `android/app/build.gradle.kts` | `versionName = "0.4.1"`, `versionCode = 4` (увеличивать на 1) |
+| `ios/project.yml` | `MARKETING_VERSION: "0.4.1"`, `CURRENT_PROJECT_VERSION: "4"` (увеличивать на 1) |
+| `macos/project.yml` | `MARKETING_VERSION: "0.4.1"`, `CURRENT_PROJECT_VERSION: "4"` (увеличивать на 1) |
 
 `Cargo.lock` удобно обновить автоматически после правки `Cargo.toml`:
 
@@ -183,7 +183,7 @@ ditto -c -k --sequesterRsrc --keepParent \
 ```sh
 git add Cargo.toml Cargo.lock android/app/build.gradle.kts ios/project.yml macos/project.yml
 git add -A   # если в релиз входят и другие изменения
-git commit -m "Prepare release v0.4.0"
+git commit -m "Prepare release v0.4.1"
 git push origin main
 ```
 
@@ -206,8 +206,8 @@ git push origin main
 Тег должен указывать на тот же коммит, который уже лежит в `main`:
 
 ```sh
-git tag -a v0.4.0 -m "Radio Medved Widget v0.4.0"
-git push origin v0.4.0
+git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
+git push origin v0.4.1
 ```
 
 Пуш запускает workflow **Release**. Откройте вкладку **Actions → Release** и
@@ -218,7 +218,7 @@ gh run list --workflow Release --limit 5
 gh run watch
 ```
 
-После успешного `publish` во вкладке **Releases** появится релиз `v0.4.0` с
+После успешного `publish` во вкладке **Releases** появится релиз `v0.4.1` с
 вложениями:
 
 - `radio-medved-widget-linux-x86_64`
@@ -233,12 +233,12 @@ gh run watch
 Через GitHub CLI:
 
 ```sh
-gh release view v0.4.0
-gh release download v0.4.0 --dir dist-release
+gh release view v0.4.1
+gh release download v0.4.1 --dir dist-release
 (cd dist-release && sha256sum -c SHA256SUMS)
 ```
 
-Или вручную: **Releases → v0.4.0 → Assets**, скачать файлы и сверить
+Или вручную: **Releases → v0.4.1 → Assets**, скачать файлы и сверить
 контрольные суммы. Артефакты каждой платформы также лежат в соответствующем
 job'е workflow **Release** (раздел Artifacts).
 
@@ -272,10 +272,10 @@ job'е workflow **Release** (раздел Artifacts).
 
    ```sh
    # сначала исправьте код и запушьте main
-   git tag -d v0.4.0
-   git push origin :refs/tags/v0.4.0
-   git tag -a v0.4.0 -m "Radio Medved Widget v0.4.0"
-   git push origin v0.4.0
+   git tag -d v0.4.1
+   git push origin :refs/tags/v0.4.1
+   git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
+   git push origin v0.4.1
    ```
 
 2. Если все сборки прошли, а упал только `publish` — можно перезапустить
@@ -284,11 +284,11 @@ job'е workflow **Release** (раздел Artifacts).
 ### Релиз уже создан, но его нужно переиздать с тем же тегом
 
 ```sh
-gh release delete v0.4.0 --yes
-git tag -d v0.4.0
-git push origin :refs/tags/v0.4.0
-git tag -a v0.4.0 -m "Radio Medved Widget v0.4.0"
-git push origin v0.4.0
+gh release delete v0.4.1 --yes
+git tag -d v0.4.1
+git push origin :refs/tags/v0.4.1
+git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
+git push origin v0.4.1
 ```
 
 ## 7. Release-подпись Android в CI (необязательно)
@@ -321,16 +321,16 @@ cargo check --locked --target x86_64-pc-windows-gnu
 
 # 3. Коммит и push
 git add -A
-git commit -m "Prepare release v0.4.0"
+git commit -m "Prepare release v0.4.1"
 git push origin main
 
 # 4. Дождаться зелёных Android APK / iOS / iPadOS IPA / macOS Widget
 #    (или запустить вручную), затем поставить тег и запустить релиз:
-git tag -a v0.4.0 -m "Radio Medved Widget v0.4.0"
-git push origin v0.4.0
+git tag -a v0.4.1 -m "Radio Medved Widget v0.4.1"
+git push origin v0.4.1
 
 # 5. Проверить релиз
-gh release view v0.4.0
+gh release view v0.4.1
 ```
 
 ## Требования к окружению CI

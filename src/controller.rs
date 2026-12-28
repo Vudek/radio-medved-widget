@@ -8,14 +8,14 @@ use crossbeam_channel::Sender;
 use crate::audio::AudioEngine;
 use crate::equalizer::{EqualizerSettings, EQ_PRESETS};
 use crate::lan_sync::{
-    EqualizerPacket, LanSync, LocalState, NowPlayingPacket, PlaybackPacket, StatePacket,
+    EqualizerPacket, LanSync, LocalState, NowPlayingPacket, PeerInfo, PlaybackPacket, StatePacket,
 };
 use crate::metadata::{
     new_shared_station, set_shared_station, spawn_metadata_worker, SharedStation,
 };
 use crate::model::{
-    station_index, AppState, Config, EqDrag, MediaKey, Playback, Shortcut, TrayState, UiEvent,
-    UiHit, OFFICIAL_SITE, STATIONS, VOLUME_MAX,
+    station_index, AppState, Config, EqDrag, MediaKey, Playback, Shortcut, TrayDeviceEntry,
+    TrayState, UiEvent, UiHit, OFFICIAL_SITE, STATIONS, VOLUME_MAX,
 };
 use crate::platform;
 use crate::ui;
@@ -41,6 +41,31 @@ enum PlaybackAction {
         station_index: usize,
         clear_media: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalOwnershipDecision {
+    PlayLocal { assign_self: bool },
+    RemotePeer,
+}
+
+/// Решение для локальной команды эфира: если активно онлайн-peer-устройство,
+/// команда уходит ему без запуска локального звука; если active пуст/self/оффлайн,
+/// эфир играет локально, а при необходимости active назначается self.
+fn decide_local_live_ownership(
+    active_device_id: Option<&str>,
+    self_id: &str,
+    online_peer_ids: &[&str],
+) -> LocalOwnershipDecision {
+    if let Some(active) = active_device_id {
+        if active == self_id {
+            return LocalOwnershipDecision::PlayLocal { assign_self: false };
+        }
+        if online_peer_ids.contains(&active) {
+            return LocalOwnershipDecision::RemotePeer;
+        }
+    }
+    LocalOwnershipDecision::PlayLocal { assign_self: true }
 }
 
 fn playback_quality_id(playback: &PlaybackPacket) -> Option<&'static str> {
@@ -120,6 +145,54 @@ fn equalizer_equivalent(a: &EqualizerSettings, b: &EqualizerSettings) -> bool {
             .all(|(left, right)| (left - right).abs() <= 0.001)
 }
 
+fn build_tray_devices(
+    active_device_id: Option<&str>,
+    self_id: &str,
+    peers: &[PeerInfo],
+) -> Vec<TrayDeviceEntry> {
+    let mut sorted_peers: Vec<&PeerInfo> = peers.iter().collect();
+    sorted_peers.sort_by(|a, b| {
+        a.device_name
+            .to_lowercase()
+            .cmp(&b.device_name.to_lowercase())
+            .then_with(|| a.device_id.cmp(&b.device_id))
+    });
+    let mut devices = vec![TrayDeviceEntry {
+        device_id: self_id.to_string(),
+        label: "Это устройство".to_string(),
+        checked: active_device_id == Some(self_id),
+        enabled: true,
+    }];
+    for peer in &sorted_peers {
+        let label = if peer.device_name.trim().is_empty() {
+            if peer.platform.trim().is_empty() {
+                "Устройство Radio Medved".to_string()
+            } else {
+                peer.platform.clone()
+            }
+        } else {
+            peer.device_name.clone()
+        };
+        devices.push(TrayDeviceEntry {
+            device_id: peer.device_id.clone(),
+            label,
+            checked: active_device_id == Some(peer.device_id.as_str()),
+            enabled: true,
+        });
+    }
+    if let Some(active) = active_device_id {
+        if active != self_id && !sorted_peers.iter().any(|peer| peer.device_id == active) {
+            devices.push(TrayDeviceEntry {
+                device_id: active.to_string(),
+                label: "Устройство недоступно".to_string(),
+                checked: true,
+                enabled: false,
+            });
+        }
+    }
+    devices
+}
+
 fn lan_snapshot_for(state: &AppState) -> LocalState {
     let playback = match state
         .selected
@@ -136,6 +209,7 @@ fn lan_snapshot_for(state: &AppState) -> LocalState {
         None => Some(PlaybackPacket::stopped()),
     };
     LocalState {
+        active_device_id: state.active_device_id.clone(),
         volume: state.volume.min(VOLUME_MAX) as f32 / VOLUME_MAX as f32,
         muted: state.muted,
         playback,
@@ -187,6 +261,35 @@ impl Controller {
         self.lan.note_local_change();
     }
 
+    fn ownership_decision(&self) -> LocalOwnershipDecision {
+        let peers = self.lan.online_peers();
+        let peer_ids: Vec<&str> = peers.iter().map(|peer| peer.device_id.as_str()).collect();
+        decide_local_live_ownership(
+            self.state.active_device_id.as_deref(),
+            self.lan.device_id(),
+            &peer_ids,
+        )
+    }
+
+    /// Возвращает true, если локальная команда эфира должна реально играть
+    /// звук на этом устройстве. При active == null/offline назначает self.
+    fn ensure_live_owner_for_command(&mut self) -> bool {
+        match self.ownership_decision() {
+            LocalOwnershipDecision::RemotePeer => false,
+            LocalOwnershipDecision::PlayLocal { assign_self } => {
+                if assign_self {
+                    self.state.active_device_id = Some(self.lan.device_id().to_string());
+                }
+                true
+            }
+        }
+    }
+
+    fn release_local_live_audio(&mut self) {
+        // Останавливаем звук, но сохраняем зеркальное UI-состояние сессии.
+        self.audio.pause();
+    }
+
     /// Опрашивает LAN Sync: принимает удалённые состояния, обновляет peer'ы,
     /// отправляет heartbeat/грязное состояние. Возвращает true, если UI
     /// требуется перерисовка.
@@ -236,10 +339,80 @@ impl Controller {
         true
     }
 
+    /// Принудительный план при передаче владения этому устройству: даже если
+    /// зеркальное UI-состояние уже совпадало, локальный звук нужно запустить.
+    fn forced_playback_action(state: &AppState, playback: &PlaybackPacket) -> PlaybackAction {
+        let remote = playback.clone().normalized();
+        let Some(station_id) = remote.station.as_deref() else {
+            return if state.selected.is_some()
+                || state.paused
+                || state.track.is_some()
+                || state.cover_png.is_some()
+            {
+                PlaybackAction::Stop
+            } else {
+                PlaybackAction::Ignore
+            };
+        };
+        let Some(index) = station_index(station_id) else {
+            return PlaybackAction::Ignore;
+        };
+        let station_changed = state.selected != Some(index);
+        if remote.playing {
+            PlaybackAction::Play {
+                station_index: index,
+                clear_media: station_changed,
+            }
+        } else {
+            PlaybackAction::Pause {
+                station_index: index,
+                station_changed,
+                was_playing: false,
+            }
+        }
+    }
+
+    /// Применяет удалённый эфир в режиме пульта: локальный звук не играет,
+    /// но UI показывает общую сессию (станция/качество/play-pause).
+    fn apply_mirror_playback(&mut self, playback: &PlaybackPacket) -> bool {
+        let playback = playback.clone().normalized();
+        self.audio.pause();
+        let Some(station_id) = playback.station.as_deref() else {
+            return self.apply_remote_stop();
+        };
+        let Some(index) = station_index(station_id) else {
+            return false;
+        };
+        let station = &STATIONS[index];
+        let mut changed = false;
+        let station_changed = self.state.selected != Some(index);
+        if station_changed {
+            self.state.clear_media();
+            changed = true;
+        }
+        let target_paused = !playback.playing;
+        if station_changed || self.state.paused != target_paused || self.state.last_station != index
+        {
+            self.state.selected = Some(index);
+            self.state.last_station = index;
+            self.state.paused = target_paused;
+            changed = true;
+        }
+        if self.state.error.is_some() {
+            self.state.error = None;
+            changed = true;
+        }
+        self.state.quality_menu_open = false;
+        set_shared_station(&self.shared_station, Some(station.id.to_string()));
+        changed
+    }
+
     fn apply_remote_state(&mut self, remote: &StatePacket) -> bool {
         let Some(remote) = remote.clone().normalized() else {
             return false;
         };
+        let self_id = self.lan.device_id().to_string();
+        let previous_active = self.state.active_device_id.clone();
         let mut changed = false;
         let mut config_changed = false;
 
@@ -261,46 +434,72 @@ impl Controller {
             config_changed = true;
         }
 
-        if let Some(playback) = &remote.playback {
-            let action = plan_remote_playback(&self.state, Some(playback));
-            if let Some(target_quality) = playback_quality_id(playback) {
-                if self.state.quality_id != target_quality {
-                    self.state.quality_id = target_quality.to_string();
-                    config_changed = true;
-                }
+        match &remote.playback {
+            None => {
+                // Пакет подкаста/превью: не меняем ни воспроизведение, ни
+                // activeDeviceId (уже применены громкость/mute/эквалайзер).
             }
-            match action {
-                PlaybackAction::Ignore => {}
-                PlaybackAction::Stop => {
-                    if self.apply_remote_stop() {
-                        changed = true;
-                    }
-                }
-                PlaybackAction::Pause {
-                    station_index,
-                    station_changed,
-                    was_playing,
-                } => {
-                    if was_playing {
-                        self.audio.pause();
-                    }
-                    if was_playing || station_changed {
-                        set_shared_station(&self.shared_station, None);
-                    }
-                    if station_changed {
-                        self.state.clear_media();
-                    }
-                    self.state.selected = Some(station_index);
-                    self.state.last_station = station_index;
-                    self.state.paused = true;
-                    self.state.error = None;
+            Some(playback) => {
+                let was_self_active = previous_active.as_deref() == Some(self_id.as_str());
+                let is_self_active = remote.active_device_id.as_deref() == Some(self_id.as_str());
+                if previous_active != remote.active_device_id {
+                    self.state.active_device_id = remote.active_device_id.clone();
                     changed = true;
                 }
-                PlaybackAction::Play {
-                    station_index,
-                    clear_media,
-                } => {
-                    self.apply_remote_start(station_index, clear_media);
+                let owner_action = if is_self_active {
+                    Some(if was_self_active {
+                        plan_remote_playback(&self.state, Some(playback))
+                    } else {
+                        Self::forced_playback_action(&self.state, playback)
+                    })
+                } else {
+                    None
+                };
+                if let Some(target_quality) = playback_quality_id(playback) {
+                    if self.state.quality_id != target_quality {
+                        self.state.quality_id = target_quality.to_string();
+                        changed = true;
+                        config_changed = true;
+                    }
+                }
+                if let Some(action) = owner_action {
+                    match action {
+                        PlaybackAction::Ignore => {}
+                        PlaybackAction::Stop => {
+                            if self.apply_remote_stop() {
+                                changed = true;
+                            }
+                        }
+                        PlaybackAction::Pause {
+                            station_index,
+                            station_changed,
+                            was_playing,
+                        } => {
+                            if was_playing {
+                                self.audio.pause();
+                            }
+                            if was_playing || station_changed {
+                                set_shared_station(&self.shared_station, None);
+                            }
+                            if station_changed {
+                                self.state.clear_media();
+                            }
+                            self.state.selected = Some(station_index);
+                            self.state.last_station = station_index;
+                            self.state.paused = true;
+                            self.state.error = None;
+                            self.state.quality_menu_open = false;
+                            changed = true;
+                        }
+                        PlaybackAction::Play {
+                            station_index,
+                            clear_media,
+                        } => {
+                            self.apply_remote_start(station_index, clear_media);
+                            changed = true;
+                        }
+                    }
+                } else if self.apply_mirror_playback(playback) {
                     changed = true;
                 }
             }
@@ -330,8 +529,33 @@ impl Controller {
         set_shared_station(&self.shared_station, Some(station.id.to_string()));
     }
 
+    /// Обновляет только зеркальное состояние эфира, не запуская локальный звук.
+    fn mirror_station(&mut self, index: usize, clear_media: bool) {
+        let Some(station) = STATIONS.get(index) else {
+            return;
+        };
+        let station_changed = self.state.selected != Some(index);
+        self.state.selected = Some(index);
+        self.state.last_station = index;
+        self.state.paused = false;
+        self.state.quality_menu_open = false;
+        self.state.error = None;
+        if clear_media || station_changed {
+            self.state.track = None;
+            self.state.clear_media();
+        }
+        set_shared_station(&self.shared_station, Some(station.id.to_string()));
+    }
+
     pub fn play_station(&mut self, index: usize) {
-        self.start_station(index, true);
+        if index >= STATIONS.len() {
+            return;
+        }
+        if self.ensure_live_owner_for_command() {
+            self.start_station(index, true);
+        } else {
+            self.mirror_station(index, true);
+        }
         self.note_local_change();
     }
 
@@ -341,7 +565,11 @@ impl Controller {
         }
         if self.state.selected == Some(index) {
             if self.state.paused {
-                self.start_station(index, false);
+                if self.ensure_live_owner_for_command() {
+                    self.start_station(index, false);
+                } else {
+                    self.mirror_station(index, false);
+                }
                 self.note_local_change();
             }
         } else {
@@ -352,11 +580,17 @@ impl Controller {
     pub fn toggle_play_pause(&mut self) {
         match self.state.selected {
             Some(index) if self.state.paused => {
-                self.start_station(index, false);
+                if self.ensure_live_owner_for_command() {
+                    self.start_station(index, false);
+                } else {
+                    self.mirror_station(index, false);
+                }
                 self.note_local_change();
             }
             Some(_) => {
-                self.audio.pause();
+                if self.ensure_live_owner_for_command() {
+                    self.audio.pause();
+                }
                 self.state.paused = true;
                 self.state.quality_menu_open = false;
                 self.note_local_change();
@@ -412,6 +646,41 @@ impl Controller {
         self.note_local_change();
     }
 
+    /// Выбирает устройство воспроизведения эфира (self или онлайн-peer).
+    /// Возвращает true, если выбор изменился и состояние отправлено.
+    pub fn select_active_device(&mut self, device_id: &str) -> bool {
+        let self_id = self.lan.device_id().to_string();
+        let is_self = device_id == self_id;
+        if !is_self {
+            let peers = self.lan.online_peers();
+            if !peers.iter().any(|peer| peer.device_id == device_id) {
+                return false;
+            }
+        }
+        if self.state.active_device_id.as_deref() == Some(device_id) {
+            return false;
+        }
+        self.state.active_device_id = Some(device_id.to_string());
+        if is_self {
+            if let Some(index) = self.state.selected {
+                if self.state.paused {
+                    // Пауза без подключения к потоку.
+                    self.audio.pause();
+                    set_shared_station(&self.shared_station, Some(STATIONS[index].id.to_string()));
+                } else {
+                    self.start_station(index, false);
+                }
+            } else {
+                self.audio.stop();
+                set_shared_station(&self.shared_station, None);
+            }
+        } else {
+            self.release_local_live_audio();
+        }
+        self.note_local_change();
+        true
+    }
+
     pub fn set_quality_id(&mut self, quality_id: &str) {
         if self.state.quality_id == quality_id {
             self.state.quality_menu_open = false;
@@ -423,7 +692,11 @@ impl Controller {
         if let Some(index) = self.state.selected {
             let station = &STATIONS[index];
             if station.quality_by_id(quality_id).is_some() {
-                self.start_station(index, false);
+                if self.ensure_live_owner_for_command() {
+                    self.start_station(index, false);
+                } else {
+                    self.mirror_station(index, false);
+                }
             }
         }
         self.note_local_change();
@@ -648,7 +921,14 @@ impl Controller {
     }
 
     pub fn tray_state(&self) -> TrayState {
-        self.state.tray_state()
+        let mut tray = self.state.tray_state();
+        let peers = self.lan.online_peers();
+        tray.devices = build_tray_devices(
+            self.state.active_device_id.as_deref(),
+            self.lan.device_id(),
+            &peers,
+        );
+        tray
     }
 
     pub fn open_website(&mut self) {
@@ -753,9 +1033,11 @@ mod tests {
     #[test]
     fn snapshot_maps_desktop_fields_and_always_has_playback() {
         let mut state = AppState::new(80, "320".to_string());
+        state.active_device_id = Some("self-device".to_string());
         state.muted = true;
         state.equalizer = EqualizerSettings::preset("Bass Boost");
         let snapshot = lan_snapshot_for(&state);
+        assert_eq!(snapshot.active_device_id.as_deref(), Some("self-device"));
         assert_eq!(snapshot.volume, 0.8);
         assert!(snapshot.muted);
         assert_eq!(snapshot.equalizer.preset, "Bass Boost");
@@ -869,5 +1151,104 @@ mod tests {
             plan_remote_playback(&state, Some(&zoomer)),
             PlaybackAction::Ignore
         );
+    }
+
+    #[test]
+    fn local_live_ownership_autoassigns_self_or_targets_online_peer() {
+        assert_eq!(
+            decide_local_live_ownership(None, "self", &[]),
+            LocalOwnershipDecision::PlayLocal { assign_self: true }
+        );
+        assert_eq!(
+            decide_local_live_ownership(Some("self"), "self", &["peer"]),
+            LocalOwnershipDecision::PlayLocal { assign_self: false }
+        );
+        assert_eq!(
+            decide_local_live_ownership(Some("peer"), "self", &["peer"]),
+            LocalOwnershipDecision::RemotePeer
+        );
+        // Активный peer оффлайн (его нет среди онлайн-peer'ов) → self забирает эфир.
+        assert_eq!(
+            decide_local_live_ownership(Some("offline"), "self", &["peer"]),
+            LocalOwnershipDecision::PlayLocal { assign_self: true }
+        );
+        // Регистр deviceId существенен (непрозрачная строка).
+        assert_eq!(
+            decide_local_live_ownership(Some("Peer"), "self", &["peer"]),
+            LocalOwnershipDecision::PlayLocal { assign_self: true }
+        );
+    }
+
+    #[test]
+    fn forced_transfer_plan_starts_even_when_mirror_state_matches() {
+        let mut state = AppState::new(80, "320".to_string());
+        state.selected = Some(0);
+        state.paused = false;
+        let live = PlaybackPacket {
+            station: Some("medved".to_string()),
+            quality: "320".to_string(),
+            playing: true,
+        };
+        assert_eq!(
+            Controller::forced_playback_action(&state, &live),
+            PlaybackAction::Play {
+                station_index: 0,
+                clear_media: false,
+            }
+        );
+        let paused = PlaybackPacket {
+            playing: false,
+            ..live
+        };
+        assert_eq!(
+            Controller::forced_playback_action(&state, &paused),
+            PlaybackAction::Pause {
+                station_index: 0,
+                station_changed: false,
+                was_playing: false,
+            }
+        );
+        let stopped = PlaybackPacket::stopped();
+        assert_eq!(
+            Controller::forced_playback_action(&state, &stopped),
+            PlaybackAction::Stop
+        );
+    }
+
+    #[test]
+    fn tray_device_entries_mark_active_peer_and_offline_active() {
+        let peers = vec![
+            PeerInfo {
+                device_id: "peer-b".to_string(),
+                device_name: "Android · Pixel".to_string(),
+                platform: "android".to_string(),
+                rev: 1,
+                now_playing: None,
+                last_seen: Instant::now(),
+            },
+            PeerInfo {
+                device_id: "peer-a".to_string(),
+                device_name: "macOS · Mac".to_string(),
+                platform: "macos".to_string(),
+                rev: 1,
+                now_playing: None,
+                last_seen: Instant::now(),
+            },
+        ];
+        let devices = build_tray_devices(Some("peer-b"), "self-id", &peers);
+        assert_eq!(devices.len(), 3);
+        assert_eq!(devices[0].label, "Это устройство");
+        assert_eq!(devices[0].device_id, "self-id");
+        assert!(!devices[0].checked);
+        assert_eq!(devices[1].label, "Android · Pixel");
+        assert!(devices[1].checked);
+        assert!(devices[1].enabled);
+        let self_selected = build_tray_devices(Some("self-id"), "self-id", &peers);
+        assert!(self_selected[0].checked);
+        let offline = build_tray_devices(Some("gone"), "self-id", &peers);
+        let unavailable = offline.last().unwrap();
+        assert_eq!(unavailable.label, "Устройство недоступно");
+        assert!(unavailable.checked);
+        assert!(!unavailable.enabled);
     }
 }

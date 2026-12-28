@@ -7,7 +7,7 @@ import Darwin
 // MARK: - Protocol constants and pure helpers
 
 enum LanSyncProtocol {
-    static let version = 1
+    static let version = 2
     static let port: UInt16 = 47820
     static let multicastHost = "239.255.77.77"
     static let broadcastHost = "255.255.255.255"
@@ -20,6 +20,21 @@ enum LanSyncProtocol {
     static let dirtyThrottle: TimeInterval = 0.04
     static let maxDeviceNameLength = 48
     static let maxPacketBytes = 65_535
+}
+
+enum LanActiveDeviceId {
+    static let maxLength = 128
+
+    /// Нормализует `activeDeviceId`: обрезает пробелы, отклоняет пустые,
+    /// слишком длинные и содержащие управляющие символы значения.
+    /// Регистр сохраняется, собственный id разрешён.
+    static func normalize(_ raw: String?) -> String? {
+        guard let raw = raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= maxLength else { return nil }
+        guard trimmed.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return trimmed
+    }
 }
 
 enum LanSyncMath {
@@ -248,6 +263,7 @@ struct LanStatePacket: Codable, Equatable {
     let platform: String
     let rev: Int64
     let sentAt: Int64
+    let activeDeviceId: String?
     let volume: Float
     let muted: Bool
     let playback: LanPlaybackPayload?
@@ -260,6 +276,7 @@ struct LanStatePacket: Codable, Equatable {
         platform: String = LanSyncProtocol.platform,
         rev: Int64,
         sentAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        activeDeviceId: String? = nil,
         volume: Float,
         muted: Bool,
         playback: LanPlaybackPayload?,
@@ -274,6 +291,7 @@ struct LanStatePacket: Codable, Equatable {
         self.platform = LanPlatform.normalize(platform)
         self.rev = max(0, rev)
         self.sentAt = sentAt
+        self.activeDeviceId = LanActiveDeviceId.normalize(activeDeviceId)
         self.volume = LanSyncMath.clamp(volume, lower: 0, upper: 1, fallback: 1)
         self.muted = muted
         self.playback = playback
@@ -291,6 +309,7 @@ struct LanStatePacket: Codable, Equatable {
         let platform = try container.decodeIfPresent(String.self, forKey: .platform) ?? "unknown"
         let rev = try container.decodeIfPresent(Int64.self, forKey: .rev) ?? 0
         let sentAt = try container.decodeIfPresent(Int64.self, forKey: .sentAt) ?? 0
+        let rawActiveDeviceId = try container.decodeIfPresent(String.self, forKey: .activeDeviceId)
         let volume = try container.decodeIfPresent(Float.self, forKey: .volume) ?? 1
         let muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         let playback = try container.decodeIfPresent(LanPlaybackPayload.self, forKey: .playback)
@@ -304,6 +323,7 @@ struct LanStatePacket: Codable, Equatable {
         self.platform = LanPlatform.normalize(platform)
         self.rev = max(0, rev)
         self.sentAt = sentAt
+        self.activeDeviceId = LanActiveDeviceId.normalize(rawActiveDeviceId)
         self.volume = LanSyncMath.clamp(volume, lower: 0, upper: 1, fallback: 1)
         self.muted = muted
         self.playback = playback
@@ -320,6 +340,11 @@ struct LanStatePacket: Codable, Equatable {
         try container.encode(platform, forKey: .platform)
         try container.encode(rev, forKey: .rev)
         try container.encode(sentAt, forKey: .sentAt)
+        if let activeDeviceId = activeDeviceId {
+            try container.encode(activeDeviceId, forKey: .activeDeviceId)
+        } else {
+            try container.encodeNil(forKey: .activeDeviceId)
+        }
         try container.encode(volume, forKey: .volume)
         try container.encode(muted, forKey: .muted)
         if let playback = playback {
@@ -341,6 +366,7 @@ struct LanStatePacket: Codable, Equatable {
         case platform
         case rev
         case sentAt
+        case activeDeviceId
         case volume
         case muted
         case playback
@@ -467,25 +493,146 @@ enum LanPlaybackPolicy {
     }
 }
 
+enum LanActiveDevicePolicy {
+    /// Выбрать можно это устройство или любого онлайн-peer'а.
+    static func canSelect(_ id: String, selfDeviceId: String, onlinePeerIds: Set<String>) -> Bool {
+        id == selfDeviceId || onlinePeerIds.contains(id)
+    }
+
+    /// activeDeviceId указывает на оффлайн-peer (не self) -> «Устройство недоступно».
+    static func isUnavailable(
+        activeDeviceId: String?,
+        selfDeviceId: String,
+        onlinePeerIds: Set<String>
+    ) -> Bool {
+        guard let activeDeviceId = activeDeviceId else { return false }
+        return activeDeviceId != selfDeviceId && !onlinePeerIds.contains(activeDeviceId)
+    }
+
+    /// nil или оффлайн-активное устройство: локальная команда эфира
+    /// автоматически назначает активным self. Онлайн-peer не перехватывается.
+    static func shouldClaimLocalOwnership(
+        activeDeviceId: String?,
+        selfDeviceId: String,
+        onlinePeerIds: Set<String>
+    ) -> Bool {
+        guard let activeDeviceId = activeDeviceId else { return true }
+        return activeDeviceId == selfDeviceId || !onlinePeerIds.contains(activeDeviceId)
+    }
+}
+
+enum LanRemotePlaybackAction: Equatable {
+    case ignoreNonLive
+    case applyLocally(LanPlaybackPayload)
+    case mirrorLocally(LanPlaybackPayload)
+    case releaseLocalLive
+    case none
+}
+
+enum LanRemotePlaybackPolicy {
+    /// Решение для принятого удалённого state: кто владелец эфира и что делать
+    /// с локальным звуком. `playback: null` (подкаст/превью) — no-op:
+    /// не меняет activeDeviceId и не трогает локальный звук.
+    /// Подкаст/превью на этом устройстве игнорирует эфир.
+    static func action(
+        activeDeviceId: String?,
+        selfDeviceId: String,
+        playback: LanPlaybackPayload?,
+        localStateIsNonLive: Bool
+    ) -> LanRemotePlaybackAction {
+        guard let playback = playback else { return .none }
+        guard !localStateIsNonLive else { return .ignoreNonLive }
+        let isSelf = activeDeviceId == selfDeviceId
+        return isSelf ? .applyLocally(playback) : .mirrorLocally(playback)
+    }
+
+    /// Пока локально играет подкаст/превью, принятый удалённый live-эфир
+    /// не применяется к звуку, но запоминается для восстановления при остановке,
+    /// если активно удалённое устройство. `playback == nil` (чужой локальный
+    /// подкаст/превью) возвращает nil и не затирает сохранённую сессию.
+    static func remoteLiveWhileNonLive(
+        activeDeviceId: String?,
+        selfDeviceId: String,
+        playback: LanPlaybackPayload?,
+        localStateIsNonLive: Bool
+    ) -> LanPlaybackPayload? {
+        guard localStateIsNonLive,
+              let activeDeviceId = activeDeviceId,
+              activeDeviceId != selfDeviceId,
+              let playback = playback else { return nil }
+        return playback
+    }
+}
+
 struct LanSyncSnapshot: Equatable {
     var volume: Float
     var muted: Bool
+    var activeDeviceId: String?
     var playback: LanPlaybackPayload?
     var equalizer: LanEqualizerPayload
+
+    init(
+        volume: Float,
+        muted: Bool,
+        activeDeviceId: String? = nil,
+        playback: LanPlaybackPayload?,
+        equalizer: LanEqualizerPayload
+    ) {
+        self.volume = volume
+        self.muted = muted
+        self.activeDeviceId = LanActiveDeviceId.normalize(activeDeviceId)
+        self.playback = playback
+        self.equalizer = equalizer
+    }
+
+    init(packet: LanStatePacket) {
+        self.init(
+            volume: packet.volume,
+            muted: packet.muted,
+            activeDeviceId: packet.activeDeviceId,
+            playback: packet.playback,
+            equalizer: packet.equalizer
+        )
+    }
 
     static let empty = LanSyncSnapshot(
         volume: 1,
         muted: false,
+        activeDeviceId: nil,
         playback: nil,
         equalizer: LanEqualizerPayload(settings: EqualizerSettings())
     )
+}
+
+extension LanSyncArbitrator {
+    /// Сравнение полезной нагрузки для разрешения конфликтов и эхо-проверки.
+    /// activeDeviceId входит в сравнение наравне с громкостью, playback и эквалайзером.
+    static func payloadsEqual(_ lhs: LanSyncSnapshot, _ rhs: LanSyncSnapshot) -> Bool {
+        lhs == rhs
+    }
+}
+
+enum LanSyncEchoPolicy {
+    static func shouldSendOwnState(
+        isNewPeer: Bool,
+        acceptedRemote: Bool,
+        remoteSnapshot: LanSyncSnapshot,
+        localSnapshot: LanSyncSnapshot
+    ) -> Bool {
+        if isNewPeer { return true }
+        return !acceptedRemote && !LanSyncArbitrator.payloadsEqual(remoteSnapshot, localSnapshot)
+    }
 }
 
 struct LanSyncCallbacks {
     var readSnapshot: @MainActor () -> LanSyncSnapshot
     var readNowPlaying: @MainActor () -> LanNowPlayingPayload?
     var localStateIsNonLive: @MainActor () -> Bool
-    var applyPlayback: @MainActor (LanPlaybackPayload) -> Void
+    /// Локальный выбор устройства в списке (self или онлайн-peer).
+    var applyActiveDeviceSelection: @MainActor (Bool) -> Void
+    /// Принятый удалённый state: activeDeviceId, playback (nil = подкаст/превью)
+    /// и признак локального не-эфирного воспроизведения.
+    var applyRemoteActiveDevice: @MainActor (String?, LanPlaybackPayload?, Bool) -> Void
     var applyVolume: @MainActor (Float, Bool) -> Void
     var applyEqualizer: @MainActor (LanEqualizerPayload) -> Void
 }
@@ -512,7 +659,7 @@ extension LanPeer {
 
     var systemImage: String {
         switch platform {
-        case "ios": return "iphone"
+        case "ios": return name.hasPrefix("iPad") ? "ipad" : "iphone"
         case "android": return "phone.fill"
         case "windows", "linux": return "desktopcomputer"
         case "macos": return "laptopcomputer"
@@ -902,10 +1049,11 @@ private struct LanPeerRecord {
 @MainActor
 final class LanSyncService: ObservableObject {
     @Published private(set) var peers: [LanPeer] = []
+    @Published private(set) var activeDeviceId: String? = nil
     @Published private(set) var isRunning = false
 
-    private let deviceId: String
-    private let deviceName: String
+    let deviceId: String
+    let deviceName: String
     private let bonjourQueue = DispatchQueue(label: "ru.radiomedved.lansync.bonjour", qos: .utility)
     private var callbacks: LanSyncCallbacks?
     private var arbitrator: LanSyncArbitrator
@@ -935,9 +1083,72 @@ final class LanSyncService: ObservableObject {
         self.arbitrator = LanSyncArbitrator(selfDeviceId: resolvedId)
     }
 
+    var isLocalActiveDevice: Bool {
+        activeDeviceId == deviceId
+    }
+
+    /// Активно удалённое устройство (не self и не nil); только чтение.
+    var hasRemoteActiveDevice: Bool {
+        guard let activeDeviceId = activeDeviceId else { return false }
+        return activeDeviceId != deviceId
+    }
+
+    var activePeer: LanPeer? {
+        guard let activeDeviceId = activeDeviceId, activeDeviceId != deviceId else { return nil }
+        return peers.first(where: { $0.id == activeDeviceId })
+    }
+
+    var isActiveDeviceUnavailable: Bool {
+        LanActiveDevicePolicy.isUnavailable(
+            activeDeviceId: activeDeviceId,
+            selfDeviceId: deviceId,
+            onlinePeerIds: Set(peerRecords.keys)
+        )
+    }
+
     func configure(callbacks: LanSyncCallbacks) {
         self.callbacks = callbacks
         self.snapshot = callbacks.readSnapshot()
+    }
+
+    /// Явный выбор устройства из UI: self или онлайн-peer. Невалидный id
+    /// игнорируется, повторный выбор текущего активного — no-op.
+    func selectActiveDevice(_ id: String) {
+        guard let candidate = LanActiveDeviceId.normalize(id) else { return }
+        let peerIds = Set(peerRecords.keys)
+        guard LanActiveDevicePolicy.canSelect(
+            candidate,
+            selfDeviceId: deviceId,
+            onlinePeerIds: peerIds
+        ) else { return }
+        guard candidate != activeDeviceId else { return }
+
+        activeDeviceId = candidate
+        if let callbacks = callbacks {
+            callbacks.applyActiveDeviceSelection(candidate == deviceId)
+            snapshot = callbacks.readSnapshot()
+        }
+        guard started else { return }
+        _ = arbitrator.beginLocalChange()
+        pendingDirty = true
+        scheduleDirtyFlush()
+    }
+
+    /// Вызывается перед локальной командой эфира в AudioPlayer.
+    /// Возвращает true, если звук должен играть локально; при active == nil
+    /// или оффлайн-активном назначает активным это устройство (rev поднимет
+    /// последующий handleLocalStateChanged с уже изменённым playback).
+    func resolveLiveOwnershipForLocalCommand() -> Bool {
+        let peerIds = Set(peerRecords.keys)
+        guard LanActiveDevicePolicy.shouldClaimLocalOwnership(
+            activeDeviceId: activeDeviceId,
+            selfDeviceId: deviceId,
+            onlinePeerIds: peerIds
+        ) else { return false }
+        if activeDeviceId != deviceId {
+            activeDeviceId = deviceId
+        }
+        return true
     }
 
     func start() {
@@ -1154,7 +1365,7 @@ final class LanSyncService: ObservableObject {
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let discovered: [LanBonjourService] = results.compactMap { result in
                 guard case let .bonjour(txt) = result.metadata else { return nil }
-                guard txt["v"] == "1",
+                guard txt["v"] == String(LanSyncProtocol.version),
                       let rawId = txt["id"]?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !rawId.isEmpty,
                       rawId.count <= 128 else { return nil }
@@ -1227,13 +1438,13 @@ final class LanSyncService: ObservableObject {
             if shouldApply {
                 applyRemote(state)
             }
-            let incomingSnapshot = LanSyncSnapshot(
-                volume: state.volume,
-                muted: state.muted,
-                playback: state.playback,
-                equalizer: state.equalizer
-            )
-            if isNewPeer || (!shouldApply && incomingSnapshot != snapshot) {
+            let incomingSnapshot = LanSyncSnapshot(packet: state)
+            if LanSyncEchoPolicy.shouldSendOwnState(
+                isNewPeer: isNewPeer,
+                acceptedRemote: shouldApply,
+                remoteSnapshot: incomingSnapshot,
+                localSnapshot: snapshot
+            ) {
                 sendCurrentState()
             }
         }
@@ -1241,13 +1452,16 @@ final class LanSyncService: ObservableObject {
 
     private func applyRemote(_ packet: LanStatePacket) {
         guard let callbacks = callbacks else { return }
+        // playback: null (подкаст/превью) не меняет activeDeviceId и не трогает
+        // локальное воспроизведение; применяются только громкость/mute/эквалайзер.
+        if packet.playback != nil, activeDeviceId != packet.activeDeviceId {
+            activeDeviceId = packet.activeDeviceId
+        }
+        let effectiveActiveDeviceId = activeDeviceId
         let localNonLive = callbacks.localStateIsNonLive()
         callbacks.applyVolume(packet.volume, packet.muted)
         callbacks.applyEqualizer(packet.equalizer)
-        if LanPlaybackPolicy.shouldApply(packet.playback, localStateIsNonLive: localNonLive),
-           let playback = packet.playback {
-            callbacks.applyPlayback(playback)
-        }
+        callbacks.applyRemoteActiveDevice(effectiveActiveDeviceId, packet.playback, localNonLive)
         snapshot = callbacks.readSnapshot()
         cancelPendingDirty()
     }
@@ -1260,6 +1474,7 @@ final class LanSyncService: ObservableObject {
             deviceName: deviceName,
             platform: LanSyncProtocol.platform,
             rev: arbitrator.localRev,
+            activeDeviceId: activeDeviceId,
             volume: current.volume,
             muted: current.muted,
             playback: current.playback,

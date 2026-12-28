@@ -76,23 +76,35 @@ Material 3 и принципам доступности (адаптация Appl
   `mediaPlayback`; запрос `POST_NOTIFICATIONS` только на телефонах/планшетах
   (на TV системный запрос не показывается), фокус аудио и
   автопереподключение живого потока.
-- **Локальная сеть (LAN Sync v1)**: автоматическая двусторонняя синхронизация
-  с приложениями Radio Medved в одной сети по протоколу
-  [`../docs/LAN_SYNC.md`](../docs/LAN_SYNC.md) — станция/качество,
-  play/pause/stop, громкость, mute и 10-полосный эквалайзер (полосы,
-  предусилитель, пресет, включение). Транспорт: UDP 47820
+- **Локальная сеть (LAN Sync v2, активное устройство воспроизведения)**:
+  автоматическая двусторонняя синхронизация с приложениями Radio Medved в
+  одной сети по протоколу [`../docs/LAN_SYNC.md`](../docs/LAN_SYNC.md) —
+  станция/качество, play/pause/stop, громкость, mute, 10-полосный эквалайзер
+  (полосы, предусилитель, пресет, включение) и общее поле `activeDeviceId`.
+  Звук прямого эфира играет только на активном устройстве: остальные работают
+  пультом/зеркалом, не запуская локальный аудиопоток, а команды с них уходят
+  владельцу. В плеере (`PlayerScreen`) и в пустом состоянии доступен
+  Spotify-Connect-подобный выбор **«Устройство воспроизведения»** (иконка
+  Cast у транспорта и карточка): «Это устройство» + онлайн-peer'ы с именем,
+  платформой и отметкой активного; подпись «Играет здесь» / «Играет на: …» /
+  «Устройство недоступно». Выбор устройства переносит поток: старый владелец
+  останавливает звук, новый запускает/переподключает его, повторный state не
+  перезапускает поток. При `activeDeviceId == null` или оффлайн-владельце
+  первая локальная команда эфира автоматически назначает активным это
+  устройство; после `bye`/таймаута 6 с никто не запускает звук сам. Подкасты и
+  превью остаются локальными (`playback: null`) и не перебивают чужой эфир,
+  но громкость/mute/эквалайзер синхронизируются всегда. Транспорт: UDP 47820
   multicast `239.255.77.77` + broadcast `255.255.255.255` через
   `MulticastSocket` с `WifiManager.MulticastLock` (разрешение
   `CHANGE_WIFI_MULTICAST_STATE`), плюс `NsdManager` (`_radiomedved._udp`, TXT
-  `v/id/name/platform`) для Bonjour-совместимости с Apple и unicast-ответов.
-  Lamport `rev` + tie-break по `deviceId`, heartbeat 2 с, троттлинг ползунков
-  ~40 мс, таймаут peer 6 с и `bye`; `playback: null` при подкасте/превью не
-  меняет чужой эфир, но громкость/mute/эквалайзер синхронизируются всегда.
-  Применение удалённого состояния идёт «тихим» путём без эхо-петель.
-  В «О проекте» — карточка **«Локальная сеть · без шифрования»** со статусом,
-  именем устройства и списком найденных устройств. Синхронизация запускается
-  автоматически и работает, пока жив процесс приложения (включая фоновое
-  воспроизведение).
+  `v=2/id/name/platform`) для Bonjour-совместимости с Apple и unicast-ответов.
+  Пакеты `v: 1` и TXT `v=1` игнорируются. Lamport `rev` + tie-break по
+  `deviceId`, heartbeat 2 с, троттлинг ползунков ~40 мс, таймаут peer 6 с и
+  `bye`. Применение удалённого состояния и смена владельца идут «тихим» путём
+  без эхо-петель и лишних `rev`. В «О проекте» — карточка **«Локальная сеть ·
+  без шифрования»** со статусом, именем устройства, активным устройством и
+  списком найденных устройств. Синхронизация запускается автоматически и
+  работает, пока жив процесс приложения (включая фоновое воспроизведение).
 
 <p align="center">
   <img src="../docs/images/android-home.png" width="230" alt="Android: главная, тёмная тема">
@@ -125,9 +137,11 @@ app/src/main/java/ru/radiomedved/app/
     PlaybackController.kt  MediaController для UI/Compose, live-конфигурация
     RadioTileService.kt    плитка быстрых настроек Android «Радио»
   sync/
-    LanModels.kt           модели пакетов LAN Sync v1
-    LanProtocol.kt         JSON-кодек, нормализация, Lamport, peers
-    LanSyncManager.kt      MulticastSocket/MulticastLock/NSD, heartbeat/throttle
+    LanModels.kt           модели пакетов LAN Sync v2 (activeDeviceId)
+    LanProtocol.kt         JSON-кодек, нормализация, Lamport, peers, payload
+    LanOwnership.kt        правила владельца эфира, выбора устройства, transfer
+    LanSyncManager.kt      MulticastSocket/MulticastLock/NSD, activeDeviceId,
+                           devices, heartbeat/throttle/тихие remote-пути
   ui/
     Adaptive.kt            режимы PHONE/TABLET/TV, D-pad-фокус, breakpoints
     theme/Theme.kt         адаптивная палитра, контраст, Figtree, Material3
@@ -145,9 +159,10 @@ app/src/main/java/ru/radiomedved/app/
     App.kt                 навигация, нижняя панель, мини-плеер
   src/test/java/.../
     EqualizerAudioProcessorTest.kt  тесты DSP эквалайзера
-    sync/LanProtocolTest.kt         кодек, нормализация, Lamport
-    sync/LanSyncCoreTest.kt         конфликты, playback:null, peers/bye/таймаут
-    sync/LanSyncLoopbackTest.kt     loopback UDP smoke-тест
+    sync/LanProtocolTest.kt         кодек v2, activeDeviceId, нормализация, v1 reject
+    sync/LanSyncCoreTest.kt         Lamport, payload/active, playback:null, peers
+    sync/LanOwnershipTest.kt        владение/автовыбор/transfer/bye/недоступность
+    sync/LanSyncLoopbackTest.kt     2-3 узла loopback UDP: перенос звука, пинг-понг
     ui/UiFormattingTest.kt          склонения, форматирование, сезон, пасхалка
 ```
 
@@ -211,11 +226,13 @@ Release подписывается ключом, если заданы пере�
   планшетные раскладки и Android TV (пульт D-pad, Leanback-лаунчер, плитка
   быстрых настроек) стоит дополнительно проверить на реальных устройствах.
   Манифест, сборка, lint и JVM-тесты для всех режимов проверяются в CI.
-- LAN Sync v1 не проверялся между двумя реальными устройствами в этом
-  Linux-окружении (есть loopback- и JVM-тесты протокола/менеджера): нужен
-  ручной smoke-тест Android + desktop/Android/Apple в одной Wi-Fi сети,
-  проверка запроса локальной сети и `MulticastLock` на реальном устройстве.
-  Протокол без шифрования и рассчитан на доверенную домашнюю сеть.
+- LAN Sync v2 не проверялся между реальными устройствами в этом
+  Linux-окружении (есть loopback- и JVM-тесты протокола, владения и
+  менеджера): нужен ручной smoke-тест Android + desktop/Android/Apple в одной
+  Wi-Fi сети, проверка переноса активного устройства и выбора в плеере,
+  запроса локальной сети и `MulticastLock` на реальном устройстве. Протокол
+  без шифрования и рассчитан на доверенную домашнюю сеть; все устройства
+  должны быть обновлены до v2 (пакеты v1 игнорируются).
 
 ## Лицензии
 

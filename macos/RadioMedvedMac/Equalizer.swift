@@ -114,7 +114,7 @@ final class EqualizerStore: ObservableObject {
         settings = EqualizerSettings()
     }
 
-    /// Применить настройки, полученные по локальной сети (LAN Sync v1):
+    /// Применить настройки, полученные по локальной сети (LAN Sync v2):
     /// значения зажимаются в допустимые диапазоны и сохраняются в UserDefaults,
     /// но не считаются локальным изменением пользователя.
     func applyRemote(_ remote: EqualizerSettings) {

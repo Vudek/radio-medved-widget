@@ -23,6 +23,12 @@ struct PlaybackDescriptor: Equatable {
     let artworkURL: String?
 }
 
+private struct SavedRemoteLiveSession: Equatable {
+    let station: String
+    let quality: String
+    let playing: Bool
+}
+
 @MainActor
 final class AudioPlayer: NSObject, ObservableObject {
     @Published private(set) var current: PlaybackDescriptor?
@@ -43,6 +49,12 @@ final class AudioPlayer: NSObject, ObservableObject {
     var onPreviousStation: (@MainActor () -> Void)?
     /// Вызывается при локальных изменениях воспроизведения/громкости (не при LAN Sync).
     var onSyncStateChanged: (() -> Void)?
+    /// Возвращает true, если эфир должен звучать на этом устройстве.
+    /// Может автоматически назначить это устройство активным при локальной команде эфира.
+    var resolveLiveOwnership: @MainActor () -> Bool = { true }
+    /// Возвращает true, если активное устройство эфира — удалённый peer
+    /// (`activeDeviceId != nil && activeDeviceId != self`), не меняя владельца.
+    var isRemoteActiveDevice: @MainActor () -> Bool = { false }
 
     private let player = AVPlayer()
     private let api: RadioAPI
@@ -68,6 +80,15 @@ final class AudioPlayer: NSObject, ObservableObject {
     private var artworkImage: UIImage?
     private var loadedArtworkURL: String?
     private var isApplyingRemoteChanges = false
+    private var audioSessionActive = false
+    private var systemNowPlayingVisible = false
+    private var savedRemoteLive: SavedRemoteLiveSession?
+
+    /// Подкаст или превью трека играют локально и игнорируют входящий LAN-эфир.
+    var isNonLivePlayback: Bool {
+        guard let current = current else { return false }
+        return current.kind != .live
+    }
 
     init(api: RadioAPI, equalizer: EqualizerStore) {
         self.api = api
@@ -94,10 +115,12 @@ final class AudioPlayer: NSObject, ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetoothA2DP])
         try? session.setActive(true)
+        audioSessionActive = true
     }
 
     private func deactivateAudioSession() {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioSessionActive = false
     }
 
     private func observeAudioSession() {
@@ -134,10 +157,11 @@ final class AudioPlayer: NSObject, ObservableObject {
     private func handleInterruption(type: AVAudioSession.InterruptionType, shouldResume: Bool) {
         switch type {
         case .began:
-            wasPlayingBeforeInterruption = isPlaying
-            if isPlaying {
-                pause()
-            }
+            // Зеркальный live-режим не владеет аудиосессией и не должен
+            // отправлять паузу удалённому активному устройству.
+            guard isPlaying, playIntent else { return }
+            wasPlayingBeforeInterruption = true
+            pause()
         case .ended:
             let shouldContinue = shouldResume && wasPlayingBeforeInterruption && current != nil
             wasPlayingBeforeInterruption = false
@@ -150,7 +174,7 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason) {
-        if reason == .oldDeviceUnavailable, isPlaying {
+        if reason == .oldDeviceUnavailable, isPlaying, playIntent {
             pause()
         }
     }
@@ -257,21 +281,128 @@ final class AudioPlayer: NSObject, ObservableObject {
     // MARK: - Public playback API
 
     func playLive(channel: Channel, quality: String) {
-        defaults.set(channel.id, forKey: "rm_last_channel")
-        defaults.set(quality, forKey: "rm_last_quality")
-        let url = qualityStreamURL(channelId: channel.id, quality: quality) + "?t=\(Int(Date().timeIntervalSince1970 * 1000))"
-        let descriptor = PlaybackDescriptor(
+        let normalizedQuality = normalizedLiveQuality(quality, channelId: channel.id)
+        if resolveLiveOwnership() {
+            startLivePlayback(channel: channel, quality: normalizedQuality)
+        } else {
+            applyMirroredPlayback(
+                channel: channel,
+                quality: normalizedQuality,
+                playing: true,
+                replaceNonLive: true
+            )
+            notifySyncChanged()
+        }
+    }
+
+    private func normalizedLiveQuality(_ quality: String, channelId: String) -> String {
+        if channelId == "zoomer" { return "320" }
+        return quality == "128" ? "128" : "320"
+    }
+
+    private func normalizedStationId(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return nil
+        }
+        switch value {
+        case "medved", "zoomer":
+            return value
+        default:
+            return nil
+        }
+    }
+
+    private func rememberRemoteLive(station: String, quality: String, playing: Bool) {
+        savedRemoteLive = SavedRemoteLiveSession(
+            station: station,
+            quality: normalizedLiveQuality(quality, channelId: station),
+            playing: playing
+        )
+    }
+
+    private func rememberMirroredLive(channel: Channel, quality: String, playing: Bool) {
+        guard let station = normalizedStationId(channel.id) else { return }
+        rememberRemoteLive(station: station, quality: quality, playing: playing)
+    }
+
+    private func rememberMirroredLiveDescriptor(_ descriptor: PlaybackDescriptor, playing: Bool) {
+        guard descriptor.kind == .live,
+              let station = normalizedStationId(descriptor.channelId) else { return }
+        rememberRemoteLive(
+            station: station,
+            quality: descriptor.quality ?? "320",
+            playing: playing
+        )
+    }
+
+    /// Запоминает зеркальный удалённый эфир перед локальным подкастом/превью.
+    /// Если уже играет локальный не-эфирный контент, сохранённая сессия не меняется.
+    private func rememberCurrentRemoteMirror() {
+        guard isRemoteActiveDevice(),
+              let descriptor = current,
+              descriptor.kind == .live else { return }
+        rememberMirroredLiveDescriptor(descriptor, playing: isPlaying)
+    }
+
+    /// Тихо запоминает принятый удалённый live-эфир, пока локально играет
+    /// подкаст/превью. `channel == nil` — удалённое устройство остановило эфир;
+    /// `playback: null` (локальный подкаст/превью) сюда не передаётся и не
+    /// затирает сохранённую сессию.
+    func rememberRemotePlayback(channel: Channel?, quality: String, playing: Bool) {
+        guard let channel = channel else {
+            savedRemoteLive = nil
+            return
+        }
+        rememberMirroredLive(channel: channel, quality: quality, playing: playing)
+    }
+
+    func clearSavedRemoteLive() {
+        savedRemoteLive = nil
+    }
+
+    /// Восстанавливает зеркальный удалённый эфир после остановки локального
+    /// подкаста/превью, не запуская AVPlayer и не активируя аудиосессию.
+    private func restoreSavedRemoteLiveIfNeeded() -> Bool {
+        guard isRemoteActiveDevice(),
+              let saved = savedRemoteLive,
+              let channel = Channel.fallback.first(where: { $0.id == saved.station }) else {
+            return false
+        }
+        savedRemoteLive = nil
+        _ = applyMirroredPlayback(
+            channel: channel,
+            quality: saved.quality,
+            playing: saved.playing,
+            replaceNonLive: true
+        )
+        savedRemoteLive = nil
+        return true
+    }
+
+    private func makeLiveDescriptor(channel: Channel, quality: String, url: String) -> PlaybackDescriptor {
+        let normalizedQuality = normalizedLiveQuality(quality, channelId: channel.id)
+        return PlaybackDescriptor(
             kind: .live,
-            mediaId: "live:\(channel.id):\(quality)",
+            mediaId: "live:\(channel.id):\(normalizedQuality)",
             url: url,
             channelId: channel.id,
-            quality: quality,
+            quality: normalizedQuality,
             podcastId: nil,
             episodeId: nil,
             title: channel.name,
             artist: "Прямой эфир",
             artworkURL: channel.logoURL
         )
+    }
+
+    private func startLivePlayback(channel: Channel, quality: String) {
+        savedRemoteLive = nil
+        let normalizedQuality = normalizedLiveQuality(quality, channelId: channel.id)
+        defaults.set(channel.id, forKey: "rm_last_channel")
+        defaults.set(normalizedQuality, forKey: "rm_last_quality")
+        let url = qualityStreamURL(channelId: channel.id, quality: normalizedQuality) +
+            "?t=\(Int(Date().timeIntervalSince1970 * 1000))"
+        let descriptor = makeLiveDescriptor(channel: channel, quality: normalizedQuality, url: url)
         metadataTitle = channel.name
         metadataArtist = "Прямой эфир"
         artworkTask?.cancel()
@@ -286,6 +417,7 @@ final class AudioPlayer: NSObject, ObservableObject {
 
     func playEpisode(podcast: Podcast, episode: Episode) {
         guard let url = episode.previewURL else { return }
+        rememberCurrentRemoteMirror()
         let descriptor = PlaybackDescriptor(
             kind: .episode,
             mediaId: "episode:\(podcast.id):\(episode.id)",
@@ -314,6 +446,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         artworkURL: String? = nil,
         mediaId: String? = nil
     ) {
+        rememberCurrentRemoteMirror()
         let descriptor = PlaybackDescriptor(
             kind: .preview,
             mediaId: mediaId ?? "preview:\(Int(Date().timeIntervalSince1970 * 1000))",
@@ -389,7 +522,12 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     func pause() {
-        guard current != nil else { return }
+        guard let descriptor = current else { return }
+        if descriptor.kind == .live, !resolveLiveOwnership() {
+            mirrorLivePlaying(false)
+            notifySyncChanged()
+            return
+        }
         playIntent = false
         isPlaying = false
         isBuffering = false
@@ -398,7 +536,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         retryTask?.cancel()
         retryTask = nil
         player.pause()
-        if current?.kind == .live {
+        if descriptor.kind == .live {
             metadataTask?.cancel()
             metadataTask = nil
             clearItemObservers()
@@ -412,29 +550,20 @@ final class AudioPlayer: NSObject, ObservableObject {
     func resume() {
         guard let descriptor = current else { return }
         if descriptor.kind == .live {
-            let quality = descriptor.quality ?? "320"
-            let channelId = descriptor.channelId ?? "medved"
-            let url = qualityStreamURL(channelId: channelId, quality: quality) +
-                "?t=\(Int(Date().timeIntervalSince1970 * 1000))"
-            let updated = PlaybackDescriptor(
-                kind: descriptor.kind,
-                mediaId: descriptor.mediaId,
-                url: url,
-                channelId: descriptor.channelId,
-                quality: descriptor.quality,
-                podcastId: descriptor.podcastId,
-                episodeId: descriptor.episodeId,
-                title: descriptor.title,
-                artist: descriptor.artist,
-                artworkURL: descriptor.artworkURL
-            )
-            loadAndPlay(descriptor: updated, urlString: url)
-            startMetadataPolling(channelId: channelId)
-        } else if let item = player.currentItem,
-                  itemMediaId == descriptor.mediaId,
-                  !itemFailed,
-                  !playbackEnded,
-                  item.status != .failed {
+            if !resolveLiveOwnership() {
+                mirrorLivePlaying(true)
+                notifySyncChanged()
+                return
+            }
+            startLiveFromDescriptor(descriptor)
+            notifySyncChanged()
+            return
+        }
+        if let item = player.currentItem,
+           itemMediaId == descriptor.mediaId,
+           !itemFailed,
+           !playbackEnded,
+           item.status != .failed {
             errorMessage = nil
             configureAudioSession()
             playIntent = true
@@ -456,14 +585,29 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     func updatePausedLiveQuality(channel: Channel, quality: String) {
-        let normalized = channel.id == "zoomer" ? "320" : quality
+        let normalized = normalizedLiveQuality(quality, channelId: channel.id)
         defaults.set(channel.id, forKey: "rm_last_channel")
         defaults.set(normalized, forKey: "rm_last_quality")
         guard let descriptor = current,
               descriptor.kind == .live,
               descriptor.channelId == channel.id,
-              !isPlaying,
-              descriptor.quality != normalized else { return }
+              !isPlaying else { return }
+        let isOwner = resolveLiveOwnership()
+        if isOwner {
+            savedRemoteLive = nil
+        }
+        guard descriptor.quality != normalized else {
+            if isOwner {
+                // Активное устройство могло быть автоматически назначено self.
+                notifySyncChanged()
+            }
+            return
+        }
+        if !isOwner {
+            applyMirroredPlayback(channel: channel, quality: normalized, playing: false)
+            notifySyncChanged()
+            return
+        }
         let url = qualityStreamURL(channelId: channel.id, quality: normalized) +
             "?t=\(Int(Date().timeIntervalSince1970 * 1000))"
         current = PlaybackDescriptor(
@@ -483,6 +627,13 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     func stop() {
+        if let descriptor = current, descriptor.kind != .live {
+            if restoreSavedRemoteLiveIfNeeded() {
+                notifySyncChanged()
+                return
+            }
+        }
+        savedRemoteLive = nil
         loadTask?.cancel()
         metadataTask?.cancel()
         retryTask?.cancel()
@@ -511,8 +662,7 @@ final class AudioPlayer: NSObject, ObservableObject {
         loadedArtworkURL = nil
         errorMessage = nil
         deactivateAudioSession()
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        clearSystemNowPlaying()
         notifySyncChanged()
     }
 
@@ -595,26 +745,27 @@ final class AudioPlayer: NSObject, ObservableObject {
         defaults.set(muted, forKey: "rm_muted")
     }
 
-    /// Применяет удалённое состояние эфира (LAN Sync) без отправки эха и без перезапуска,
-    /// если станция, качество и состояние уже совпадают.
+    /// Применяет удалённое состояние эфира, когда это устройство — активное.
+    /// Без эха и без перезапуска, если станция, качество и состояние уже совпадают.
     @discardableResult
     func applyRemotePlayback(channel: Channel?, quality: String, playing: Bool) -> Bool {
-        if let current = current, current.kind != .live {
+        if isNonLivePlayback {
             return false
         }
+        savedRemoteLive = nil
         guard let channel = channel else {
-            guard current != nil else { return false }
+            guard current != nil || playIntent || audioSessionActive else { return false }
             withRemoteApplication {
                 stop()
             }
             return true
         }
-        let normalizedQuality = channel.id == "zoomer" ? "320" : (quality == "128" ? "128" : "320")
+        let normalizedQuality = normalizedLiveQuality(quality, channelId: channel.id)
         if !playing {
             if let current = current, current.kind == .live,
                current.channelId == channel.id,
                (current.quality ?? "320") == normalizedQuality,
-               !playIntent {
+               !isPlaying, !playIntent {
                 return false
             }
             withRemoteApplication {
@@ -629,14 +780,197 @@ final class AudioPlayer: NSObject, ObservableObject {
                 return false
             }
             withRemoteApplication {
-                playLive(channel: channel, quality: normalizedQuality)
+                startLivePlayback(channel: channel, quality: normalizedQuality)
             }
             return true
         }
         withRemoteApplication {
-            playLive(channel: channel, quality: normalizedQuality)
+            startLivePlayback(channel: channel, quality: normalizedQuality)
         }
         return true
+    }
+
+    /// Зеркальный режим (active — другой peer или nil): остановить/освободить
+    /// локальный звук эфира и сохранить общую сессию в UI без подключения потока.
+    @discardableResult
+    func applyMirroredPlayback(
+        channel: Channel?,
+        quality: String,
+        playing: Bool,
+        replaceNonLive: Bool = false
+    ) -> Bool {
+        if !replaceNonLive, let current = current, current.kind != .live {
+            return false
+        }
+        if let channel = channel {
+            rememberMirroredLive(channel: channel, quality: quality, playing: playing)
+        } else {
+            savedRemoteLive = nil
+        }
+        let hadActualAudio = releaseActualPlayback()
+        clearSystemNowPlaying()
+        guard let channel = channel else {
+            let changed = current != nil || isPlaying || isBuffering ||
+                !metadataTitle.isEmpty || !metadataArtist.isEmpty ||
+                artworkURL != nil || position != 0 || duration != 0 ||
+                bufferedPosition != 0 || errorMessage != nil
+            if !changed && !hadActualAudio {
+                return false
+            }
+            current = nil
+            isPlaying = false
+            isBuffering = false
+            errorMessage = nil
+            position = 0
+            duration = 0
+            bufferedPosition = 0
+            metadataTitle = ""
+            metadataArtist = ""
+            artworkURL = nil
+            artworkImage = nil
+            loadedArtworkURL = nil
+            return true
+        }
+        let normalizedQuality = normalizedLiveQuality(quality, channelId: channel.id)
+        let url = qualityStreamURL(channelId: channel.id, quality: normalizedQuality)
+        let descriptor = makeLiveDescriptor(channel: channel, quality: normalizedQuality, url: url)
+        let stateUnchanged = current == descriptor &&
+            isPlaying == playing &&
+            !isBuffering &&
+            metadataTitle == channel.name &&
+            metadataArtist == "Прямой эфир" &&
+            artworkURL == channel.logoURL &&
+            errorMessage == nil
+        if stateUnchanged && !hadActualAudio {
+            return false
+        }
+        current = descriptor
+        isPlaying = playing
+        isBuffering = false
+        errorMessage = nil
+        position = 0
+        duration = 0
+        bufferedPosition = 0
+        metadataTitle = channel.name
+        metadataArtist = "Прямой эфир"
+        artworkURL = channel.logoURL
+        artworkImage = localChannelImage(channel.id)
+        loadedArtworkURL = nil
+        defaults.set(channel.id, forKey: "rm_last_channel")
+        defaults.set(normalizedQuality, forKey: "rm_last_quality")
+        return true
+    }
+
+    /// Явный выбор устройства в списке. Тихий путь: onSyncStateChanged не вызывается,
+    /// сервис сам поднимает rev и рассылает state.
+    func applyLocalActiveDeviceSelection(isLocalDevice: Bool) {
+        savedRemoteLive = nil
+        guard let descriptor = current else {
+            if isLocalDevice {
+                _ = releaseActualPlayback()
+                clearSystemNowPlaying()
+            }
+            return
+        }
+        guard descriptor.kind == .live else { return }
+        if isLocalDevice {
+            if isPlaying {
+                startLiveFromDescriptor(descriptor)
+            } else {
+                _ = releaseActualPlayback()
+                isPlaying = false
+                isBuffering = false
+                errorMessage = nil
+                updateNowPlayingInfo()
+            }
+        } else {
+            _ = releaseActualPlayback()
+            isBuffering = false
+            errorMessage = nil
+            clearSystemNowPlaying()
+        }
+    }
+
+    /// Потеря владельца при удалённом playback: null — погасить локальный звук,
+    /// не меняя зеркальное состояние сессии.
+    func relinquishLiveAudioPreservingState() {
+        guard current?.kind == .live else { return }
+        _ = releaseActualPlayback()
+        isBuffering = false
+        errorMessage = nil
+        clearSystemNowPlaying()
+    }
+
+    private func startLiveFromDescriptor(_ descriptor: PlaybackDescriptor) {
+        let channelId = descriptor.channelId ?? "medved"
+        let quality = normalizedLiveQuality(descriptor.quality ?? "320", channelId: channelId)
+        let url = qualityStreamURL(channelId: channelId, quality: quality) +
+            "?t=\(Int(Date().timeIntervalSince1970 * 1000))"
+        defaults.set(channelId, forKey: "rm_last_channel")
+        defaults.set(quality, forKey: "rm_last_quality")
+        let updated = PlaybackDescriptor(
+            kind: .live,
+            mediaId: "live:\(channelId):\(quality)",
+            url: url,
+            channelId: channelId,
+            quality: quality,
+            podcastId: nil,
+            episodeId: nil,
+            title: descriptor.title,
+            artist: descriptor.artist,
+            artworkURL: descriptor.artworkURL
+        )
+        loadAndPlay(descriptor: updated, urlString: url)
+        startMetadataPolling(channelId: channelId)
+    }
+
+    private func mirrorLivePlaying(_ playing: Bool) {
+        _ = releaseActualPlayback()
+        playIntent = false
+        isPlaying = playing
+        isBuffering = false
+        errorMessage = nil
+        clearSystemNowPlaying()
+        if let descriptor = current {
+            rememberMirroredLiveDescriptor(descriptor, playing: playing)
+        }
+    }
+
+    @discardableResult
+    private func releaseActualPlayback() -> Bool {
+        let hadActual = playIntent || loadTask != nil || metadataTask != nil ||
+            retryTask != nil || artworkTask != nil || player.currentItem != nil ||
+            isBuffering || audioSessionActive
+        guard hadActual else { return false }
+        loadTask?.cancel()
+        metadataTask?.cancel()
+        retryTask?.cancel()
+        artworkTask?.cancel()
+        clearItemObservers()
+        loadTask = nil
+        metadataTask = nil
+        retryTask = nil
+        artworkTask = nil
+        playIntent = false
+        itemFailed = false
+        playbackEnded = false
+        itemMediaId = nil
+        isBuffering = false
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        if audioSessionActive {
+            deactivateAudioSession()
+        }
+        clearSystemNowPlaying()
+        return true
+    }
+
+    private func clearSystemNowPlaying() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard systemNowPlayingVisible || center.nowPlayingInfo != nil else { return }
+        center.nowPlayingInfo = nil
+        center.playbackState = .stopped
+        systemNowPlayingVisible = false
     }
 
     private func withRemoteApplication(_ body: () -> Void) {
@@ -652,6 +986,7 @@ final class AudioPlayer: NSObject, ObservableObject {
     }
 
     private func stopStreamKeepPausedLive(channel: Channel, quality: String) {
+        savedRemoteLive = nil
         loadTask?.cancel()
         metadataTask?.cancel()
         retryTask?.cancel()
@@ -965,6 +1300,7 @@ final class AudioPlayer: NSObject, ObservableObject {
     private func updateNowPlayingInfo() {
         guard let current = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            systemNowPlayingVisible = false
             return
         }
         var info: [String: Any] = [
@@ -982,5 +1318,6 @@ final class AudioPlayer: NSObject, ObservableObject {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        systemNowPlayingVisible = true
     }
 }

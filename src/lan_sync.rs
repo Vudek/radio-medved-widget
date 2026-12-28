@@ -1,5 +1,6 @@
-//! LAN Sync v1: автоматическая синхронизация состояния между экземплярами
-//! Radio Medved в локальной сети (UDP multicast/broadcast на порту 47820).
+//! LAN Sync v2: синхронизация состояния и выбор активного устройства
+//! воспроизведения между экземплярами Radio Medved в локальной сети
+//! (UDP multicast/broadcast на порту 47820).
 //!
 //! Протокол описан в `docs/LAN_SYNC.md`. Модуль отвечает за транспорт,
 //! идентификацию устройства, нормализацию пакетов, таблицу peer'ов и
@@ -24,7 +25,7 @@ use crate::equalizer::{
 pub const SYNC_PORT: u16 = 47820;
 pub const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 77, 77);
 pub const BROADCAST_ADDR: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 255);
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(6);
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
 pub const DIRTY_THROTTLE: Duration = Duration::from_millis(40);
@@ -43,7 +44,7 @@ const KNOWN_PRESETS: [&str; 10] = [
     "Custom",
 ];
 
-/// Один UDP-пакет протокола LAN Sync v1.
+/// Один UDP-пакет протокола LAN Sync v2.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -69,6 +70,10 @@ pub struct StatePacket {
     pub rev: u64,
     #[serde(default)]
     pub sent_at: i64,
+    /// `deviceId` устройства, которое сейчас отвечает за звук эфира, либо
+    /// `None` (JSON `null`). Сравнивается как непрозрачная строка.
+    #[serde(default)]
+    pub active_device_id: Option<String>,
     #[serde(default = "default_volume")]
     pub volume: f32,
     #[serde(default)]
@@ -135,6 +140,7 @@ pub struct ByePacket {
 /// Локальный снимок синхронизируемого состояния (то, что уходит в эфир).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalState {
+    pub active_device_id: Option<String>,
     pub volume: f32,
     pub muted: bool,
     pub playback: Option<PlaybackPacket>,
@@ -145,6 +151,7 @@ pub struct LocalState {
 impl LocalState {
     pub fn normalized(&self) -> Self {
         Self {
+            active_device_id: normalize_active_device_id(self.active_device_id.as_deref()),
             volume: normalize_volume(self.volume),
             muted: self.muted,
             playback: self.playback.clone().map(PlaybackPacket::normalized),
@@ -154,8 +161,7 @@ impl LocalState {
     }
 }
 
-/// Информация о найденном устройстве для возможного UI-списка.
-#[allow(dead_code)]
+/// Информация о найденном устройстве для списка устройств в UI.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PeerInfo {
     pub device_id: String,
@@ -223,6 +229,17 @@ fn normalize_volume(volume: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// Непустой идентификатор активного устройства (до 128 символов без
+/// управляющих символов) или `None`. Регистр сохраняется.
+fn normalize_active_device_id(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 128 || trimmed.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 impl PlaybackPacket {
@@ -336,6 +353,7 @@ impl StatePacket {
             return None;
         }
         self.device_name = sanitize_text(&self.device_name, DEVICE_NAME_MAX);
+        self.active_device_id = normalize_active_device_id(self.active_device_id.as_deref());
         let platform = self.platform.trim().to_ascii_lowercase();
         self.platform = match platform.as_str() {
             "android" | "windows" | "linux" | "ios" | "macos" => platform,
@@ -425,7 +443,7 @@ fn fill_fallback_random(bytes: &mut [u8]) {
     std::process::id().hash(&mut hasher);
     counter.hash(&mut hasher);
     std::thread::current().id().hash(&mut hasher);
-    "lan-sync-v1".hash(&mut hasher);
+    "lan-sync-v2".hash(&mut hasher);
     let mut state = hasher.finish() ^ 0x9e37_79b9_7f4a_7c15;
     for chunk in bytes.chunks_mut(8) {
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -736,7 +754,10 @@ impl LanSync {
         self.dirty = true;
     }
 
-    #[allow(dead_code)]
+    pub fn device_id(&self) -> &str {
+        &self.identity.device_id
+    }
+
     pub fn online_peers(&self) -> Vec<PeerInfo> {
         let now = self.last_now.unwrap_or_else(Instant::now);
         let mut peers: Vec<PeerInfo> = self
@@ -771,6 +792,7 @@ impl LanSync {
             platform: self.identity.platform.clone(),
             rev: self.local_rev,
             sent_at: unix_now_ms(),
+            active_device_id: local.active_device_id,
             volume: local.volume,
             muted: local.muted,
             playback: local.playback,
@@ -928,7 +950,8 @@ fn state_matches_local(state: &StatePacket, local: &LocalState) -> bool {
 }
 
 fn state_matches_normalized_local(state: &StatePacket, local: &LocalState) -> bool {
-    volume_matches(state.volume, local.volume)
+    state.active_device_id == local.active_device_id
+        && volume_matches(state.volume, local.volume)
         && state.muted == local.muted
         && state.playback == local.playback
         && equalizer_matches(&state.equalizer, &local.equalizer)
@@ -949,12 +972,13 @@ mod tests {
         playback: Option<PlaybackPacket>,
     ) -> StatePacket {
         StatePacket {
-            v: 1,
+            v: PROTOCOL_VERSION,
             device_id: device_id.to_string(),
             device_name: "Test · host".to_string(),
             platform: "linux".to_string(),
             rev,
             sent_at: 1_730_000_000_000,
+            active_device_id: None,
             volume,
             muted: false,
             playback,
@@ -967,6 +991,7 @@ mod tests {
 
     fn default_local() -> LocalState {
         LocalState {
+            active_device_id: None,
             volume: 0.8,
             muted: false,
             playback: Some(PlaybackPacket {
@@ -1004,12 +1029,13 @@ mod tests {
     #[test]
     fn state_and_bye_roundtrip_wire_shape() {
         let state = StatePacket {
-            v: 1,
+            v: PROTOCOL_VERSION,
             device_id: "0f5d5f9e-4f3e-4d2a-9c7f-1c2d3e4f5a6b".to_string(),
             device_name: "Android · Pixel 6".to_string(),
             platform: "android".to_string(),
             rev: 12,
             sent_at: 1_730_000_000_000,
+            active_device_id: Some("8a7e6c1b-2d3f-4a5b-9c0d-1e2f3a4b5c6d".to_string()),
             volume: 0.8,
             muted: false,
             playback: Some(PlaybackPacket {
@@ -1032,13 +1058,17 @@ mod tests {
         let text = std::str::from_utf8(&bytes).unwrap();
         assert!(!text.contains('\n'));
         let value: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(value["v"], 1);
+        assert_eq!(value["v"], 2);
         assert_eq!(value["type"], "state");
         assert_eq!(value["deviceId"], "0f5d5f9e-4f3e-4d2a-9c7f-1c2d3e4f5a6b");
         assert_eq!(value["deviceName"], "Android · Pixel 6");
         assert_eq!(value["platform"], "android");
         assert_eq!(value["rev"], 12);
         assert_eq!(value["sentAt"], 1_730_000_000_000_i64);
+        assert_eq!(
+            value["activeDeviceId"],
+            "8a7e6c1b-2d3f-4a5b-9c0d-1e2f3a4b5c6d"
+        );
         assert_eq!(value["playback"]["station"], "medved");
         assert_eq!(value["playback"]["quality"], "320");
         assert_eq!(value["playback"]["playing"], true);
@@ -1049,18 +1079,35 @@ mod tests {
         assert_eq!(value["nowPlaying"]["title"], "Love Out Loud");
         assert_eq!(decode(text), Some(Packet::State(state)));
 
+        // Explicit null activeDeviceId is serialized and decodes to None.
+        let mut null_state = match decode(text).unwrap() {
+            Packet::State(state) => state,
+            Packet::Bye(_) => unreachable!(),
+        };
+        null_state.active_device_id = None;
+        let null_text =
+            String::from_utf8(encode_packet(&Packet::State(null_state.clone()))).unwrap();
+        let null_active: serde_json::Value = serde_json::from_str(&null_text).unwrap();
+        assert!(null_active.get("activeDeviceId").is_some());
+        assert!(null_active["activeDeviceId"].is_null());
+        assert_eq!(decode(&null_text), Some(Packet::State(null_state)));
+
         let bye = ByePacket {
-            v: 1,
+            v: PROTOCOL_VERSION,
             device_id: "0f5d5f9e-4f3e-4d2a-9c7f-1c2d3e4f5a6b".to_string(),
         };
         let bye_bytes = encode_packet(&Packet::Bye(bye.clone()));
         let bye_value: serde_json::Value = serde_json::from_slice(&bye_bytes).unwrap();
-        assert_eq!(bye_value["v"], 1);
+        assert_eq!(bye_value["v"], 2);
         assert_eq!(bye_value["type"], "bye");
         assert_eq!(bye_value["deviceId"], bye.device_id);
         assert_eq!(decode_packet(&bye_bytes), Some(Packet::Bye(bye.clone())));
         assert_eq!(
-            decode("{\"v\":2,\"type\":\"bye\",\"deviceId\":\"x\"}"),
+            decode("{\"v\":1,\"type\":\"bye\",\"deviceId\":\"x\"}"),
+            None
+        );
+        assert_eq!(
+            decode("{\"v\":1,\"type\":\"state\",\"deviceId\":\"x\",\"rev\":1}"),
             None
         );
     }
@@ -1074,10 +1121,10 @@ mod tests {
         );
         assert_eq!(decode("{\"v\":1,\"type\":\"state\"}"), None);
         assert_eq!(
-            decode("{\"v\":2,\"type\":\"state\",\"deviceId\":\"peer\",\"rev\":1}"),
+            decode("{\"v\":1,\"type\":\"state\",\"deviceId\":\"peer\",\"rev\":1}"),
             None
         );
-        assert_eq!(decode("{\"v\":1,\"type\":\"bye\",\"deviceId\":\"\"}"), None);
+        assert_eq!(decode("{\"v\":2,\"type\":\"bye\",\"deviceId\":\"\"}"), None);
         assert_eq!(
             decode("{\"v\":1,\"type\":\"state\",\"deviceId\":\"peer\",\"rev\":-1}"),
             None
@@ -1087,12 +1134,13 @@ mod tests {
     #[test]
     fn normalization_clamps_and_normalizes_all_fields() {
         let raw = StatePacket {
-            v: 1,
+            v: PROTOCOL_VERSION,
             device_id: "  peer  ".to_string(),
             device_name: "Name\u{0007}\n Lt".to_string(),
             platform: "LINUX".to_string(),
             rev: 3,
             sent_at: 0,
+            active_device_id: Some("  Active-Device  ".to_string()),
             volume: 4.5,
             muted: true,
             playback: Some(PlaybackPacket {
@@ -1115,6 +1163,10 @@ mod tests {
         assert_eq!(normalized.device_id, "peer");
         assert_eq!(normalized.device_name, "Name Lt");
         assert_eq!(normalized.platform, "linux");
+        assert_eq!(
+            normalized.active_device_id.as_deref(),
+            Some("Active-Device")
+        );
         assert_eq!(normalized.volume, 1.0);
         assert_eq!(
             normalized.playback.as_ref().unwrap().station.as_deref(),
@@ -1214,17 +1266,41 @@ mod tests {
         assert_eq!(nullish, PlaybackPacket::stopped());
 
         let packet = decode(
-            "{\"v\":1,\"type\":\"state\",\"deviceId\":\"peer\",\"volume\":0.4,\"muted\":true,\"playback\":null}",
+            "{\"v\":2,\"type\":\"state\",\"deviceId\":\"peer\",\"volume\":0.4,\"muted\":true,\"playback\":null}",
         )
         .unwrap();
         match packet {
             Packet::State(state) => {
                 assert_eq!(state.playback, None);
+                assert_eq!(state.active_device_id, None);
                 assert_eq!(state.volume, 0.4);
                 assert!(state.muted);
             }
             Packet::Bye(_) => panic!("expected state"),
         }
+
+        // Некорректный activeDeviceId нормализуется к null, валидный сохраняет регистр.
+        let invalid_active = StatePacket {
+            active_device_id: Some("x".repeat(129)),
+            ..state_packet("peer", 1, 0.5, None)
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(invalid_active.active_device_id, None);
+        let control_active = StatePacket {
+            active_device_id: Some("peer\u{0001}".to_string()),
+            ..state_packet("peer", 1, 0.5, None)
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(control_active.active_device_id, None);
+        let valid_active = StatePacket {
+            active_device_id: Some("Peer-ABC".to_string()),
+            ..state_packet("peer", 1, 0.5, None)
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(valid_active.active_device_id.as_deref(), Some("Peer-ABC"));
     }
 
     #[test]
@@ -1309,14 +1385,14 @@ mod tests {
 
         // Bye удаляет peer, но не меняет часы; свой bye игнорируется.
         let bye = Packet::Bye(ByePacket {
-            v: 1,
+            v: PROTOCOL_VERSION,
             device_id: "peer-high".to_string(),
         });
         assert!(sync.handle_packet(bye, now, &local).is_none());
         assert!(!sync.peers.contains_key("peer-high"));
         assert_eq!(sync.local_rev, 11);
         let own_bye = Packet::Bye(ByePacket {
-            v: 1,
+            v: PROTOCOL_VERSION,
             device_id: "00000000-0000-4000-8000-0000000000aa".to_string(),
         });
         assert!(sync.handle_packet(own_bye, now, &local).is_none());
@@ -1348,6 +1424,13 @@ mod tests {
             .is_none());
         assert!(!sync.immediate_send);
         // Тот же rev, но payload отличается → нужна немедленная отправка.
+        let mut active_remote = remote.clone();
+        active_remote.active_device_id = Some("00000000-0000-4000-8000-0000000000ff".to_string());
+        assert!(sync
+            .handle_packet(Packet::State(active_remote), now, &local)
+            .is_none());
+        assert!(sync.immediate_send);
+        sync.immediate_send = false;
         remote.volume = 0.25;
         assert!(sync
             .handle_packet(Packet::State(remote), now, &local)
@@ -1443,6 +1526,7 @@ mod tests {
         );
         let mut local_a = default_local();
         let mut local_b = LocalState {
+            active_device_id: None,
             volume: 0.2,
             muted: false,
             playback: Some(PlaybackPacket::stopped()),
@@ -1529,5 +1613,122 @@ mod tests {
             &local_b,
         );
         assert!(b.online_peers().is_empty());
+    }
+
+    #[test]
+    fn loopback_active_device_transfer_and_remote_control() {
+        let (transport_a, addr_a) = test_transport(Vec::new());
+        let (transport_b, addr_b) = test_transport(Vec::new());
+        let mut a_transport = transport_a;
+        a_transport.destinations = vec![addr_b];
+        let mut b_transport = transport_b;
+        b_transport.destinations = vec![addr_a];
+        let id_a = "11111111-1111-4111-8111-111111111111";
+        let id_b = "22222222-2222-4222-8222-222222222222";
+        let mut a = LanSync::with_transport(
+            Identity::test_instance(id_a, "Linux · a", "linux"),
+            Some(a_transport),
+        );
+        let mut b = LanSync::with_transport(
+            Identity::test_instance(id_b, "Linux · b", "linux"),
+            Some(b_transport),
+        );
+        let active_a = Some(id_a.to_string());
+        let active_b = Some(id_b.to_string());
+        let playing = Some(PlaybackPacket {
+            station: Some("medved".to_string()),
+            quality: "320".to_string(),
+            playing: true,
+        });
+        let mut local_a = LocalState {
+            active_device_id: active_a.clone(),
+            volume: 0.8,
+            muted: false,
+            playback: playing.clone(),
+            equalizer: EqualizerPacket::default(),
+            now_playing: None,
+        }
+        .normalized();
+        let mut local_b = LocalState {
+            active_device_id: active_a.clone(),
+            volume: 0.8,
+            muted: false,
+            playback: playing.clone(),
+            equalizer: EqualizerPacket::default(),
+            now_playing: None,
+        }
+        .normalized();
+        let t0 = Instant::now();
+
+        // Знакомство и начальный state: A — активное устройство.
+        a.flush(t0, &local_a);
+        std::thread::sleep(Duration::from_millis(5));
+        b.poll(t0, &local_b);
+        b.flush(t0, &local_b);
+        std::thread::sleep(Duration::from_millis(5));
+        let accepted_a = a.poll(t0, &local_a);
+        if let Some(remote) = accepted_a.last() {
+            assert_eq!(remote.active_device_id, active_a);
+            assert_eq!(remote.device_id, id_b);
+        }
+        assert!(a.online_peers().iter().any(|p| p.device_id == id_b));
+        assert!(b.online_peers().iter().any(|p| p.device_id == id_a));
+
+        // B — пульт: меняет станцию, не забирая владение (active остаётся A).
+        local_b.playback = Some(PlaybackPacket {
+            station: Some("zoomer".to_string()),
+            quality: "320".to_string(),
+            playing: true,
+        });
+        b.note_local_change();
+        b.flush(t0 + Duration::from_millis(50), &local_b);
+        std::thread::sleep(Duration::from_millis(5));
+        let accepted_a = a.poll(t0 + Duration::from_millis(50), &local_a);
+        assert_eq!(accepted_a.len(), 1);
+        let remote_a = accepted_a[0].clone();
+        assert_eq!(remote_a.device_id, id_b);
+        assert_eq!(remote_a.active_device_id, active_a);
+        assert_eq!(
+            remote_a.playback.as_ref().unwrap().station.as_deref(),
+            Some("zoomer")
+        );
+        assert_eq!(remote_a.rev, 1);
+        local_a.playback = remote_a.playback.clone();
+
+        // A переносит воспроизведение на B: activeDeviceId = id_b.
+        local_a.active_device_id = active_b.clone();
+        a.note_local_change();
+        a.flush(t0 + Duration::from_millis(100), &local_a);
+        std::thread::sleep(Duration::from_millis(5));
+        let accepted_b = b.poll(t0 + Duration::from_millis(100), &local_b);
+        assert_eq!(accepted_b.len(), 1);
+        let remote_b = accepted_b[0].clone();
+        assert_eq!(remote_b.device_id, id_a);
+        assert_eq!(remote_b.active_device_id, active_b);
+        assert_eq!(remote_b.rev, 2);
+        assert_eq!(
+            remote_b.playback.as_ref().unwrap().station.as_deref(),
+            Some("zoomer")
+        );
+        local_b.active_device_id = remote_b.active_device_id.clone();
+
+        // Теперь B — активное устройство и ставит эфир на паузу; A принимает.
+        local_b.playback = Some(PlaybackPacket {
+            station: Some("zoomer".to_string()),
+            quality: "320".to_string(),
+            playing: false,
+        });
+        b.note_local_change();
+        b.flush(t0 + Duration::from_millis(150), &local_b);
+        std::thread::sleep(Duration::from_millis(5));
+        let accepted_a = a.poll(t0 + Duration::from_millis(150), &local_a);
+        assert_eq!(accepted_a.len(), 1);
+        let remote_a = &accepted_a[0];
+        assert_eq!(remote_a.active_device_id, active_b);
+        assert_eq!(
+            remote_a.playback.as_ref().map(|playback| playback.playing),
+            Some(false)
+        );
+        assert_eq!(remote_a.rev, 3);
     }
 }

@@ -40,6 +40,12 @@ final class AppModel: ObservableObject {
     }
 
     private func configureLanSync() {
+        player.resolveLiveOwnership = { [weak self] in
+            self?.lanSync.resolveLiveOwnershipForLocalCommand() ?? true
+        }
+        player.isRemoteActiveDevice = { [weak self] in
+            self?.lanSync.hasRemoteActiveDevice ?? false
+        }
         player.onSyncStateChanged = { [weak self] in
             Task { @MainActor [weak self] in
                 self?.lanSync.handleLocalStateChanged()
@@ -54,10 +60,18 @@ final class AppModel: ObservableObject {
             readSnapshot: { [weak self] in self?.lanSnapshot() ?? .empty },
             readNowPlaying: { [weak self] in self?.lanNowPlaying() },
             localStateIsNonLive: { [weak self] in
-                guard let self = self, let current = self.player.current else { return false }
-                return current.kind != .live
+                self?.player.isNonLivePlayback ?? false
             },
-            applyPlayback: { [weak self] playback in self?.applyRemotePlayback(playback) },
+            applyActiveDeviceSelection: { [weak self] isLocal in
+                self?.player.applyLocalActiveDeviceSelection(isLocalDevice: isLocal)
+            },
+            applyRemoteActiveDevice: { [weak self] activeDeviceId, playback, localNonLive in
+                self?.applyRemoteActiveDevice(
+                    activeDeviceId: activeDeviceId,
+                    playback: playback,
+                    localStateIsNonLive: localNonLive
+                )
+            },
             applyVolume: { [weak self] volume, muted in
                 self?.player.applyRemoteVolume(volume, muted: muted)
             },
@@ -86,6 +100,7 @@ final class AppModel: ObservableObject {
         return LanSyncSnapshot(
             volume: player.volume,
             muted: player.isMuted,
+            activeDeviceId: lanSync.activeDeviceId,
             playback: playback,
             equalizer: LanEqualizerPayload(settings: equalizer.settings)
         )
@@ -100,13 +115,60 @@ final class AppModel: ObservableObject {
         return LanNowPlayingPayload(title: title, artist: artist)
     }
 
+    private func channelForStation(_ station: String) -> Channel {
+        channels.first(where: { $0.id == station })
+            ?? Channel.fallback.first(where: { $0.id == station })
+            ?? Channel.fallback[0]
+    }
+
     private func applyRemotePlayback(_ playback: LanPlaybackPayload) {
-        let channel = playback.station.map { id -> Channel in
-            channels.first(where: { $0.id == id })
-                ?? Channel.fallback.first(where: { $0.id == id })
-                ?? Channel.fallback[0]
-        }
+        let channel = playback.station.map { channelForStation($0) }
         player.applyRemotePlayback(channel: channel, quality: playback.quality, playing: playback.playing)
+    }
+
+    private func applyRemoteActiveDevice(
+        activeDeviceId: String?,
+        playback: LanPlaybackPayload?,
+        localStateIsNonLive: Bool
+    ) {
+        let action = LanRemotePlaybackPolicy.action(
+            activeDeviceId: activeDeviceId,
+            selfDeviceId: lanSync.deviceId,
+            playback: playback,
+            localStateIsNonLive: localStateIsNonLive
+        )
+        switch action {
+        case .ignoreNonLive:
+            let rememberedRemote = LanRemotePlaybackPolicy.remoteLiveWhileNonLive(
+                activeDeviceId: activeDeviceId,
+                selfDeviceId: lanSync.deviceId,
+                playback: playback,
+                localStateIsNonLive: localStateIsNonLive
+            )
+            if activeDeviceId == lanSync.deviceId {
+                player.clearSavedRemoteLive()
+            } else if let remotePlayback = rememberedRemote {
+                let channel = remotePlayback.station.map { channelForStation($0) }
+                player.rememberRemotePlayback(
+                    channel: channel,
+                    quality: remotePlayback.quality,
+                    playing: remotePlayback.playing
+                )
+            }
+        case .none:
+            break
+        case .applyLocally(let remotePlayback):
+            applyRemotePlayback(remotePlayback)
+        case .mirrorLocally(let remotePlayback):
+            let channel = remotePlayback.station.map { channelForStation($0) }
+            player.applyMirroredPlayback(
+                channel: channel,
+                quality: remotePlayback.quality,
+                playing: remotePlayback.playing
+            )
+        case .releaseLocalLive:
+            player.relinquishLiveAudioPreservingState()
+        }
     }
 
     func requestAuth() {

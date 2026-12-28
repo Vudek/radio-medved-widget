@@ -1,11 +1,11 @@
 import Foundation
 import CoreFoundation
 
-// LAN Sync v1 — чистый протокол без сетевых зависимостей.
-// Формат, нормализация и правило конфликтов описаны в docs/LAN_SYNC.md.
+// LAN Sync v2 — чистый протокол без сетевых зависимостей.
+// Формат, нормализация, активное устройство и правила конфликтов описаны в docs/LAN_SYNC.md.
 
 enum LanSyncConstants {
-    static let protocolVersion = 1
+    static let protocolVersion = 2
     static let udpPort: UInt16 = 47820
     static let multicastHost = "239.255.77.77"
     static let broadcastHost = "255.255.255.255"
@@ -106,6 +106,20 @@ enum LanSyncNormalize {
         return cleaned
     }
 
+    /// `activeDeviceId`: строка или null. Отсутствие/null/невалидное значение → nil;
+    /// пробелы обрезаются, пустой/длиннее 128/с управляющими символами → nil.
+    /// Регистр сохраняется; собственный deviceId разрешён.
+    static func activeDeviceId(_ raw: String?) -> String? {
+        guard let raw = raw else { return nil }
+        return deviceId(raw)
+    }
+
+    /// Значение поля JSON: принимается только строка (не число/boolean/массив).
+    static func activeDeviceId(jsonValue raw: Any?) -> String? {
+        guard let string = raw as? String else { return nil }
+        return activeDeviceId(string)
+    }
+
     static func station(_ raw: String?) -> String? {
         guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return nil }
         return stations.contains(value) ? value : nil
@@ -190,6 +204,7 @@ struct LanSyncState: Equatable {
     var platform: String
     var rev: Int
     var sentAt: Int64
+    var activeDeviceId: String?
     var volume: Float
     var muted: Bool
     var playback: LanSyncPlayback?
@@ -199,11 +214,18 @@ struct LanSyncState: Equatable {
     /// Синхронизируемая часть состояния без метаданных отправителя и часов:
     /// по ней определяется, нужно ли реально применять изменения и трогать UI.
     var payload: LanSyncPayload {
-        LanSyncPayload(volume: volume, muted: muted, playback: playback, equalizer: equalizer)
+        LanSyncPayload(
+            activeDeviceId: activeDeviceId,
+            volume: volume,
+            muted: muted,
+            playback: playback,
+            equalizer: equalizer
+        )
     }
 }
 
 struct LanSyncPayload: Equatable {
+    var activeDeviceId: String?
     var volume: Float
     var muted: Bool
     var playback: LanSyncPlayback?
@@ -280,6 +302,76 @@ struct LamportClock: Equatable {
     }
 }
 
+// MARK: - Ownership rules
+
+/// Роль локального устройства для эфира:
+/// - owner: activeDeviceId == self, звук играет/должен играть локально;
+/// - mirror: active — онлайн-peer, локальный звук не запускается;
+/// - unassigned: active == nil или указывает на оффлайн-peer; локальная
+///   live-команда автоматически назначит active=self, но входящее состояние
+///   само звук не запускает.
+enum LanSyncAudioRole: Equatable {
+    case owner
+    case mirror
+    case unassigned
+}
+
+/// Чистые правила владения эфиром (docs/LAN_SYNC.md, LAN Sync v2).
+enum LanSyncOwnership {
+    static func audioRole(
+        activeDeviceId: String?,
+        selfDeviceId: String,
+        onlinePeerIds: Set<String>
+    ) -> LanSyncAudioRole {
+        if activeDeviceId == selfDeviceId { return .owner }
+        if let active = activeDeviceId, onlinePeerIds.contains(active) { return .mirror }
+        return .unassigned
+    }
+
+    /// Выбрать можно только себя или онлайн-peer из LAN.
+    static func canSelect(
+        _ deviceId: String,
+        selfDeviceId: String,
+        onlinePeerIds: Set<String>
+    ) -> Bool {
+        deviceId == selfDeviceId || onlinePeerIds.contains(deviceId)
+    }
+
+    /// activeDeviceId указывает на не-self устройство, которого нет в сети.
+    static func isActiveUnavailable(
+        activeDeviceId: String?,
+        selfDeviceId: String,
+        onlinePeerIds: Set<String>
+    ) -> Bool {
+        guard let active = activeDeviceId, active != selfDeviceId else { return false }
+        return !onlinePeerIds.contains(active)
+    }
+
+    /// Непустое состояние эфира: station != null или playing == true.
+    static func isNonEmpty(_ playback: LanSyncPlayback?) -> Bool {
+        guard let playback = playback else { return false }
+        return LanSyncNormalize.station(playback.station) != nil || playback.playing
+    }
+
+    /// Автовыбор активного устройства перед локальной live-командой.
+    /// Если active == nil или указывает на оффлайн-peer, а новое состояние
+    /// эфира непустое — назначаем self. Онлайн-peer и self не перехватываем.
+    static func activeAfterLocalLiveCommand(
+        current: String?,
+        selfDeviceId: String,
+        onlinePeerIds: Set<String>,
+        playback: LanSyncPlayback?
+    ) -> String? {
+        guard isNonEmpty(playback) else { return current }
+        switch audioRole(activeDeviceId: current, selfDeviceId: selfDeviceId, onlinePeerIds: onlinePeerIds) {
+        case .unassigned:
+            return selfDeviceId
+        case .owner, .mirror:
+            return current
+        }
+    }
+}
+
 // MARK: - Pure sync reducer
 
 /// Локальный источник воспроизведения для правил LAN Sync.
@@ -296,34 +388,67 @@ enum LanSyncPlaybackAction: Equatable {
     case resumeLive
     case pauseLive(station: String, quality: String)
     case stopLive
+    /// Освободить локальный аудиопоток эфира, сохранив зеркальное состояние UI.
+    case releaseLive
+    /// Зеркалировать эфир (station/quality/playing) без подключения к потоку.
+    case mirrorLive(station: String, quality: String, playing: Bool)
 }
 
 struct LanSyncApplyPlan: Equatable {
+    var applyActiveDeviceId: Bool
+    var activeDeviceId: String?
     var applyVolume: Bool
     var applyMuted: Bool
     var applyEqualizer: Bool
     var playback: LanSyncPlaybackAction
 
     var hasChanges: Bool {
-        applyVolume || applyMuted || applyEqualizer || playback != .none
+        applyActiveDeviceId || applyVolume || applyMuted || applyEqualizer || playback != .none
     }
 }
 
 /// Чистые правила применения удалённого состояния (docs/LAN_SYNC.md):
 /// громкость/mute/эквалайзер применяются всегда, playback — с учётом локального
-/// источника; совпадающий эфир не перезапускается; пауза не подключает поток.
+/// источника и владельца активного устройства; совпадающий эфир не перезапускается;
+/// пауза не подключает поток; не-владелец только зеркалирует UI.
 enum LanSyncReducer {
     static func playbackAction(
         localKind: LanSyncLocalKind,
         localStation: String?,
         localQuality: String?,
         localPlaying: Bool,
+        localAudioActive: Bool,
+        localActiveIsSelf: Bool,
+        remoteActiveIsSelf: Bool,
         remote: LanSyncPlayback?
     ) -> LanSyncPlaybackAction {
         // Локально играет подкаст/превью — входящий playback игнорируется.
         if localKind == .other { return .none }
-        // playback: null (сосед слушает подкаст/превью) — не трогаем своё воспроизведение.
+
+        // playback: null (подкаст/превью у отправителя) не меняет active и
+        // не останавливает/освобождает/зеркалирует локальный эфир.
         guard let remote = remote else { return .none }
+
+        let losingOwnership = localActiveIsSelf && !remoteActiveIsSelf
+
+        // Активно другое устройство (или active == null): только зеркало, без звука.
+        if !remoteActiveIsSelf {
+            guard let station = LanSyncNormalize.station(remote.station) else {
+                return localKind == .live ? .stopLive : .none
+            }
+            let quality = LanSyncNormalize.quality(remote.quality, station: station)
+            let localStationNorm = localKind == .live ? LanSyncNormalize.station(localStation) : nil
+            let localQualityNorm = localKind == .live
+                ? LanSyncNormalize.quality(localQuality, station: localStationNorm)
+                : "320"
+            let sameSelection = localKind == .live && localStationNorm == station && localQualityNorm == quality
+            if sameSelection && localPlaying == remote.playing && !localAudioActive && !losingOwnership {
+                return .none
+            }
+            return .mirrorLive(station: station, quality: quality, playing: remote.playing)
+        }
+
+        // Активно это устройство: применяем playback к локальному аудиодвижку.
         guard let station = LanSyncNormalize.station(remote.station) else {
             // station=null, playing=false → остановить эфир (если он был).
             return localKind == .live ? .stopLive : .none
@@ -337,26 +462,45 @@ enum LanSyncReducer {
 
         if remote.playing {
             if sameSelection {
-                // Уже играет эта станция с этим качеством — не перезапускаем поток.
-                // На паузе — переподключаемся к свежему эфиру.
-                return localPlaying ? .none : .resumeLive
+                // Уже реально играет эта станция с этим качеством — не перезапускаем поток.
+                if localPlaying && localAudioActive { return .none }
+                // На паузе или в зеркале — переподключаемся/запускаем свежий эфир.
+                return .resumeLive
             }
             return .startLive(station: station, quality: quality)
         }
         // playing=false, station!=null → пауза без подключения к потоку.
-        if sameSelection && !localPlaying { return .none }
+        if sameSelection && !localPlaying && !localAudioActive && localActiveIsSelf { return .none }
         return .pauseLive(station: station, quality: quality)
     }
 
     static func plan(
         remote: LanSyncPayload,
         local: LanSyncPayload,
+        selfDeviceId: String,
         localKind: LanSyncLocalKind,
         localStation: String?,
         localQuality: String?,
-        localPlaying: Bool
+        localPlaying: Bool,
+        localAudioActive: Bool = false
     ) -> LanSyncApplyPlan {
-        LanSyncApplyPlan(
+        if remote.playback == nil {
+            // Подкаст/превью у отправителя: active и локальное воспроизведение
+            // не меняются, применяются только громкость/mute/эквалайзер.
+            return LanSyncApplyPlan(
+                applyActiveDeviceId: false,
+                activeDeviceId: local.activeDeviceId,
+                applyVolume: remote.volume != local.volume,
+                applyMuted: remote.muted != local.muted,
+                applyEqualizer: remote.equalizer != local.equalizer,
+                playback: .none
+            )
+        }
+        let localActiveIsSelf = local.activeDeviceId == selfDeviceId
+        let remoteActiveIsSelf = remote.activeDeviceId == selfDeviceId
+        return LanSyncApplyPlan(
+            applyActiveDeviceId: remote.activeDeviceId != local.activeDeviceId,
+            activeDeviceId: remote.activeDeviceId,
             applyVolume: remote.volume != local.volume,
             applyMuted: remote.muted != local.muted,
             applyEqualizer: remote.equalizer != local.equalizer,
@@ -365,8 +509,43 @@ enum LanSyncReducer {
                 localStation: localStation,
                 localQuality: localQuality,
                 localPlaying: localPlaying,
+                localAudioActive: localAudioActive,
+                localActiveIsSelf: localActiveIsSelf,
+                remoteActiveIsSelf: remoteActiveIsSelf,
                 remote: remote.playback
             )
+        )
+    }
+
+    /// Действие при локальном выборе устройства (`selectActiveDevice`).
+    static func selectionAction(
+        selectedId: String,
+        selfDeviceId: String,
+        localActiveDeviceId: String?,
+        localKind: LanSyncLocalKind,
+        localStation: String?,
+        localQuality: String?,
+        localPlaying: Bool,
+        localAudioActive: Bool,
+        sharedPlayback: LanSyncPlayback?
+    ) -> LanSyncPlaybackAction {
+        // Локальный выбор remote-устройства при локальном live без общей
+        // сессии (sharedPlayback == nil) освобождает звук, сохраняя UI.
+        if sharedPlayback == nil,
+           localKind == .live,
+           localActiveDeviceId == selfDeviceId,
+           selectedId != selfDeviceId {
+            return .releaseLive
+        }
+        return playbackAction(
+            localKind: localKind,
+            localStation: localStation,
+            localQuality: localQuality,
+            localPlaying: localPlaying,
+            localAudioActive: localAudioActive,
+            localActiveIsSelf: localActiveDeviceId == selfDeviceId,
+            remoteActiveIsSelf: selectedId == selfDeviceId,
+            remote: sharedPlayback
         )
     }
 }
@@ -465,6 +644,12 @@ enum LanSyncCodec {
                     "preset": eq.preset,
                 ],
             ]
+            if let activeDeviceId = LanSyncNormalize.activeDeviceId(state.activeDeviceId) {
+                dict["activeDeviceId"] = activeDeviceId
+            } else {
+                // Явный null (не отсутствие поля), чтобы v2-клиенты видели пустого владельца.
+                dict["activeDeviceId"] = NSNull()
+            }
             if let playback = state.playback {
                 let normalized = LanSyncNormalize.playback(
                     station: playback.station,
@@ -531,6 +716,7 @@ enum LanSyncCodec {
             let platform = LanSyncNormalize.platform(dict["platform"] as? String)
             let volume = LanSyncNormalize.volume(floatValue(dict["volume"]) ?? 1)
             let muted = boolValue(dict["muted"]) ?? false
+            let activeDeviceId = LanSyncNormalize.activeDeviceId(jsonValue: dict["activeDeviceId"])
             let playback = parsePlayback(dict["playback"])
             let equalizer = parseEqualizer(dict["equalizer"])
             let nowPlaying = parseNowPlaying(dict["nowPlaying"])
@@ -541,6 +727,7 @@ enum LanSyncCodec {
                 platform: platform,
                 rev: min(rev, 1_000_000_000),
                 sentAt: max(0, sentAt),
+                activeDeviceId: activeDeviceId,
                 volume: volume,
                 muted: muted,
                 playback: playback,

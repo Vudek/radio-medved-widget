@@ -12,7 +12,8 @@ class LanSyncCoreTest {
         muted: Boolean = false,
         playback: LanPlayback? = LanPlayback("medved", "320", true),
         equalizer: LanEqualizer = LanEqualizer(),
-    ): LanSyncPayload = LanSyncPayload(volume, muted, playback, equalizer)
+        activeDeviceId: String? = "self",
+    ): LanSyncPayload = LanSyncPayload(volume, muted, playback, equalizer, activeDeviceId)
 
     private fun state(
         deviceId: String,
@@ -20,14 +21,16 @@ class LanSyncCoreTest {
         payload: LanSyncPayload,
         name: String = "Device $deviceId",
         nowPlaying: LanNowPlaying? = null,
+        activeDeviceId: String? = payload.activeDeviceId,
     ): LanStatePacket = LanStatePacket(
-        v = 1,
+        v = 2,
         type = "state",
         deviceId = deviceId,
         deviceName = name,
         platform = "android",
         rev = rev,
         sentAt = rev * 1_000L,
+        activeDeviceId = activeDeviceId,
         volume = payload.volume,
         muted = payload.muted,
         playback = payload.playback,
@@ -204,12 +207,15 @@ class LanSyncCoreTest {
 
         val localLive = LanProtocol.planRemoteApply(nullPlayback, localAllowsPlayback = true)
         assertNull(localLive.playback)
+        assertFalse(localLive.applyActiveDeviceId)
+        assertNull(localLive.activeDeviceId)
         assertEquals(0.35f, localLive.volume, 0f)
         assertTrue(localLive.muted)
         assertEquals(equalizer, localLive.equalizer)
 
         val localNone = LanProtocol.planRemoteApply(nullPlayback, localAllowsPlayback = true)
         assertNull(localNone.playback)
+        assertFalse(localNone.applyActiveDeviceId)
 
         // Local podcast/preview ignores remote playback but still applies volume/mute/EQ.
         val liveRemote = state(
@@ -224,12 +230,16 @@ class LanSyncCoreTest {
         )
         val skipped = LanProtocol.planRemoteApply(liveRemote, localAllowsPlayback = false)
         assertNull(skipped.playback)
+        assertTrue(skipped.applyActiveDeviceId)
+        assertEquals("self", skipped.activeDeviceId)
         assertEquals(0.7f, skipped.volume, 0f)
         assertFalse(skipped.muted)
         assertEquals(equalizer, skipped.equalizer)
 
         val applied = LanProtocol.planRemoteApply(liveRemote, localAllowsPlayback = true)
         assertEquals(LanPlayback("zoomer", "320", true), applied.playback)
+        assertTrue(applied.applyActiveDeviceId)
+        assertEquals("self", applied.activeDeviceId)
     }
 
     @Test
@@ -243,8 +253,38 @@ class LanSyncCoreTest {
             equalizer = LanEqualizer(gains = listOf(1.50001f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)),
         )
         assertTrue(a.matches(b))
-        assertFalse(a.matches(payload(volume = 0.6f)))
-        assertFalse(a.matches(payload(muted = true)))
-        assertFalse(a.matches(payload(playback = LanPlayback("zoomer", "320", true))))
+        assertFalse(a.matches(a.copy(volume = 0.6f)))
+        assertFalse(a.matches(a.copy(muted = true)))
+        assertFalse(a.matches(a.copy(playback = LanPlayback("zoomer", "320", true))))
+        assertFalse(a.matches(a.copy(activeDeviceId = "other")))
+        assertFalse(a.matches(a.copy(activeDeviceId = null)))
+        assertTrue(a.matches(a.copy(activeDeviceId = "self")))
+    }
+
+    @Test
+    fun activeDeviceIdParticipatesInPayloadConflictComparison() {
+        val core = newCore(selfId = "aaa")
+        val local = payload(volume = 0.5f, activeDeviceId = "aaa")
+        // Equal rev tie-break accepts remote "bbb"; active changed -> payloadChanged true.
+        val remote = state(
+            deviceId = "bbb",
+            rev = 0L,
+            payload = payload(volume = 0.5f, activeDeviceId = "bbb"),
+        )
+        val result = core.onState(remote, local, nowMs = 10L)
+        assertTrue(result.accepted)
+        assertTrue(result.payloadChanged)
+        assertEquals(0L, core.localRev)
+
+        val sameAgain = core.onState(remote, remote.syncPayload(), nowMs = 20L)
+        assertTrue(sameAgain.accepted)
+        assertFalse("Identical payload must not trigger re-apply/restart", sameAgain.payloadChanged)
+        assertEquals(0L, core.localRev)
+    }
+
+    @Test
+    fun v1StatePacketsNeverReachCoreThroughCodec() {
+        val v1 = """{"v":1,"type":"state","deviceId":"peer","deviceName":"Old","platform":"android","rev":1,"volume":1,"muted":false,"playback":{"station":"medved","quality":"320","playing":true},"equalizer":{"enabled":false,"gains":[0,0,0,0,0,0,0,0,0,0],"preampDb":0,"preset":"Flat"}}"""
+        assertNull(LanProtocol.decode(v1))
     }
 }

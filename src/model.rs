@@ -187,12 +187,13 @@ pub enum EqDrag {
     Preamp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     Show,
     PlayStation(usize),
     Stop,
     SetQuality(&'static str),
+    SelectDevice(String),
     OpenWebsite,
     Exit,
 }
@@ -273,11 +274,21 @@ pub struct QualityMenuEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayDeviceEntry {
+    pub device_id: String,
+    pub label: String,
+    pub checked: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayState {
     pub icon: TrayIconKind,
     pub tooltip: String,
     pub track_label: String,
     pub qualities: Vec<QualityMenuEntry>,
+    /// «Это устройство» + онлайн-peer'ы LAN Sync (заполняется Controller).
+    pub devices: Vec<TrayDeviceEntry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,6 +326,8 @@ pub struct AppState {
     pub selected: Option<usize>,
     pub last_station: usize,
     pub paused: bool,
+    /// deviceId активного устройства LAN Sync (None — ещё не выбран).
+    pub active_device_id: Option<String>,
     pub track: Option<Track>,
     pub cover_png: Option<Vec<u8>>,
     pub cover_version: u64,
@@ -338,6 +351,7 @@ impl AppState {
             selected: None,
             last_station: 0,
             paused: false,
+            active_device_id: None,
             track: None,
             cover_png: None,
             cover_version: 0,
@@ -482,6 +496,7 @@ impl AppState {
             tooltip,
             track_label,
             qualities: self.quality_menu_entries(),
+            devices: Vec::new(),
         }
     }
 }

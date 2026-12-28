@@ -56,7 +56,7 @@ private data class NsdEndpoint(
 )
 
 /**
- * Process-wide LAN Sync v1 manager (docs/LAN_SYNC.md).
+ * Process-wide LAN Sync v2 manager (docs/LAN_SYNC.md).
  *
  * The provided scope must use Dispatchers.Main.immediate; socket I/O runs on
  * Dispatchers.IO. All protocol state mutations are serialized on the main thread.
@@ -83,6 +83,14 @@ class LanSyncManager(
 
     private val _peers = MutableStateFlow<Map<String, LanPeer>>(core.peersSnapshot())
     val peers: StateFlow<Map<String, LanPeer>> = _peers.asStateFlow()
+
+    /** Self first, then online LAN peers sorted by display name. */
+    private val _devices = MutableStateFlow(buildDeviceList(core.peersSnapshot()))
+    val devices: StateFlow<List<LanPeer>> = _devices.asStateFlow()
+
+    /** Shared active playback device id (null until chosen or auto-assigned). */
+    private val _activeDeviceId = MutableStateFlow<String?>(null)
+    val activeDeviceId: StateFlow<String?> = _activeDeviceId.asStateFlow()
 
     private val _active = MutableStateFlow(false)
     val active: StateFlow<Boolean> = _active.asStateFlow()
@@ -114,6 +122,10 @@ class LanSyncManager(
     init {
         // Hooks are invoked only by local user mutations in the controllers.
         playback.onLocalChange = { onLocalUserChange() }
+        playback.lanAudioOwnerProvider = { isAudioOwner() }
+        playback.lanLocalLiveCommandResolver = { station, playing ->
+            resolveLocalLiveCommand(station, playing)
+        }
         equalizer.onLocalChange = { onLocalUserChange() }
     }
 
@@ -277,13 +289,69 @@ class LanSyncManager(
         }
     }
 
+    fun isAudioOwner(): Boolean = _activeDeviceId.value == deviceId
+
+    /** Online remote peer by id, or null for self/offline/unknown ids. */
+    fun onlinePeer(peerId: String): LanPeer? =
+        _peers.value[peerId]?.takeIf { !it.isSelf && it.online }
+
+    private fun onlinePeerIds(): Set<String> = _peers.value.values
+        .filter { !it.isSelf && it.online }
+        .mapTo(HashSet()) { it.deviceId }
+
+    /**
+     * Called by PlaybackController before applying a local live command.
+     * Auto-assigns self when appropriate; returns whether local audio should be touched.
+     */
+    fun resolveLocalLiveCommand(station: String?, playing: Boolean): Boolean {
+        val decision = LanOwnershipPolicy.resolveLocalLiveCommand(
+            activeDeviceId = _activeDeviceId.value,
+            selfDeviceId = deviceId,
+            onlinePeerIds = onlinePeerIds(),
+            resultingStation = station,
+            resultingPlaying = playing,
+        )
+        if (decision.activeDeviceId != _activeDeviceId.value) {
+            _activeDeviceId.value = decision.activeDeviceId
+        }
+        return decision.applyLocally
+    }
+
+    /**
+     * Selects the active playback device (self or an online LAN peer), transfers
+     * audio ownership quietly and publishes a regular local change (rev + 1).
+     */
+    fun selectActiveDevice(selectedId: String): Boolean {
+        val target = selectedId.trim()
+        val decision = LanOwnershipPolicy.resolveDeviceSelection(
+            currentActiveDeviceId = _activeDeviceId.value,
+            targetDeviceId = target,
+            selfDeviceId = deviceId,
+            onlinePeerIds = onlinePeerIds(),
+        )
+        if (!decision.valid) return false
+        val activeChanged = decision.activeDeviceId != _activeDeviceId.value
+        if (activeChanged) {
+            _activeDeviceId.value = decision.activeDeviceId
+        }
+        playback.applyLocalOwnershipSelection(decision.selfIsActive)
+        if (activeChanged) {
+            markLocalDirty()
+        }
+        return true
+    }
+
     private fun onLocalUserChange() {
         scope.launch(Dispatchers.Main.immediate) {
-            core.nextLocalRev()
-            core.touchSelf(System.currentTimeMillis(), nowPlaying = currentNowPlaying(), deviceName = deviceName, platform = platform)
-            publishPeers()
-            scheduleDirtySend()
+            markLocalDirty()
         }
+    }
+
+    private fun markLocalDirty() {
+        core.nextLocalRev()
+        core.touchSelf(System.currentTimeMillis(), nowPlaying = currentNowPlaying(), deviceName = deviceName, platform = platform)
+        publishPeers()
+        scheduleDirtySend()
     }
 
     private fun scheduleDirtySend() {
@@ -301,7 +369,17 @@ class LanSyncManager(
     }
 
     private fun publishPeers() {
-        _peers.value = core.peersSnapshot()
+        val snapshot = core.peersSnapshot()
+        _peers.value = snapshot
+        _devices.value = buildDeviceList(snapshot)
+    }
+
+    private fun buildDeviceList(snapshot: Map<String, LanPeer>): List<LanPeer> {
+        val self = snapshot[deviceId]
+        val peers = snapshot.values
+            .filter { !it.isSelf && it.online }
+            .sortedBy { it.deviceName.lowercase() }
+        return listOfNotNull(self) + peers
     }
 
     private fun currentNowPlaying(): LanNowPlaying? {
@@ -342,6 +420,7 @@ class LanSyncManager(
                     preset = eqState.preset,
                 ),
             ),
+            activeDeviceId = LanProtocol.normalizeActiveDeviceId(_activeDeviceId.value),
         )
     }
 
@@ -355,6 +434,7 @@ class LanSyncManager(
             platform = platform,
             rev = core.localRev,
             sentAt = System.currentTimeMillis(),
+            activeDeviceId = payload.activeDeviceId,
             volume = payload.volume,
             muted = payload.muted,
             playback = payload.playback,
@@ -431,6 +511,7 @@ class LanSyncManager(
             PlaybackKind.EPISODE, PlaybackKind.PREVIEW -> false
         }
         val plan = LanProtocol.planRemoteApply(packet, localAllowsPlayback)
+        // Volume, mute and equalizer always apply quietly.
         playback.applyRemoteVolume(plan.volume, plan.muted)
         equalizer.applyRemote(
             EqualizerSettings(
@@ -440,9 +521,27 @@ class LanSyncManager(
                 preset = plan.equalizer.preset,
             ),
         )
-        plan.playback?.let { remotePlayback ->
-            playback.applyRemotePlayback(remotePlayback.station, remotePlayback.quality, remotePlayback.playing)
+        // playback: null (podcast/preview) never changes active device or live playback.
+        if (!plan.applyActiveDeviceId) return
+        val previousActive = _activeDeviceId.value
+        _activeDeviceId.value = plan.activeDeviceId
+        val activeIsSelf = plan.activeDeviceId == deviceId
+        val remotePlayback = plan.playback
+        if (remotePlayback == null) {
+            // Local podcast/preview ignores incoming live playback, but remember
+            // the latest session so stopping local media restores the mirror.
+            LanProtocol.normalizePlayback(packet.playback)?.let { incoming ->
+                playback.rememberRemotePlayback(incoming.station, incoming.quality, incoming.playing)
+            }
+            return
         }
+        playback.applyRemoteSession(
+            activeIsSelf = activeIsSelf,
+            station = remotePlayback.station,
+            quality = remotePlayback.quality,
+            playing = remotePlayback.playing,
+            ownershipChanged = previousActive != plan.activeDeviceId,
+        )
     }
 
     fun stop() {
@@ -502,7 +601,7 @@ class LanSyncManager(
                 serviceName = nsdServiceName
                 serviceType = LAN_NSD_SERVICE_TYPE
                 port = LAN_PORT
-                setAttribute("v", "1")
+                setAttribute("v", "2")
                 setAttribute("id", deviceId)
                 setAttribute("name", deviceName)
                 setAttribute("platform", platform)
@@ -625,7 +724,7 @@ class LanSyncManager(
         fun attr(key: String): String? =
             attributes[key]?.let { String(it, Charsets.UTF_8).trim() }
 
-        if (attr("v") != "1") return
+        if (attr("v") != "2") return
         val peerId = attr("id")?.takeIf { it.isNotEmpty() } ?: return
         if (peerId == deviceId) {
             pendingResolves.remove(serviceName)
