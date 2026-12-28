@@ -3,6 +3,8 @@ import SwiftUI
 struct SearchView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var query = ""
@@ -18,73 +20,13 @@ struct SearchView: View {
     }
 
     var body: some View {
-        List {
-            if let actionError = actionError {
-                Section {
-                    ErrorBannerView(message: actionError)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-
-            Section {
-                if trimmedQuery.count < 2 {
-                    EmptyStateView(
-                        title: "Поиск по эфиру",
-                        subtitle: "Введите название трека или исполнителя — покажем, что звучало на Radio Medved.",
-                        systemImage: "magnifyingglass"
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if loading {
-                    LoadingView(text: "Ищем треки…")
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else if let error = error {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ErrorBannerView(message: error)
-                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
-                            reloadToken += 1
-                            RmHaptics.selection()
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if searched && results.isEmpty {
-                    EmptyStateView(
-                        title: "Ничего не найдено",
-                        subtitle: "Проверьте написание или попробуйте другой запрос.",
-                        systemImage: "magnifyingglass"
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if !results.isEmpty {
-                    ForEach(results) { track in
-                        MediaRow(
-                            title: track.title,
-                            subtitle: track.artist,
-                            coverURL: track.coverURL,
-                            onTap: { navigate(.track(track.id)) },
-                            trailing: AnyView(
-                                RmIconButton(
-                                    systemName: "play.fill",
-                                    accessibilityLabel: "Слушать \(track.title)",
-                                    tint: rmAccentText
-                                ) {
-                                    playTrack(track)
-                                }
-                            ),
-                            showsDisclosure: true
-                        )
-                    }
-                }
-            } footer: {
-                if !loading && !results.isEmpty {
-                    Text("Найдено: \(results.count)")
-                }
+        Group {
+            if horizontalSizeClass == .regular {
+                wideContent
+            } else {
+                compactContent
             }
         }
-        .listStyle(.plain)
         .navigationTitle("Поиск")
         .searchable(
             text: $query,
@@ -120,6 +62,131 @@ struct SearchView: View {
                     self.loading = false
                 }
             }
+        }
+    }
+
+    private var compactContent: some View {
+        List {
+            if let actionError = actionError {
+                Section {
+                    ErrorBannerView(message: actionError)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            Section {
+                if trimmedQuery.count < 2 {
+                    EmptyStateView(
+                        title: "Поиск по эфиру",
+                        subtitle: "Введите название трека или исполнителя — покажем, что звучало на Radio Medved.",
+                        systemImage: "magnifyingglass"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if loading {
+                    LoadingView(text: "Ищем треки…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if let error = error {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ErrorBannerView(message: error)
+                        retryButton
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if searched && results.isEmpty {
+                    EmptyStateView(
+                        title: "Ничего не найдено",
+                        subtitle: "Проверьте написание или попробуйте другой запрос.",
+                        systemImage: "magnifyingglass"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if !results.isEmpty {
+                    ForEach(results) { track in
+                        MediaRow(
+                            title: track.title,
+                            subtitle: track.artist,
+                            coverURL: track.coverURL,
+                            onTap: { navigate(.track(track.id)) },
+                            trailing: AnyView(playButton(track)),
+                            showsDisclosure: true
+                        )
+                    }
+                }
+            } footer: {
+                if !loading && !results.isEmpty {
+                    Text("Найдено: \(results.count)")
+                }
+            }
+        }
+        .listStyle(.plain)
+    }
+
+    private var wideContent: some View {
+        RmWideScroll(spacing: 16) {
+            if let actionError = actionError {
+                ErrorBannerView(message: actionError)
+            }
+            if trimmedQuery.count < 2 {
+                EmptyStateView(
+                    title: "Поиск по эфиру",
+                    subtitle: "Введите название трека или исполнителя — покажем, что звучало на Radio Medved.",
+                    systemImage: "magnifyingglass"
+                )
+                .rmCard(padding: 20)
+            } else if loading {
+                LoadingView(text: "Ищем треки…")
+            } else if let error = error {
+                VStack(alignment: .leading, spacing: 10) {
+                    ErrorBannerView(message: error)
+                    retryButton
+                        .frame(maxWidth: 220)
+                }
+            } else if searched && results.isEmpty {
+                EmptyStateView(
+                    title: "Ничего не найдено",
+                    subtitle: "Проверьте написание или попробуйте другой запрос.",
+                    systemImage: "magnifyingglass"
+                )
+                .rmCard(padding: 20)
+            } else if !results.isEmpty {
+                Text("Найдено: \(results.count)")
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                LazyVGrid(
+                    columns: RmAdaptive.gridColumns(minimum: dynamicTypeSize.isAccessibilitySize ? 380 : 320),
+                    spacing: 12
+                ) {
+                    ForEach(results) { track in
+                        MediaCard(
+                            title: track.title,
+                            subtitle: track.artist,
+                            coverURL: track.coverURL,
+                            onTap: { navigate(.track(track.id)) },
+                            trailing: AnyView(playButton(track))
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private var retryButton: some View {
+        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+            reloadToken += 1
+            RmHaptics.selection()
+        }
+    }
+
+    private func playButton(_ track: TrackItem) -> some View {
+        RmIconButton(
+            systemName: "play.fill",
+            accessibilityLabel: "Слушать \(track.title)",
+            tint: rmAccentText
+        ) {
+            playTrack(track)
         }
     }
 
@@ -185,6 +252,8 @@ struct TrackDetailView: View {
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 24)
+                .frame(maxWidth: RmAdaptive.readableWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
         }
@@ -565,6 +634,8 @@ private struct CommentCardView: View {
 struct FavoritesView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var items: [TrackItem] = []
@@ -575,89 +646,140 @@ struct FavoritesView: View {
     var body: some View {
         Group {
             if model.user == nil {
-                RmBackground {
-                    VStack(spacing: 16) {
-                        EmptyStateView(
-                            title: "Избранное",
-                            subtitle: "Войдите, чтобы сохранять треки и слушать их с одной кнопки.",
-                            systemImage: "heart.fill"
-                        )
-                        PrimaryPillButton(title: "Войти", icon: "person.crop.circle") {
-                            model.requestAuth()
-                        }
-                        .frame(maxWidth: 300)
-                    }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
+                loggedOutContent
+            } else if horizontalSizeClass == .regular {
+                wideContent
             } else {
-                List {
-                    if let actionError = actionError {
-                        Section {
-                            ErrorBannerView(message: actionError)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                        }
-                    }
-                    Section {
-                        if loading {
-                            LoadingView(text: "Загружаем избранное…")
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                        } else if let error = error {
-                            ErrorBannerView(message: error)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                        } else if items.isEmpty {
-                            EmptyStateView(
-                                title: "В избранном пока пусто",
-                                subtitle: "Отмечайте треки сердечком на странице трека — они появятся здесь.",
-                                systemImage: "heart.fill"
-                            )
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                        } else {
-                            ForEach(items) { track in
-                                MediaRow(
-                                    title: track.title,
-                                    subtitle: track.artist,
-                                    coverURL: track.coverURL,
-                                    onTap: { navigate(.track(track.id)) },
-                                    trailing: AnyView(
-                                        HStack(spacing: 0) {
-                                            RmIconButton(
-                                                systemName: "play.fill",
-                                                accessibilityLabel: "Слушать \(track.title)",
-                                                tint: rmAccentText
-                                            ) {
-                                                player.playTrack(track)
-                                                RmHaptics.impact(.light)
-                                            }
-                                            RmIconButton(
-                                                systemName: "heart.fill",
-                                                accessibilityLabel: "Убрать \(track.title) из избранного",
-                                                tint: rmLiveText
-                                            ) {
-                                                removeFavorite(track)
-                                            }
-                                        }
-                                    )
-                                )
-                            }
-                        }
-                    } footer: {
-                        if !items.isEmpty && !loading && error == nil {
-                            Text(rmCount(items.count, "трек", "трека", "треков"))
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
+                compactContent
             }
         }
         .navigationTitle("Избранное")
         .navigationBarTitleDisplayMode(.large)
         .task(id: "\(model.user?.id ?? -1)-\(model.favorites.count)") {
             await load()
+        }
+    }
+
+    private var loggedOutContent: some View {
+        RmBackground {
+            VStack(spacing: 16) {
+                EmptyStateView(
+                    title: "Избранное",
+                    subtitle: "Войдите, чтобы сохранять треки и слушать их с одной кнопки.",
+                    systemImage: "heart.fill"
+                )
+                PrimaryPillButton(title: "Войти", icon: "person.crop.circle") {
+                    model.requestAuth()
+                }
+                .frame(maxWidth: 300)
+            }
+            .padding(20)
+            .frame(maxWidth: 520, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    private var compactContent: some View {
+        List {
+            if let actionError = actionError {
+                Section {
+                    ErrorBannerView(message: actionError)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+            Section {
+                if loading {
+                    LoadingView(text: "Загружаем избранное…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if let error = error {
+                    ErrorBannerView(message: error)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if items.isEmpty {
+                    EmptyStateView(
+                        title: "В избранном пока пусто",
+                        subtitle: "Отмечайте треки сердечком на странице трека — они появятся здесь.",
+                        systemImage: "heart.fill"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(items) { track in
+                        MediaRow(
+                            title: track.title,
+                            subtitle: track.artist,
+                            coverURL: track.coverURL,
+                            onTap: { navigate(.track(track.id)) },
+                            trailing: AnyView(favoriteTrailing(track))
+                        )
+                    }
+                }
+            } footer: {
+                if !items.isEmpty && !loading && error == nil {
+                    Text(rmCount(items.count, "трек", "трека", "треков"))
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    private var wideContent: some View {
+        RmWideScroll(spacing: 16) {
+            if let actionError = actionError {
+                ErrorBannerView(message: actionError)
+            }
+            if loading {
+                LoadingView(text: "Загружаем избранное…")
+            } else if let error = error {
+                ErrorBannerView(message: error)
+            } else if items.isEmpty {
+                EmptyStateView(
+                    title: "В избранном пока пусто",
+                    subtitle: "Отмечайте треки сердечком на странице трека — они появятся здесь.",
+                    systemImage: "heart.fill"
+                )
+                .rmCard(padding: 20)
+            } else {
+                LazyVGrid(
+                    columns: RmAdaptive.gridColumns(minimum: dynamicTypeSize.isAccessibilitySize ? 460 : 320),
+                    spacing: 12
+                ) {
+                    ForEach(items) { track in
+                        MediaCard(
+                            title: track.title,
+                            subtitle: track.artist,
+                            coverURL: track.coverURL,
+                            onTap: { navigate(.track(track.id)) },
+                            trailing: AnyView(favoriteTrailing(track))
+                        )
+                    }
+                }
+                Text(rmCount(items.count, "трек", "трека", "треков"))
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+            }
+        }
+    }
+
+    private func favoriteTrailing(_ track: TrackItem) -> some View {
+        HStack(spacing: 0) {
+            RmIconButton(
+                systemName: "play.fill",
+                accessibilityLabel: "Слушать \(track.title)",
+                tint: rmAccentText
+            ) {
+                player.playTrack(track)
+                RmHaptics.impact(.light)
+            }
+            RmIconButton(
+                systemName: "heart.fill",
+                accessibilityLabel: "Убрать \(track.title) из избранного",
+                tint: rmLiveText
+            ) {
+                removeFavorite(track)
+            }
         }
     }
 

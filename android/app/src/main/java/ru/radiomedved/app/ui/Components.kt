@@ -114,6 +114,25 @@ fun openUrl(context: Context, url: String?) {
     }
 }
 
+/** Icon button with a visible D-pad focus ring on Android TV. */
+@Composable
+fun RmIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val isTv = LocalRmWindowInfo.current.isTv
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .size(if (isTv) 56.dp else 48.dp)
+            .rmFocusRing(CircleShape),
+        enabled = enabled,
+        content = content,
+    )
+}
+
 fun relativeDayLabel(date: LocalDate): String {
     val today = LocalDate.now(ZoneId.of("Europe/Moscow"))
     return when (date) {
@@ -209,7 +228,9 @@ fun RmCard(
         .background(RmBgElev)
         .border(1.dp, RmBorder, shape)
     if (onClick != null) {
-        cardModifier = cardModifier.clickable(role = Role.Button, onClick = onClick)
+        cardModifier = cardModifier
+            .rmFocusRing(shape)
+            .clickable(role = Role.Button, onClick = onClick)
     }
     Box(modifier = cardModifier.padding(contentPadding)) {
         content()
@@ -228,7 +249,9 @@ fun PrimaryPillButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(48.dp),
+        modifier = modifier
+            .height(if (LocalRmWindowInfo.current.isTv) 54.dp else 48.dp)
+            .rmFocusRing(CircleShape),
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = RmOrange,
@@ -263,7 +286,9 @@ fun SecondaryPillButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(48.dp),
+        modifier = modifier
+            .height(if (LocalRmWindowInfo.current.isTv) 54.dp else 48.dp)
+            .rmFocusRing(CircleShape),
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = RmFillMedium,
@@ -298,11 +323,15 @@ fun CirclePlayButton(
     iconSize: Dp = 30.dp,
     enabled: Boolean = true,
 ) {
-    val touchSize = maxOf(visualSize, 48.dp)
+    val isTv = LocalRmWindowInfo.current.isTv
+    val effectiveVisualSize = if (isTv) maxOf(visualSize, 62.dp) else visualSize
+    val effectiveIconSize = if (isTv) maxOf(iconSize, 34.dp) else iconSize
+    val touchSize = maxOf(effectiveVisualSize, 48.dp)
     Box(
         modifier = modifier
             .size(touchSize)
             .clip(CircleShape)
+            .rmFocusRing(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = label
@@ -312,7 +341,7 @@ fun CirclePlayButton(
     ) {
         Box(
             modifier = Modifier
-                .size(visualSize)
+                .size(effectiveVisualSize)
                 .clip(CircleShape)
                 .background(RmOrange),
             contentAlignment = Alignment.Center,
@@ -321,14 +350,14 @@ fun CirclePlayButton(
                 CircularProgressIndicator(
                     color = RmOnOrange,
                     strokeWidth = 2.dp,
-                    modifier = Modifier.size(iconSize * 0.75f),
+                    modifier = Modifier.size(effectiveIconSize * 0.75f),
                 )
             } else {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = null,
                     tint = RmOnOrange,
-                    modifier = Modifier.size(iconSize),
+                    modifier = Modifier.size(effectiveIconSize),
                 )
             }
         }
@@ -418,15 +447,17 @@ fun ScreenHeader(
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
 ) {
+    val window = LocalRmWindowInfo.current
+    val hPad = if (window.isWide) 24.dp else 16.dp
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .then(if (window.mode == RmDeviceMode.PHONE) Modifier.statusBarsPadding() else Modifier)
+            .padding(horizontal = hPad, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack) {
+            RmIconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад", tint = RmText)
             }
             Spacer(Modifier.width(4.dp))
@@ -486,6 +517,7 @@ fun SectionTitle(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
+                    .rmFocusRing(CircleShape)
                     .clickable(role = Role.Button, onClick = onAction)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
@@ -622,7 +654,7 @@ fun ErrorBanner(
             modifier = Modifier.weight(1f),
         )
         if (onRetry != null) {
-            IconButton(onClick = onRetry) {
+            RmIconButton(onClick = onRetry) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "Повторить", tint = RmTextLive, modifier = Modifier.size(20.dp))
             }
         }
@@ -656,10 +688,12 @@ fun ChipButton(
     modifier: Modifier = Modifier,
 ) {
     val shape = CircleShape
+    val isTv = LocalRmWindowInfo.current.isTv
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(shape)
+            .rmFocusRing(shape, color = if (selected) RmText else RmOrange)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -668,14 +702,14 @@ fun ChipButton(
                 .clip(shape)
                 .background(if (selected) RmOrange else RmFillSubtle)
                 .border(1.dp, if (selected) RmOrange else RmFillStrong, shape)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = if (isTv) 16.dp else 14.dp, vertical = if (isTv) 10.dp else 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = text,
                 color = if (selected) RmOnOrange else RmTextSub,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
+                fontSize = if (isTv) 14.sp else 13.sp,
                 maxLines = 1,
             )
         }
@@ -692,25 +726,28 @@ fun MediaRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val window = LocalRmWindowInfo.current
+    val coverSize = if (window.isTv) 60.dp else 52.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
+            .rmFocusRing(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = if (window.isTv) 12.dp else 8.dp, vertical = if (window.isTv) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) {
-            Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.Center) { leading() }
+            Box(modifier = Modifier.width(if (window.isTv) 44.dp else 34.dp), contentAlignment = Alignment.Center) { leading() }
         }
-        CoverArt(url = coverUrl, modifier = Modifier.size(52.dp))
+        CoverArt(url = coverUrl, modifier = Modifier.size(coverSize))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title.ifBlank { "Без названия" },
                 color = RmText,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontSize = if (window.isTv) 16.sp else 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -718,7 +755,7 @@ fun MediaRow(
             Text(
                 text = subtitle,
                 color = RmTextSub,
-                fontSize = 12.sp,
+                fontSize = if (window.isTv) 13.sp else 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -735,6 +772,7 @@ fun MiniPlayerBar(
     state: PlayerUiState,
     controller: PlaybackController,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (state.mediaId == null) return
     val isLive = state.kind == PlaybackKind.LIVE
@@ -742,19 +780,23 @@ fun MiniPlayerBar(
         state.kind == PlaybackKind.LIVE && state.channelId != null -> null
         else -> state.artworkUrl
     }
+    val window = LocalRmWindowInfo.current
+    val coverSize = if (window.mode == RmDeviceMode.PHONE) 42.dp else 50.dp
+    val barShape = RoundedCornerShape(if (window.isTv) 18.dp else 0.dp)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(RmBgElev)
-            .border(1.dp, RmBorder)
+            .background(RmBgElev, barShape)
+            .border(1.dp, RmBorder, barShape)
+            .rmFocusRing(barShape)
             .clickable(onClickLabel = "Открыть плеер", role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = if (window.mode == RmDeviceMode.PHONE) 12.dp else 18.dp, vertical = if (window.mode == RmDeviceMode.PHONE) 6.dp else 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (isLive && state.channelId != null) {
-                ChannelCover(logoUrl = null, channelId = state.channelId, size = 42.dp)
+                ChannelCover(logoUrl = null, channelId = state.channelId, size = coverSize)
             } else {
-                CoverArt(url = cover, modifier = Modifier.size(42.dp))
+                CoverArt(url = cover, modifier = Modifier.size(coverSize))
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -772,7 +814,7 @@ fun MiniPlayerBar(
                         text = state.title.ifBlank { if (isLive) "Прямой эфир" else "Сейчас играет" },
                         color = RmText,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
+                        fontSize = if (window.isTv) 15.sp else 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -780,7 +822,7 @@ fun MiniPlayerBar(
                 Text(
                     text = state.artist.ifBlank { if (isLive) "Radio Medved" else "" },
                     color = RmTextSub,
-                    fontSize = 12.sp,
+                    fontSize = if (window.isTv) 13.sp else 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -794,7 +836,7 @@ fun MiniPlayerBar(
                     )
                 }
             } else {
-                IconButton(onClick = { controller.togglePlayPause() }) {
+                RmIconButton(onClick = { controller.togglePlayPause() }) {
                     Icon(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.isPlaying) "Пауза" else "Воспроизвести",
@@ -803,7 +845,7 @@ fun MiniPlayerBar(
                     )
                 }
             }
-            IconButton(onClick = { controller.stop() }) {
+            RmIconButton(onClick = { controller.stop() }) {
                 Icon(Icons.Rounded.Stop, contentDescription = "Остановить", tint = RmTextSub, modifier = Modifier.size(20.dp))
             }
         }

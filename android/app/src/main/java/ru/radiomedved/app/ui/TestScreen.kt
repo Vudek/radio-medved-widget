@@ -337,6 +337,7 @@ fun TestScreen(
                                 modifier = Modifier
                                     .size(112.dp)
                                     .clip(RoundedCornerShape(18.dp))
+                                    .rmFocusRing(RoundedCornerShape(18.dp))
                                     .clickable(enabled = hasClip, role = Role.Button) {
                                         if (isPreviewPlaying) {
                                             container.playback.togglePlayPause()
@@ -452,6 +453,7 @@ fun TestScreen(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
+                                        .rmFocusRing(CircleShape)
                                         .selectable(
                                             selected = score == value,
                                             role = Role.RadioButton,
@@ -498,6 +500,7 @@ fun TestScreen(
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(if (selected) RmOrange.copy(alpha = 0.12f) else RmFillSubtle)
                                         .border(1.dp, if (selected) RmOrange else RmBorder, RoundedCornerShape(14.dp))
+                                        .rmFocusRing(RoundedCornerShape(14.dp), color = if (selected) RmText else RmOrange)
                                         .selectable(
                                             selected = selected,
                                             role = Role.RadioButton,

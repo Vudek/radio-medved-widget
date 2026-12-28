@@ -1,0 +1,9 @@
+build/
+DerivedData/
+RadioMedvedMac.xcodeproj/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+dist/
+__pycache__/
+*.pyc

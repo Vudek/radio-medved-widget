@@ -1,12 +1,13 @@
 # Radio Medved для Android
 
 Нативное Android-приложение (Kotlin, Jetpack Compose, Media3/ExoPlayer) в
-брендинге Radio Medved. Интерфейс следует Material 3 и принципам доступности
-(адаптация Apple HIG-оптики из набора `apple-design`): системная
-светлая/тёмная тема, контрастная палитра, крупные зоны нажатия, TalkBack-
-семантика, Figtree в заголовках и акцентах. Дизайн-система, токены и контраст —
-в [`DESIGN.md`](DESIGN.md), скриншоты всех экранов — в
-[`../docs/GALLERY.md`](../docs/GALLERY.md).
+брендинге Radio Medved для **телефонов, планшетов, складных устройств и
+Android TV / Google TV** в одном универсальном APK. Интерфейс следует
+Material 3 и принципам доступности (адаптация Apple HIG-оптики из набора
+`apple-design`): системная светлая/тёмная тема, контрастная палитра, крупные
+зоны нажатия, TalkBack-семантика, Figtree в заголовках и акцентах.
+Дизайн-система, токены и контраст — в [`DESIGN.md`](DESIGN.md), скриншоты всех
+экранов — в [`../docs/GALLERY.md`](../docs/GALLERY.md).
 
 ## Возможности
 
@@ -52,6 +53,46 @@
   контраст ≥ 4.5:1, цели ≥ 48 dp, TalkBack-семантика (чипы, ползунки
   эквалайзера, прогресс, live-region), состояния загрузки/ошибки с повтором/
   пустоты, единый формальный русский текст и склонения.
+- **Планшеты и складные устройства**: `ui/Adaptive.kt` определяет режим
+  `PHONE / TABLET / TV`; на планшетах появляется левая `NavigationRail`,
+  контент центрируется с максимальной шириной 1040 dp, плитки «Разделы»
+  раскладываются в 3–4 колонки, обложка и карточки крупнее, а плеер
+  перестраивается в две колонки. Поддерживаются портрет, ландшафт и
+  multi-window (`resizeableActivity=true`).
+- **Android TV / Google TV**: в манифесте добавлены `LEANBACK_LAUNCHER`,
+  необязательные `android.software.leanback` и `android.hardware.touchscreen`,
+  баннер `drawable-xhdpi/tv_banner.png` и `resizeableActivity`. На TV
+  используется собственное боковое меню с крупными пунктами, overscan-поля,
+  увеличенный масштаб шрифта (от 1.15×) и заметная D-pad-рамка фокуса
+  (`Modifier.rmFocusRing`). Ползунки эквалайзера и громкости управляются
+  пультом (`↑/↓/←/→`, шаг 0.5 дБ / 5%), фокус стартует с главного пункта меню,
+  все основные действия доступны без касаний; медиасессия работает с Google
+  Assistant / Google TV.
+- **Системные фишки Android**: медиа-уведомление Media3 (`MediaStyle`) с
+  обложкой, метаданными, live-конфигурацией потока и управлением из шторки,
+  экрана блокировки и системного «медиа-островка»; плитка быстрых настроек
+  **«Радио»** (`RadioTileService`) с живым статусом, подзаголовком текущего
+  трека и переключением эфира прямо из трея Android; foreground service
+  `mediaPlayback`; запрос `POST_NOTIFICATIONS` только на телефонах/планшетах
+  (на TV системный запрос не показывается), фокус аудио и
+  автопереподключение живого потока.
+- **Локальная сеть (LAN Sync v1)**: автоматическая двусторонняя синхронизация
+  с приложениями Radio Medved в одной сети по протоколу
+  [`../docs/LAN_SYNC.md`](../docs/LAN_SYNC.md) — станция/качество,
+  play/pause/stop, громкость, mute и 10-полосный эквалайзер (полосы,
+  предусилитель, пресет, включение). Транспорт: UDP 47820
+  multicast `239.255.77.77` + broadcast `255.255.255.255` через
+  `MulticastSocket` с `WifiManager.MulticastLock` (разрешение
+  `CHANGE_WIFI_MULTICAST_STATE`), плюс `NsdManager` (`_radiomedved._udp`, TXT
+  `v/id/name/platform`) для Bonjour-совместимости с Apple и unicast-ответов.
+  Lamport `rev` + tie-break по `deviceId`, heartbeat 2 с, троттлинг ползунков
+  ~40 мс, таймаут peer 6 с и `bye`; `playback: null` при подкасте/превью не
+  меняет чужой эфир, но громкость/mute/эквалайзер синхронизируются всегда.
+  Применение удалённого состояния идёт «тихим» путём без эхо-петель.
+  В «О проекте» — карточка **«Локальная сеть · без шифрования»** со статусом,
+  именем устройства и списком найденных устройств. Синхронизация запускается
+  автоматически и работает, пока жив процесс приложения (включая фоновое
+  воспроизведение).
 
 <p align="center">
   <img src="../docs/images/android-home.png" width="230" alt="Android: главная, тёмная тема">
@@ -79,9 +120,16 @@ app/src/main/java/ru/radiomedved/app/
   audio/
     Equalizer.kt           AudioProcessor + biquad DSP + пресеты
   playback/
-    PlaybackService.kt     MediaSessionService, ExoPlayer, метаданные, reconnect
-    PlaybackController.kt  MediaController для UI/Compose
+    PlaybackService.kt     MediaSessionService, ExoPlayer, метаданные, reconnect,
+                           медиа-уведомление
+    PlaybackController.kt  MediaController для UI/Compose, live-конфигурация
+    RadioTileService.kt    плитка быстрых настроек Android «Радио»
+  sync/
+    LanModels.kt           модели пакетов LAN Sync v1
+    LanProtocol.kt         JSON-кодек, нормализация, Lamport, peers
+    LanSyncManager.kt      MulticastSocket/MulticastLock/NSD, heartbeat/throttle
   ui/
+    Adaptive.kt            режимы PHONE/TABLET/TV, D-pad-фокус, breakpoints
     theme/Theme.kt         адаптивная палитра, контраст, Figtree, Material3
     theme/SeasonalLogo.kt  окно новогоднего логотипа 25.12–08.01 (МСК)
     Components.kt          карточки, кнопки, загрузка с пасхалкой, мини-плеер
@@ -97,6 +145,9 @@ app/src/main/java/ru/radiomedved/app/
     App.kt                 навигация, нижняя панель, мини-плеер
   src/test/java/.../
     EqualizerAudioProcessorTest.kt  тесты DSP эквалайзера
+    sync/LanProtocolTest.kt         кодек, нормализация, Lamport
+    sync/LanSyncCoreTest.kt         конфликты, playback:null, peers/bye/таймаут
+    sync/LanSyncLoopbackTest.kt     loopback UDP smoke-тест
     ui/UiFormattingTest.kt          склонения, форматирование, сезон, пасхалка
 ```
 
@@ -109,12 +160,20 @@ platform 35 и build-tools 35.0.0.
 cd android
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ./gradlew assembleRelease
+cd ..
+./scripts/verify-android-apk.sh android/app/build/outputs/apk/release/app-release.apk
 ```
 
 APK:
 
-- debug: `app/build/outputs/apk/debug/app-debug.apk`
-- release: `app/build/outputs/apk/release/app-release.apk`
+- debug: `android/app/build/outputs/apk/debug/app-debug.apk`
+- release: `android/app/build/outputs/apk/release/app-release.apk`
+
+Один и тот же release APK устанавливается на телефоны, планшеты и Android TV /
+Google TV. Скрипт `scripts/verify-android-apk.sh` проверяет через `aapt2`, что в
+APK есть Leanback-launcher, баннер, необязательные touchscreen/leanback-фичи,
+`resizeableActivity`, разрешение `CHANGE_WIFI_MULTICAST_STATE` для LAN Sync,
+плитка быстрых настроек и MediaSessionService.
 
 Release подписывается ключом, если заданы переменные окружения
 `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
@@ -124,11 +183,14 @@ Release подписывается ключом, если заданы пере�
 ### GitHub Actions
 
 - `.github/workflows/android.yml` (**Android APK**) — запускается вручную
-  (`workflow_dispatch`), а также на push/PR с изменениями в `android/`;
-  запускает `testDebugUnitTest assembleRelease` и кладёт
+  (`workflow_dispatch`), а также на push/PR с изменениями в `android/`,
+  `docs/LAN_SYNC.md` или `scripts/verify-android-apk.sh`; запускает
+  `testDebugUnitTest lintDebug assembleRelease`, проверяет APK скриптом
+  `scripts/verify-android-apk.sh` и кладёт универсальный
   `radio-medved-android.apk` в artifacts.
 - `.github/workflows/release.yml` — при пуше тега `v*` дополнительно собирает
-  Android APK и прикладывает его к релизу вместе с Windows/Linux сборками и
+  Android APK (с теми же тестами, lint и проверкой TV/планшетного манифеста)
+  и прикладывает его к релизу вместе с Windows/Linux/iOS сборками и
   `SHA256SUMS`.
 
 ## Скриншоты
@@ -145,8 +207,15 @@ Release подписывается ключом, если заданы пере�
   системный звук других приложений не затрагивается.
 - Приватные функции (избранное, комментарии, тест, профиль) требуют входа в
   аккаунт сайта и наличия сети.
-- Визуальная приёмка выполнена на эмуляторе Android 15; TalkBack и системные
-  жесты стоит дополнительно проверить на физическом устройстве.
+- Визуальная приёмка телефона выполнена на эмуляторе Android 15; TalkBack,
+  планшетные раскладки и Android TV (пульт D-pad, Leanback-лаунчер, плитка
+  быстрых настроек) стоит дополнительно проверить на реальных устройствах.
+  Манифест, сборка, lint и JVM-тесты для всех режимов проверяются в CI.
+- LAN Sync v1 не проверялся между двумя реальными устройствами в этом
+  Linux-окружении (есть loopback- и JVM-тесты протокола/менеджера): нужен
+  ручной smoke-тест Android + desktop/Android/Apple в одной Wi-Fi сети,
+  проверка запроса локальной сети и `MulticastLock` на реальном устройстве.
+  Протокол без шифрования и рассчитан на доверенную домашнюю сеть.
 
 ## Лицензии
 

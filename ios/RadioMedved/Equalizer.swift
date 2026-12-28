@@ -47,6 +47,9 @@ final class EqualizerStore: ObservableObject {
         didSet { save() }
     }
 
+    /// Вызывается только при локальных изменениях (не при применении LAN Sync).
+    var onLocalSettingsChanged: (() -> Void)?
+
     private let defaults = UserDefaults.standard
     private static let gainsKey = "rm_eq_gains"
     private static let enabledKey = "rm_eq_enabled"
@@ -75,8 +78,16 @@ final class EqualizerStore: ObservableObject {
         defaults.set(settings.preset, forKey: Self.presetKey)
     }
 
+    private func commit(_ next: EqualizerSettings) {
+        guard next != settings else { return }
+        settings = next
+        onLocalSettingsChanged?()
+    }
+
     func setEnabled(_ enabled: Bool) {
-        settings.enabled = enabled
+        var next = settings
+        next.enabled = enabled
+        commit(next)
     }
 
     func setBand(_ index: Int, value: Float) {
@@ -84,13 +95,16 @@ final class EqualizerStore: ObservableObject {
         var next = settings
         next.gains[index] = min(max(value, eqMinDb), eqMaxDb)
         next.preset = "Custom"
-        settings = next
+        commit(next)
     }
 
     func setPreamp(_ value: Float) {
+        let clamped = min(max(value, eqPreampMinDb), eqPreampMaxDb)
+        guard abs(clamped - settings.preampDb) > 0.0001 else { return }
         var next = settings
-        next.preampDb = min(max(value, eqPreampMinDb), eqPreampMaxDb)
-        settings = next
+        next.preampDb = clamped
+        next.preset = "Custom"
+        commit(next)
     }
 
     func applyPreset(_ preset: EqualizerPreset) {
@@ -99,11 +113,18 @@ final class EqualizerStore: ObservableObject {
         next.gains = preset.gains
         next.preampDb = preset.preampDb
         next.preset = preset.name
-        settings = next
+        commit(next)
     }
 
     func reset() {
-        settings = EqualizerSettings()
+        commit(EqualizerSettings())
+    }
+
+    /// Применяет состояние эквалайзера из LAN Sync без локального callback и без эха.
+    func applyRemote(_ remote: EqualizerSettings) {
+        let normalized = LanEqualizerPayload(settings: remote).settings
+        guard normalized != settings else { return }
+        settings = normalized
     }
 }
 

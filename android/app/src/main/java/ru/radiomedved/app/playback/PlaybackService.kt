@@ -34,6 +34,8 @@ import ru.radiomedved.app.audio.EqualizerAudioProcessor
 import ru.radiomedved.app.data.RadioApi
 import ru.radiomedved.app.data.qualityStreamUrl
 
+private const val MEDIA_NOTIFICATION_ID = 4107
+
 class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var metadataPlayer: MetadataPlayer
@@ -98,6 +100,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationId(MEDIA_NOTIFICATION_ID)
             .setChannelName(R.string.notification_channel_name)
             .build()
         notificationProvider.setSmallIcon(R.drawable.ic_stat_radio)
@@ -176,9 +179,12 @@ class PlaybackService : MediaSessionService() {
                 runCatching {
                     val now = api.nowPlaying(channelId)
                     val artwork = now.coverUrl?.let { api.fetchBytes(it) }
+                    val stationName = if (channelId == "zoomer") "Zoomer Radio" else "Radio Medved"
                     val builder = MediaMetadata.Builder()
                         .setTitle(now.title)
                         .setArtist(now.artist)
+                        .setAlbumTitle(stationName)
+                        .setSubtitle("Прямой эфир · $stationName")
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                         .setIsPlayable(true)
                     if (now.coverUrl != null) builder.setArtworkUri(android.net.Uri.parse(now.coverUrl))

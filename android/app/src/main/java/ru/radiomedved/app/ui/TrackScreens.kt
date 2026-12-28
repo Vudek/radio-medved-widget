@@ -129,7 +129,7 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
                     leadingIcon = Icons.Rounded.Search,
                     trailingIcon = if (query.isNotBlank()) {
                         {
-                            IconButton(onClick = { query = "" }) {
+                            RmIconButton(onClick = { query = "" }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = RmTextSub, modifier = Modifier.size(18.dp))
                             }
                         }
@@ -175,7 +175,7 @@ fun SearchScreen(container: AppContainer, navController: NavController) {
                 onClick = { navController.navigate("track/${track.id}") },
                 modifier = Modifier.padding(horizontal = 12.dp),
                 trailing = {
-                    IconButton(onClick = { container.playback.playTrack(track) }) {
+                    RmIconButton(onClick = { container.playback.playTrack(track) }) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать ${track.title}", tint = RmOrange, modifier = Modifier.size(25.dp))
                     }
                 },
@@ -272,7 +272,7 @@ fun TrackDetailScreen(
                     onBack = { navController.popBackStack() },
                     actions = {
                         if (track != null) {
-                            IconButton(onClick = { shareTrack(context, track) }) {
+                            RmIconButton(onClick = { shareTrack(context, track) }) {
                                 Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = RmText)
                             }
                         }
@@ -493,6 +493,7 @@ private fun ExternalLinkChip(link: ExternalLink) {
             .clip(CircleShape)
             .background(RmBgElev)
             .border(1.dp, RmBorder, CircleShape)
+            .rmFocusRing(CircleShape)
             .clickable(role = Role.Button) { openUrl(context, link.url) }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -544,7 +545,7 @@ private fun CommentCard(
                 Text(formatDateTime(comment.createdAt), color = RmTextMuted, fontSize = 11.sp)
             }
             if (canDelete) {
-                IconButton(onClick = onDelete) {
+                RmIconButton(onClick = onDelete) {
                     Icon(Icons.Rounded.Delete, contentDescription = "Удалить комментарий", tint = RmTextLive, modifier = Modifier.size(18.dp))
                 }
             }
@@ -558,6 +559,7 @@ private fun CommentCard(
                     .heightIn(min = 48.dp)
                     .clip(CircleShape)
                     .background(if (comment.isLiked) RmTextLive.copy(alpha = 0.14f) else RmFillSubtle)
+                    .rmFocusRing(CircleShape)
                     .clickable(role = Role.Button, onClick = onLike)
                     .semantics {
                         contentDescription = if (comment.isLiked) {
@@ -684,10 +686,10 @@ fun FavoritesScreen(
                     modifier = Modifier.padding(horizontal = 12.dp),
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { container.playback.playTrack(track) }) {
+                            RmIconButton(onClick = { container.playback.playTrack(track) }) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать ${track.title}", tint = RmOrange, modifier = Modifier.size(25.dp))
                             }
-                            IconButton(onClick = {
+                            RmIconButton(onClick = {
                                 scope.launch {
                                     runCatching { container.auth.toggleFavorite(track.id) }
                                         .onSuccess { items = items.filterNot { it.id == track.id } }

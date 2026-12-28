@@ -726,6 +726,9 @@ impl ApplicationHandler for App {
             self.request_redraw();
         }
         self.drain_events();
+        if self.controller.lan_tick() {
+            self.request_redraw();
+        }
         self.update_tray();
         if let Some(media_keys) = self.media_keys.as_mut() {
             media_keys.update(&self.controller.state);

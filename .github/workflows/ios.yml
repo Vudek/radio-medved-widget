@@ -1,4 +1,4 @@
-name: iOS IPA
+name: iOS / iPadOS IPA
 
 on:
   workflow_dispatch:
@@ -7,10 +7,12 @@ on:
       - main
     paths:
       - "ios/**"
+      - "docs/LAN_SYNC.md"
       - ".github/workflows/ios.yml"
   pull_request:
     paths:
       - "ios/**"
+      - "docs/LAN_SYNC.md"
       - ".github/workflows/ios.yml"
 
 permissions:
@@ -43,6 +45,16 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             build
+
+      - name: Verify iPhone + iPad target
+        working-directory: ios
+        run: |
+          APP=build/DerivedData/Build/Products/Release-iphoneos/RadioMedved.app
+          FAMILIES=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$APP/Info.plist")
+          echo "$FAMILIES" | grep -q "2" || { echo "Missing iPad device family"; exit 1; }
+          ORIENT=$(/usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations~ipad" "$APP/Info.plist")
+          echo "$ORIENT" | grep -q "UIInterfaceOrientationPortraitUpsideDown" || { echo "Missing iPad orientations"; exit 1; }
+          echo "ok: universal iPhone + iPad build"
 
       - name: Package IPA
         working-directory: ios

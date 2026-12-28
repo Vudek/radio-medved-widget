@@ -1,16 +1,21 @@
 //! Application controller: station/quality selection, playback state, volume,
 //! mute handling, metadata events and configuration persistence.
 
+use std::time::Instant;
+
 use crossbeam_channel::Sender;
 
 use crate::audio::AudioEngine;
 use crate::equalizer::{EqualizerSettings, EQ_PRESETS};
+use crate::lan_sync::{
+    EqualizerPacket, LanSync, LocalState, NowPlayingPacket, PlaybackPacket, StatePacket,
+};
 use crate::metadata::{
     new_shared_station, set_shared_station, spawn_metadata_worker, SharedStation,
 };
 use crate::model::{
-    AppState, Config, EqDrag, MediaKey, Playback, Shortcut, TrayState, UiEvent, UiHit,
-    OFFICIAL_SITE, STATIONS, VOLUME_MAX,
+    station_index, AppState, Config, EqDrag, MediaKey, Playback, Shortcut, TrayState, UiEvent,
+    UiHit, OFFICIAL_SITE, STATIONS, VOLUME_MAX,
 };
 use crate::platform;
 use crate::ui;
@@ -20,6 +25,127 @@ pub struct Controller {
     audio: AudioEngine,
     shared_station: SharedStation,
     tx: Sender<UiEvent>,
+    lan: LanSync,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PlaybackAction {
+    Ignore,
+    Stop,
+    Pause {
+        station_index: usize,
+        station_changed: bool,
+        was_playing: bool,
+    },
+    Play {
+        station_index: usize,
+        clear_media: bool,
+    },
+}
+
+fn playback_quality_id(playback: &PlaybackPacket) -> Option<&'static str> {
+    match playback.station.as_deref()? {
+        "zoomer" => Some("320"),
+        "medved" => {
+            if playback.quality == "128" {
+                Some("128")
+            } else {
+                Some("320")
+            }
+        }
+        _ => None,
+    }
+}
+
+fn plan_remote_playback(state: &AppState, remote: Option<&PlaybackPacket>) -> PlaybackAction {
+    // В desktop-виджете нет подкастов/превью, поэтому playback:null всегда
+    // означает «не менять текущее воспроизведение».
+    let Some(remote) = remote else {
+        return PlaybackAction::Ignore;
+    };
+    let remote = remote.clone().normalized();
+    let Some(station_id) = remote.station.as_deref() else {
+        return if state.selected.is_some() || state.paused || state.track.is_some() {
+            PlaybackAction::Stop
+        } else {
+            PlaybackAction::Ignore
+        };
+    };
+    let Some(index) = station_index(station_id) else {
+        return PlaybackAction::Ignore;
+    };
+    let target_quality = if STATIONS[index].id == "zoomer" {
+        "320"
+    } else {
+        remote.quality.as_str()
+    };
+    if remote.playing {
+        let already_playing = state.selected == Some(index)
+            && !state.paused
+            && state.quality_for_station(index).id == target_quality;
+        if already_playing {
+            PlaybackAction::Ignore
+        } else {
+            PlaybackAction::Play {
+                station_index: index,
+                clear_media: state.selected != Some(index),
+            }
+        }
+    } else {
+        let already_paused = state.selected == Some(index)
+            && state.paused
+            && state.quality_for_station(index).id == target_quality;
+        if already_paused {
+            PlaybackAction::Ignore
+        } else {
+            PlaybackAction::Pause {
+                station_index: index,
+                station_changed: state.selected != Some(index),
+                was_playing: state.selected.is_some() && !state.paused,
+            }
+        }
+    }
+}
+
+fn equalizer_equivalent(a: &EqualizerSettings, b: &EqualizerSettings) -> bool {
+    let a = a.normalized();
+    let b = b.normalized();
+    a.enabled == b.enabled
+        && a.preset == b.preset
+        && (a.preamp_db - b.preamp_db).abs() <= 0.001
+        && a.gains.len() == b.gains.len()
+        && a.gains
+            .iter()
+            .zip(b.gains.iter())
+            .all(|(left, right)| (left - right).abs() <= 0.001)
+}
+
+fn lan_snapshot_for(state: &AppState) -> LocalState {
+    let playback = match state
+        .selected
+        .and_then(|index| STATIONS.get(index).map(|station| (index, station)))
+    {
+        Some((index, station)) => Some(
+            PlaybackPacket {
+                station: Some(station.id.to_string()),
+                quality: state.quality_for_station(index).id.to_string(),
+                playing: !state.paused,
+            }
+            .normalized(),
+        ),
+        None => Some(PlaybackPacket::stopped()),
+    };
+    LocalState {
+        volume: state.volume.min(VOLUME_MAX) as f32 / VOLUME_MAX as f32,
+        muted: state.muted,
+        playback,
+        equalizer: EqualizerPacket::from_settings(&state.equalizer),
+        now_playing: state.track.as_ref().map(|track| NowPlayingPacket {
+            title: track.title.clone(),
+            artist: track.display_artist(state.active_station_index()),
+        }),
+    }
+    .normalized()
 }
 
 impl Controller {
@@ -34,12 +160,17 @@ impl Controller {
         state.equalizer = config.equalizer.clone();
         state.error = audio.init_error();
         audio.set_equalizer(&state.equalizer);
-        Self {
+        let mut controller = Self {
             state,
             audio,
             shared_station,
             tx,
-        }
+            lan: LanSync::new(),
+        };
+        let now = Instant::now();
+        let snapshot = lan_snapshot_for(&controller.state);
+        controller.lan.flush(now, &snapshot);
+        controller
     }
 
     fn save_config(&self) {
@@ -50,6 +181,135 @@ impl Controller {
             equalizer: self.state.equalizer.clone(),
         }
         .save();
+    }
+
+    fn note_local_change(&mut self) {
+        self.lan.note_local_change();
+    }
+
+    /// Опрашивает LAN Sync: принимает удалённые состояния, обновляет peer'ы,
+    /// отправляет heartbeat/грязное состояние. Возвращает true, если UI
+    /// требуется перерисовка.
+    pub fn lan_tick(&mut self) -> bool {
+        let now = Instant::now();
+        let snapshot = lan_snapshot_for(&self.state);
+        let accepted = self.lan.poll(now, &snapshot);
+        let mut changed = false;
+        for remote in accepted {
+            if self.apply_remote_state(&remote) {
+                changed = true;
+            }
+        }
+        let snapshot = lan_snapshot_for(&self.state);
+        self.lan.flush(now, &snapshot);
+        changed
+    }
+
+    fn apply_remote_start(&mut self, index: usize, clear_media: bool) {
+        let Some(station) = STATIONS.get(index) else {
+            return;
+        };
+        self.state.selected = Some(index);
+        self.state.last_station = index;
+        self.state.paused = false;
+        self.state.error = self.audio.init_error();
+        if clear_media {
+            self.state.clear_media();
+        }
+        let quality = self.state.quality_for_station(index);
+        self.audio.play(station, quality, self.tx.clone());
+        set_shared_station(&self.shared_station, Some(station.id.to_string()));
+    }
+
+    fn apply_remote_stop(&mut self) -> bool {
+        let had_playback = self.state.selected.is_some() || self.state.paused;
+        let had_media = self.state.track.is_some() || self.state.cover_png.is_some();
+        if !had_playback && !had_media {
+            return false;
+        }
+        self.audio.stop();
+        set_shared_station(&self.shared_station, None);
+        self.state.selected = None;
+        self.state.paused = false;
+        self.state.clear_media();
+        self.state.error = None;
+        true
+    }
+
+    fn apply_remote_state(&mut self, remote: &StatePacket) -> bool {
+        let Some(remote) = remote.clone().normalized() else {
+            return false;
+        };
+        let mut changed = false;
+        let mut config_changed = false;
+
+        let new_volume = ((remote.volume.clamp(0.0, 1.0) * VOLUME_MAX as f32).round() as i64)
+            .clamp(0, VOLUME_MAX as i64) as u32;
+        if self.state.volume != new_volume || self.state.muted != remote.muted {
+            self.state.volume = new_volume;
+            self.state.muted = remote.muted;
+            self.audio.set_volume(self.state.effective_volume());
+            changed = true;
+            config_changed = true;
+        }
+
+        let new_eq = remote.equalizer.to_settings();
+        if !equalizer_equivalent(&self.state.equalizer, &new_eq) {
+            self.state.equalizer = new_eq;
+            self.audio.set_equalizer(&self.state.equalizer);
+            changed = true;
+            config_changed = true;
+        }
+
+        if let Some(playback) = &remote.playback {
+            let action = plan_remote_playback(&self.state, Some(playback));
+            if let Some(target_quality) = playback_quality_id(playback) {
+                if self.state.quality_id != target_quality {
+                    self.state.quality_id = target_quality.to_string();
+                    config_changed = true;
+                }
+            }
+            match action {
+                PlaybackAction::Ignore => {}
+                PlaybackAction::Stop => {
+                    if self.apply_remote_stop() {
+                        changed = true;
+                    }
+                }
+                PlaybackAction::Pause {
+                    station_index,
+                    station_changed,
+                    was_playing,
+                } => {
+                    if was_playing {
+                        self.audio.pause();
+                    }
+                    if was_playing || station_changed {
+                        set_shared_station(&self.shared_station, None);
+                    }
+                    if station_changed {
+                        self.state.clear_media();
+                    }
+                    self.state.selected = Some(station_index);
+                    self.state.last_station = station_index;
+                    self.state.paused = true;
+                    self.state.error = None;
+                    changed = true;
+                }
+                PlaybackAction::Play {
+                    station_index,
+                    clear_media,
+                } => {
+                    self.apply_remote_start(station_index, clear_media);
+                    changed = true;
+                }
+            }
+        }
+
+        if config_changed {
+            self.save_config();
+        }
+        changed
     }
 
     fn start_station(&mut self, index: usize, clear_media: bool) {
@@ -72,6 +332,7 @@ impl Controller {
 
     pub fn play_station(&mut self, index: usize) {
         self.start_station(index, true);
+        self.note_local_change();
     }
 
     pub fn select_station_from_header(&mut self, index: usize) {
@@ -81,6 +342,7 @@ impl Controller {
         if self.state.selected == Some(index) {
             if self.state.paused {
                 self.start_station(index, false);
+                self.note_local_change();
             }
         } else {
             self.play_station(index);
@@ -89,11 +351,15 @@ impl Controller {
 
     pub fn toggle_play_pause(&mut self) {
         match self.state.selected {
-            Some(index) if self.state.paused => self.start_station(index, false),
+            Some(index) if self.state.paused => {
+                self.start_station(index, false);
+                self.note_local_change();
+            }
             Some(_) => {
                 self.audio.pause();
                 self.state.paused = true;
                 self.state.quality_menu_open = false;
+                self.note_local_change();
             }
             None => self.play_station(self.state.last_station),
         }
@@ -143,6 +409,7 @@ impl Controller {
         self.state.clear_media();
         self.state.error = None;
         self.state.hover = None;
+        self.note_local_change();
     }
 
     pub fn set_quality_id(&mut self, quality_id: &str) {
@@ -159,6 +426,7 @@ impl Controller {
                 self.start_station(index, false);
             }
         }
+        self.note_local_change();
     }
 
     pub fn select_quality_index(&mut self, index: usize) {
@@ -256,6 +524,7 @@ impl Controller {
         if persist {
             self.save_config();
         }
+        self.note_local_change();
     }
 
     pub fn set_hover(&mut self, hover: Option<UiHit>) -> bool {
@@ -284,6 +553,7 @@ impl Controller {
         self.state.muted = !self.state.muted;
         self.audio.set_volume(self.state.effective_volume());
         self.save_config();
+        self.note_local_change();
     }
 
     pub fn begin_volume_drag(&mut self, x: f32) {
@@ -314,6 +584,7 @@ impl Controller {
         if persist {
             self.save_config();
         }
+        self.note_local_change();
     }
 
     /// Advances the hover slide-out animation; returns true when a redraw is needed.
@@ -360,6 +631,7 @@ impl Controller {
         self.state.muted = false;
         self.audio.set_volume(self.state.effective_volume());
         self.save_config();
+        self.note_local_change();
     }
 
     fn cycle_quality(&mut self) {
@@ -468,7 +740,134 @@ impl Controller {
     }
 
     pub fn shutdown(&mut self) {
+        self.lan.shutdown();
         self.audio.stop();
         set_shared_station(&self.shared_station, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_maps_desktop_fields_and_always_has_playback() {
+        let mut state = AppState::new(80, "320".to_string());
+        state.muted = true;
+        state.equalizer = EqualizerSettings::preset("Bass Boost");
+        let snapshot = lan_snapshot_for(&state);
+        assert_eq!(snapshot.volume, 0.8);
+        assert!(snapshot.muted);
+        assert_eq!(snapshot.equalizer.preset, "Bass Boost");
+        assert_eq!(snapshot.equalizer.gains.len(), 10);
+        let stopped = snapshot.playback.unwrap();
+        assert_eq!(stopped.station, None);
+        assert_eq!(stopped.quality, "320");
+        assert!(!stopped.playing);
+
+        state.selected = Some(1);
+        state.paused = true;
+        let paused = lan_snapshot_for(&state).playback.unwrap();
+        assert_eq!(paused.station.as_deref(), Some("zoomer"));
+        assert_eq!(paused.quality, "320");
+        assert!(!paused.playing);
+
+        state.selected = Some(0);
+        state.paused = false;
+        state.quality_id = "128".to_string();
+        let playing = lan_snapshot_for(&state).playback.unwrap();
+        assert_eq!(playing.station.as_deref(), Some("medved"));
+        assert_eq!(playing.quality, "128");
+        assert!(playing.playing);
+    }
+
+    #[test]
+    fn playback_null_is_ignored_and_playback_plans_are_idempotent() {
+        let mut state = AppState::new(80, "320".to_string());
+        state.selected = Some(0);
+        assert_eq!(plan_remote_playback(&state, None), PlaybackAction::Ignore);
+        state.paused = true;
+        assert_eq!(plan_remote_playback(&state, None), PlaybackAction::Ignore);
+        state.selected = None;
+        state.paused = false;
+        assert_eq!(plan_remote_playback(&state, None), PlaybackAction::Ignore);
+
+        state.selected = Some(0);
+        let same_playing = PlaybackPacket {
+            station: Some("medved".to_string()),
+            quality: "320".to_string(),
+            playing: true,
+        };
+        assert_eq!(
+            plan_remote_playback(&state, Some(&same_playing)),
+            PlaybackAction::Ignore
+        );
+        let other_quality = PlaybackPacket {
+            quality: "128".to_string(),
+            ..same_playing.clone()
+        };
+        assert_eq!(
+            plan_remote_playback(&state, Some(&other_quality)),
+            PlaybackAction::Play {
+                station_index: 0,
+                clear_media: false,
+            }
+        );
+        let paused = PlaybackPacket {
+            station: Some("medved".to_string()),
+            quality: "320".to_string(),
+            playing: false,
+        };
+        assert_eq!(
+            plan_remote_playback(&state, Some(&paused)),
+            PlaybackAction::Pause {
+                station_index: 0,
+                station_changed: false,
+                was_playing: true,
+            }
+        );
+        assert_eq!(
+            plan_remote_playback(&state, Some(&PlaybackPacket::stopped())),
+            PlaybackAction::Stop
+        );
+
+        state.selected = None;
+        state.paused = false;
+        assert_eq!(
+            plan_remote_playback(&state, Some(&paused)),
+            PlaybackAction::Pause {
+                station_index: 0,
+                station_changed: true,
+                was_playing: false,
+            }
+        );
+        let zoomer = PlaybackPacket {
+            station: Some("zoomer".to_string()),
+            quality: "128".to_string(),
+            playing: true,
+        }
+        .normalized();
+        assert_eq!(
+            plan_remote_playback(&state, Some(&zoomer)),
+            PlaybackAction::Play {
+                station_index: 1,
+                clear_media: true,
+            }
+        );
+        state.selected = Some(1);
+        state.paused = true;
+        state.quality_id = "320".to_string();
+        assert_eq!(
+            plan_remote_playback(&state, Some(&zoomer)),
+            PlaybackAction::Play {
+                station_index: 1,
+                clear_media: false,
+            }
+        );
+        state.paused = false;
+        assert_eq!(
+            plan_remote_playback(&state, Some(&zoomer)),
+            PlaybackAction::Ignore
+        );
     }
 }

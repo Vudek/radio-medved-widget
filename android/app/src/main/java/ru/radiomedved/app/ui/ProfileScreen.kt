@@ -176,7 +176,7 @@ fun ProfileScreen(
                 subtitle = "Аккаунт",
                 actions = {
                     if (user != null) {
-                        IconButton(onClick = {
+                        RmIconButton(onClick = {
                             container.auth.logout()
                             profile = null
                             fieldsLoadedFor = -1
@@ -278,7 +278,7 @@ fun ProfileScreen(
                                         onClick = { avatarPicker.launch("image/*") },
                                     )
                                     if (!displayUser.avatarUrl.isNullOrBlank()) {
-                                        IconButton(
+                                        RmIconButton(
                                             onClick = {
                                                 scope.launch {
                                                     runCatching { container.api.deleteAvatar() }
@@ -586,6 +586,7 @@ fun ProfileScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(RmBgElev)
                             .border(1.dp, RmBorder, RoundedCornerShape(16.dp))
+                            .rmFocusRing(RoundedCornerShape(16.dp))
                             .clickable(role = Role.Button) { navController.navigate("track/${comment.trackId}") }
                             .padding(12.dp),
                     ) {
@@ -644,7 +645,7 @@ private fun StatCard(
             .clip(RoundedCornerShape(16.dp))
             .background(RmFillSubtle)
             .border(1.dp, RmBorder, RoundedCornerShape(16.dp))
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.rmFocusRing(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 64.dp)
             .padding(10.dp),
     ) {

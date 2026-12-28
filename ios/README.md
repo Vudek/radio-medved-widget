@@ -1,21 +1,34 @@
 # Radio Medved для iOS
 
-Нативное iOS-приложение (SwiftUI, AVFoundation, MediaPlayer) — зеркало
-Android-версии, оформленное по Apple Human Interface Guidelines с сохранением
-бренда Radio Medved (оранжевый акцент, Figtree в заголовках, тёмная и светлая
-тема). Дизайн-токены, контрастность и результаты аудита собраны в
-[`DESIGN.md`](DESIGN.md). Скриншоты-макеты и общая галерея всех приложений —
-в [`../docs/GALLERY.md`](../docs/GALLERY.md) (iOS-изображения честно помечены
-как дизайн-макеты до сборки на macOS).
+Нативное универсальное приложение для iPhone и iPad (SwiftUI, AVFoundation,
+MediaPlayer) — зеркало Android-версии, оформленное по Apple Human Interface
+Guidelines с сохранением бренда Radio Medved (оранжевый акцент, Figtree в
+заголовках, тёмная и светлая тема). Дизайн-токены, контрастность, результаты
+аудита и iPad-адаптация собраны в [`DESIGN.md`](DESIGN.md).
+Скриншоты-макеты (включая iPad) и общая галерея всех приложений — в
+[`../docs/GALLERY.md`](../docs/GALLERY.md) (изображения iOS/iPad честно
+помечены как дизайн-макеты до сборки на macOS).
 
 ## Возможности
 
 - **Прямой эфир**: Radio Medved (AAC 320 / 128) и Zoomer Radio (AAC 320),
   метаданные и обложки каждые 7 секунд, выбор качества и уровня радио.
-- **Нативный интерфейс**: `TabView` с пятью вкладками, отдельный
-  `NavigationStack` в каждой, системные заголовки/тулбары, свайп назад, лист
-  входа с VK-переходом внутри, `.searchable`-поиск, `Form`/`List` в профиле и
-  списках.
+- **Нативный интерфейс**: на iPhone — `TabView` с пятью вкладками; на iPad в
+  regular width — постоянная левая панель с теми же пятью вкладками (подписи в
+  широком окне, иконочная рейка в портрете и узком Split View) и мини-плеер в
+  нижней части контента. В каждой вкладке свой `NavigationStack`, системные
+  заголовки/тулбары, свайп назад, лист входа с VK-переходом внутри,
+  `.searchable`-поиск, `Form`/`List` в профиле и списках.
+- **iPad (универсальная сборка)**: `TARGETED_DEVICE_FAMILY = 1,2`, все
+  ориентации iPad (включая вверх ногами), поддержка Split View, Slide Over и
+  Stage Manager (`UIRequiresFullScreen = false`). В широком окне главная
+  показывает двухколоночную шапку (эфир + разделы) и многоколоночные сетки;
+  история, чарт, новинки, подкасты, поиск и избранное переходят на
+  адаптивные `LazyVGrid`-карточки; плеер становится двухпанельным
+  (обложка/трек слева, управление/громкость/качество справа); эквалайзер —
+  две колонки (управление и широкие полосы); «О проекте» — широкие карточки
+  и сетка ссылок. В compact width iPad автоматически возвращается к
+  iPhone-раскладке без потери функций.
 - **Доступность**: Dynamic Type, светлая/тёмная тема и Increase Contrast,
   контраст текста ≥ 4.5:1, зоны нажатия ≥ 44×44 pt, подписи VoiceOver,
   adjustable-ползунки эквалайзера, тактильная обратная связь, отсутствие
@@ -47,6 +60,21 @@ Android-версии, оформленное по Apple Human Interface Guidelin
   локальный логотип не перетираются устаревшими ответами.
 - **Настройки сайта**: видимость истории, чарта, новинок и теста на главной
   учитывает `showHistory`/`showChart`/`showNew`/`showTest`.
+- **Локальная сеть (LAN Sync v1)**: автоматическая синхронизация между
+  приложениями Radio Medved в одной LAN по протоколу `docs/LAN_SYNC.md` —
+  станция (`medved`/`zoomer`), качество, play/pause/stop эфира, громкость,
+  mute и 10-полосный эквалайзер (полосы, предусилитель, пресет, включение).
+  Транспорт: Bonjour `_radiomedved._udp` (обязательный путь: `NetService` +
+  `NWBrowser` + unicast UDP через `NWConnection`/`NWListener`) и дополнительный
+  multicast/broadcast UDP 47820 (при недоступности multicast на iOS
+  ошибки игнорируются, Bonjour продолжает работать). Lamport `rev`,
+  tie-break по `deviceId`, heartbeat 2 с, троттлинг ~40 мс, таймаут peer 6 с,
+  `bye` при корректном завершении, `playback: null` для подкастов/превью;
+  удалённые изменения применяются без эха и без лишнего перезапуска потока.
+  В «О проекте» есть карточка «Локальная сеть · без шифрования» со списком
+  найденных устройств и текущим треком. `NSLocalNetworkUsageDescription` и
+  `NSBonjourServices` добавлены в `Info.plist`; `deviceId` хранится в
+  `UserDefaults`.
 - **Сезонное и пасхалка**: с 25 декабря по 8 января (МСК) показывается
   новогодний логотип Medved; в каждом 10-м `LoadingView` вместо спиннера
   крутится кот (при Reduce Motion — статичный). В «О проекте» —
@@ -67,8 +95,9 @@ ios/
     Models.swift              модели и JSON-парсеры
     AudioPlayer.swift         AVPlayer, Now Playing, remote commands, reconnect
     Equalizer.swift           biquad DSP + MTAudioProcessingTap + пресеты
-    Theme.swift               цвета, Figtree, общие компоненты
-    RootView.swift            навигация, вкладки, мини-плеер
+    LanSync.swift             LAN Sync v1: протокол, Lamport, Bonjour/UDP, UI-пиры
+    Theme.swift               цвета, Figtree, общие компоненты и adaptive-хелперы
+    RootView.swift            навигация, вкладки/панель iPad, мини-плеер
     HomeView.swift            эфир и главная
     HistoryView.swift         история эфира
     DiscoverViews.swift       чарт, новинки, подкасты
@@ -78,7 +107,7 @@ ios/
     TestView.swift            тест треков
     EqualizerView.swift       эквалайзер
     MiscViews.swift           плеер и «О проекте»
-    Info.plist                фоновая аудиосессия, шрифты
+    Info.plist                фоновая аудиосессия, шрифты, ориентации iPad
     Resources/                Figtree.ttf / Figtree-Italic.ttf
     Assets.xcassets           иконка, логотипы, NewYearLogo, LoadingCat, VK/Telegram
   DESIGN.md                   дизайн-система, токены и аудит по Apple HIG
@@ -123,10 +152,14 @@ Apple ID, либо собрать подписанную версию в Xcode, 
 
 ## Скриншоты
 
-Дизайн-макеты iOS (тёмная/светлая главная, плеер, эквалайзер, тест треков) и
-реальные скриншоты Android/desktop — в
-[`../docs/GALLERY.md`](../docs/GALLERY.md). После первой сборки в Xcode
-рекомендуется заменить макеты настоящими скриншотами симулятора.
+Дизайн-макеты iPhone (тёмная/светлая главная, плеер, эквалайзер, тест треков)
+и iPad (`ipad-home-dark.png`, `ipad-home-light.png`, `ipad-player.png`,
+`ipad-equalizer.png`, `ipad-discover.png` — альбомная и портретная раскладки,
+тёмная и светлая темы) лежат в `../docs/images/`, реальные скриншоты
+Android/desktop и общая галерея — в
+[`../docs/GALLERY.md`](../docs/GALLERY.md). Все изображения iOS/iPad — это
+дизайн-макеты (HTML/CSS → PNG), а не снимки с устройства; после сборки в
+Xcode их стоит заменить настоящими скриншотами симулятора iPad и iPhone.
 
 ## Ограничения
 
@@ -140,6 +173,19 @@ Apple ID, либо собрать подписанную версию в Xcode, 
 - В Linux-окружении нет Xcode/симулятора: Swift-файлы проверены парсером,
   ресурсы — валидатором, но полная компиляция и приёмка VoiceOver/Dynamic
   Type/ландшафта выполняются в GitHub Actions macOS и на устройстве.
+- iPad-раскладка не проверялась в симуляторе на Linux: портрет/ландшафт,
+  переворот вверх ногами, Split View (1/2, 1/3, 2/3), Slide Over, Stage
+  Manager, переход regular ↔ compact при изменении окна, внешняя клавиатура и
+  VoiceOver на iPad требуют ручной приёмки после сборки на macOS.
+- iPad-макеты в `docs/images/ipad-*.png` — дизайн-макеты по текущей вёрстке
+  SwiftUI, а не реальные скриншоты устройства.
+- LAN Sync v1 не проверялся в работе на двух устройствах/в симуляторе в
+  Linux-окружении: при первом запуске iOS/iPadOS запросит разрешение на
+  локальную сеть, multicast/broadcast на Apple-платформах может требовать
+  отдельный entitlement (поэтому основной путь — Bonjour + unicast), протокол
+  без шифрования и рассчитан на доверенную домашнюю сеть. Нужна проверка
+  сборки в GitHub Actions macOS и ручной smoke-тест двух экземпляров
+  (iPhone/iPad + macOS/desktop/Android) в одной сети.
 
 ## Лицензии
 

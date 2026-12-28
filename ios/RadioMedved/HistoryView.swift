@@ -3,6 +3,8 @@ import SwiftUI
 struct HistoryView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: AudioPlayer
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let navigate: (AppRoute) -> Void
 
     @State private var channelId = "medved"
@@ -24,97 +26,13 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                Picker("Канал", selection: $channelId) {
-                    ForEach(model.channels) { channel in
-                        Text(channel.name).tag(channel.id)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("Канал")
-
-                dateNavigator
-
-                Picker("Время", selection: $selectedHour) {
-                    Text("Весь день").tag(Int?.none)
-                    ForEach(hours) { hour in
-                        Text(String(format: "%02d:00 · %d", hour.hour, hour.count))
-                            .tag(Optional(hour.hour))
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(rmAccentText)
-            } footer: {
-                if hours.isEmpty {
-                    Text("Выберите канал и день, чтобы увидеть, что звучало в эфире.")
-                } else if !items.isEmpty {
-                    Text(rmCount(items.count, "трек", "трека", "треков"))
-                }
-            }
-
-            if let actionError = actionError {
-                Section {
-                    ErrorBannerView(message: actionError)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-
-            Section {
-                if loading {
-                    LoadingView(text: "Загружаем историю…")
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else if let error = error {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ErrorBannerView(message: error)
-                        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
-                            reloadToken += 1
-                            RmHaptics.selection()
-                        }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else if items.isEmpty {
-                    EmptyStateView(
-                        title: "В это время ничего не найдено",
-                        subtitle: "Выберите другой час или день.",
-                        systemImage: "clock.arrow.circlepath"
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else {
-                    ForEach(items) { item in
-                        MediaRow(
-                            title: item.title,
-                            subtitle: item.artist,
-                            coverURL: item.coverURL,
-                            onTap: { navigate(.track(item.id)) },
-                            leading: AnyView(
-                                Text(formatTime(item.playedAt))
-                                    .font(.footnote.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundColor(rmAccentText)
-                                    .frame(minWidth: 40, alignment: .leading)
-                            ),
-                            trailing: AnyView(
-                                RmIconButton(
-                                    systemName: "play.fill",
-                                    accessibilityLabel: "Слушать \(item.title)",
-                                    tint: rmAccentText
-                                ) {
-                                    play(item)
-                                }
-                            ),
-                            showsDisclosure: true
-                        )
-                    }
-                }
+        Group {
+            if horizontalSizeClass == .regular {
+                wideContent
+            } else {
+                compactContent
             }
         }
-        .listStyle(.insetGrouped)
         .navigationTitle("История")
         .navigationBarTitleDisplayMode(.large)
         .task(id: "\(channelId)-\(dateKeyString)") {
@@ -144,6 +62,189 @@ struct HistoryView: View {
                     loading = false
                 }
             }
+        }
+    }
+
+    /// iPhone: системный список с фильтрами и строками.
+    private var compactContent: some View {
+        List {
+            Section {
+                Picker("Канал", selection: $channelId) {
+                    ForEach(model.channels) { channel in
+                        Text(channel.name).tag(channel.id)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Канал")
+
+                dateNavigator
+
+                hourPicker
+            } footer: {
+                historyFooter
+            }
+
+            if let actionError = actionError {
+                Section {
+                    ErrorBannerView(message: actionError)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            Section {
+                if loading {
+                    LoadingView(text: "Загружаем историю…")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if let error = error {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ErrorBannerView(message: error)
+                        retryButton
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else if items.isEmpty {
+                    EmptyStateView(
+                        title: "В это время ничего не найдено",
+                        subtitle: "Выберите другой час или день.",
+                        systemImage: "clock.arrow.circlepath"
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(items) { item in
+                        MediaRow(
+                            title: item.title,
+                            subtitle: item.artist,
+                            coverURL: item.coverURL,
+                            onTap: { navigate(.track(item.id)) },
+                            leading: AnyView(timeLabel(item)),
+                            trailing: AnyView(playButton(item)),
+                            showsDisclosure: true
+                        )
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    /// iPad и широкий Split View: карточка фильтров и многоколоночная сетка треков.
+    private var wideContent: some View {
+        RmWideScroll(spacing: 16) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
+                    channelPicker
+                    hourPicker
+                    historyFooter
+                }
+                .rmCard(padding: 16)
+
+                dateNavigator
+                    .rmCard(padding: 12)
+                    .frame(maxWidth: 320)
+            }
+
+            if let actionError = actionError {
+                ErrorBannerView(message: actionError)
+            }
+
+            if loading {
+                LoadingView(text: "Загружаем историю…")
+            } else if let error = error {
+                VStack(alignment: .leading, spacing: 10) {
+                    ErrorBannerView(message: error)
+                    retryButton
+                        .frame(maxWidth: 220)
+                }
+            } else if items.isEmpty {
+                EmptyStateView(
+                    title: "В это время ничего не найдено",
+                    subtitle: "Выберите другой час или день.",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .rmCard(padding: 16)
+            } else {
+                LazyVGrid(
+                    columns: RmAdaptive.gridColumns(minimum: dynamicTypeSize.isAccessibilitySize ? 360 : 280),
+                    spacing: 12
+                ) {
+                    ForEach(items) { item in
+                        MediaCard(
+                            title: item.title,
+                            subtitle: item.artist,
+                            coverURL: item.coverURL,
+                            onTap: { navigate(.track(item.id)) },
+                            leading: AnyView(timeLabel(item)),
+                            trailing: AnyView(playButton(item))
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private var channelPicker: some View {
+        Picker("Канал", selection: $channelId) {
+            ForEach(model.channels) { channel in
+                Text(channel.name).tag(channel.id)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Канал")
+    }
+
+    private var hourPicker: some View {
+        Picker("Время", selection: $selectedHour) {
+            Text("Весь день").tag(Int?.none)
+            ForEach(hours) { hour in
+                Text(String(format: "%02d:00 · %d", hour.hour, hour.count))
+                    .tag(Optional(hour.hour))
+            }
+        }
+        .pickerStyle(.menu)
+        .tint(rmAccentText)
+    }
+
+    @ViewBuilder
+    private var historyFooter: some View {
+        if hours.isEmpty {
+            Text("Выберите канал и день, чтобы увидеть, что звучало в эфире.")
+                .font(.footnote)
+                .foregroundColor(rmTextSub)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if !items.isEmpty {
+            Text(rmCount(items.count, "трек", "трека", "треков"))
+                .font(.footnote)
+                .foregroundColor(rmTextSub)
+        }
+    }
+
+    private var retryButton: some View {
+        SecondaryPillButton(title: "Повторить", icon: "arrow.clockwise") {
+            reloadToken += 1
+            RmHaptics.selection()
+        }
+    }
+
+    private func timeLabel(_ item: HistoryItem) -> some View {
+        Text(formatTime(item.playedAt))
+            .font(.footnote.weight(.semibold))
+            .monospacedDigit()
+            .foregroundColor(rmAccentText)
+            .frame(minWidth: 40, alignment: .leading)
+    }
+
+    private func playButton(_ item: HistoryItem) -> some View {
+        RmIconButton(
+            systemName: "play.fill",
+            accessibilityLabel: "Слушать \(item.title)",
+            tint: rmAccentText
+        ) {
+            play(item)
         }
     }
 

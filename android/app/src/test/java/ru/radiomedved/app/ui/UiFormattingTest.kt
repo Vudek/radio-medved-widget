@@ -52,4 +52,19 @@ class UiFormattingTest {
         assertEquals("1.5K", formatCount(1_500))
         assertEquals("2.0M", formatCount(2_000_000))
     }
+
+    @Test
+    fun adaptiveBreakpointsCoverPhonesTabletsAndTv() {
+        assertEquals(RmDeviceMode.PHONE, rmDeviceModeFor(390, 844, 390, isTelevision = false))
+        assertEquals(RmDeviceMode.TABLET, rmDeviceModeFor(800, 1280, 800, isTelevision = false))
+        assertEquals(RmDeviceMode.TABLET, rmDeviceModeFor(1280, 800, 800, isTelevision = false))
+        assertEquals(RmDeviceMode.TV, rmDeviceModeFor(960, 540, 540, isTelevision = true))
+    }
+
+    @Test
+    fun equalizerKeyboardStepClampsToRange() {
+        assertEquals(0.5f, adjustEqualizerValue(0f, 0.5f, -12f, 12f))
+        assertEquals(12f, adjustEqualizerValue(11.8f, 0.5f, -12f, 12f))
+        assertEquals(-12f, adjustEqualizerValue(-11.8f, -0.5f, -12f, 12f))
+    }
 }

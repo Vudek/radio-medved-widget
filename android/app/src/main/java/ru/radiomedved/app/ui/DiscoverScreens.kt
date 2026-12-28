@@ -130,6 +130,7 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
                     .padding(horizontal = 12.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
+                    .rmFocusRing(RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button) { navController.navigate("track/${item.trackId}") }
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -173,7 +174,7 @@ fun ChartScreen(container: AppContainer, navController: NavController) {
                         }
                     }
                 }
-                IconButton(
+                RmIconButton(
                     onClick = {
                         val url = item.previewUrl
                         if (url != null) {
@@ -269,6 +270,7 @@ fun NewScreen(container: AppContainer, navController: NavController) {
                     .clip(RoundedCornerShape(18.dp))
                     .background(RmBgElev)
                     .border(1.dp, RmBorder, RoundedCornerShape(18.dp))
+                    .rmFocusRing(RoundedCornerShape(18.dp))
                     .clickable(role = Role.Button) { navController.navigate("track/${track.id}") }
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -294,7 +296,7 @@ fun NewScreen(container: AppContainer, navController: NavController) {
                     Spacer(Modifier.height(5.dp))
                     Text("♥ ${track.likeCount} · ▶ ${formatCount(track.playCount)}", color = RmTextMuted, fontSize = 11.sp)
                 }
-                IconButton(onClick = { container.playback.playTrack(track) }) {
+                RmIconButton(onClick = { container.playback.playTrack(track) }) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Слушать ${track.title}", tint = RmOrange, modifier = Modifier.size(26.dp))
                 }
             }
@@ -345,6 +347,7 @@ fun PodcastsScreen(container: AppContainer, navController: NavController) {
                     .clip(RoundedCornerShape(20.dp))
                     .background(RmBgElev)
                     .border(1.dp, RmBorder, RoundedCornerShape(20.dp))
+                    .rmFocusRing(RoundedCornerShape(20.dp))
                     .clickable(role = Role.Button) { navController.navigate("podcast/${podcast.id}") }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -6,6 +6,7 @@ final class AppModel: ObservableObject {
     let api = RadioAPI()
     let equalizer = EqualizerStore()
     let player: AudioPlayer
+    let lanSync: LanSyncService
 
     @Published var settings = SiteSettings()
     @Published var channels = Channel.fallback
@@ -20,6 +21,7 @@ final class AppModel: ObservableObject {
     private var saveVolumeTask: Task<Void, Never>?
 
     init() {
+        lanSync = LanSyncService()
         player = AudioPlayer(api: api, equalizer: equalizer)
         player.onVolumeChanged = { [weak self] value in
             self?.saveVolume(value)
@@ -30,10 +32,81 @@ final class AppModel: ObservableObject {
         player.onPreviousStation = { [weak self] in
             self?.switchLiveStation(offset: -1)
         }
+        configureLanSync()
         Task {
             await refreshSite()
             await refreshSession()
         }
+    }
+
+    private func configureLanSync() {
+        player.onSyncStateChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.lanSync.handleLocalStateChanged()
+            }
+        }
+        equalizer.onLocalSettingsChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.lanSync.handleLocalStateChanged()
+            }
+        }
+        lanSync.configure(callbacks: LanSyncCallbacks(
+            readSnapshot: { [weak self] in self?.lanSnapshot() ?? .empty },
+            readNowPlaying: { [weak self] in self?.lanNowPlaying() },
+            localStateIsNonLive: { [weak self] in
+                guard let self = self, let current = self.player.current else { return false }
+                return current.kind != .live
+            },
+            applyPlayback: { [weak self] playback in self?.applyRemotePlayback(playback) },
+            applyVolume: { [weak self] volume, muted in
+                self?.player.applyRemoteVolume(volume, muted: muted)
+            },
+            applyEqualizer: { [weak self] payload in
+                self?.equalizer.applyRemote(payload.settings)
+            }
+        ))
+        lanSync.start()
+    }
+
+    private func lanSnapshot() -> LanSyncSnapshot {
+        let playback: LanPlaybackPayload?
+        if let current = player.current {
+            if current.kind == .live {
+                playback = LanPlaybackPayload(
+                    station: current.channelId ?? "medved",
+                    quality: current.quality ?? "320",
+                    playing: player.isPlaying
+                )
+            } else {
+                playback = nil
+            }
+        } else {
+            playback = LanPlaybackPayload(station: nil, quality: "320", playing: false)
+        }
+        return LanSyncSnapshot(
+            volume: player.volume,
+            muted: player.isMuted,
+            playback: playback,
+            equalizer: LanEqualizerPayload(settings: equalizer.settings)
+        )
+    }
+
+    private func lanNowPlaying() -> LanNowPlayingPayload? {
+        guard let current = player.current else { return nil }
+        let isLive = current.kind == .live
+        let title = isLive && !player.metadataTitle.isEmpty ? player.metadataTitle : current.title
+        let artist = isLive && !player.metadataArtist.isEmpty ? player.metadataArtist : current.artist
+        if title.isEmpty && artist.isEmpty { return nil }
+        return LanNowPlayingPayload(title: title, artist: artist)
+    }
+
+    private func applyRemotePlayback(_ playback: LanPlaybackPayload) {
+        let channel = playback.station.map { id -> Channel in
+            channels.first(where: { $0.id == id })
+                ?? Channel.fallback.first(where: { $0.id == id })
+                ?? Channel.fallback[0]
+        }
+        player.applyRemotePlayback(channel: channel, quality: playback.quality, playing: playback.playing)
     }
 
     func requestAuth() {

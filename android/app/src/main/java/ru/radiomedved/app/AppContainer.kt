@@ -11,20 +11,27 @@ import ru.radiomedved.app.data.AuthRepository
 import ru.radiomedved.app.data.RadioApi
 import ru.radiomedved.app.data.SiteRepository
 import ru.radiomedved.app.playback.PlaybackController
+import ru.radiomedved.app.sync.LanSyncManager
 
 class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
     val api = RadioApi(context)
     val equalizer = EqualizerRepository(context)
     val playback = PlaybackController(context, api)
     val auth = AuthRepository(context, api)
     val site = SiteRepository(api)
 
+    /** Process-wide scope so playback and LAN sync stay alive in the background. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val lanSync = LanSyncManager(appContext, playback, equalizer, appScope)
+
     init {
         playback.onVolumeChanged = { value -> auth.saveVolume(value) }
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+        appScope.launch {
             auth.volumeFromServer.filterNotNull().collect { value ->
                 playback.applyServerVolume(value)
             }
         }
+        lanSync.start()
     }
 }

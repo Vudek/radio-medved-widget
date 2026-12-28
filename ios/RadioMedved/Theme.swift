@@ -499,6 +499,148 @@ struct MediaRow: View {
     }
 }
 
+/// Квадратная обложка на всю ширину колонки в многоколоночных сетках iPad.
+struct SquareCoverArt: View {
+    let url: String?
+    var cornerRadius: CGFloat = 16
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay(CoverArt(url: url, cornerRadius: cornerRadius))
+    }
+}
+
+/// Карточка трека для сеток iPad: те же данные и действия, что и в MediaRow.
+struct MediaCard: View {
+    let title: String
+    let subtitle: String
+    let coverURL: String?
+    let onTap: () -> Void
+    var leading: AnyView? = nil
+    var trailing: AnyView? = nil
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onTap) {
+                HStack(spacing: 12) {
+                    if let leading = leading {
+                        leading.frame(minWidth: 28)
+                    }
+                    CoverArt(url: coverURL, cornerRadius: 12)
+                        .frame(width: 56, height: 56)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title.isEmpty ? "Без названия" : title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(rmText)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundColor(rmTextSub)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(title.isEmpty ? "Без названия" : title)
+            .accessibilityValue(subtitle)
+            if let trailing = trailing {
+                trailing
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(rmBgElev))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(rmBorder, lineWidth: 1))
+    }
+}
+
+// MARK: - Adaptive layout (iPhone / iPad, Split View, Stage Manager)
+
+enum RmAdaptive {
+    /// Максимальная ширина контентной области iPad: карточки и строки не растягиваются.
+    static let contentMaxWidth: CGFloat = 1120
+    /// Ширина читаемой колонки для форм, профиля, теста и деталей трека.
+    static let readableWidth: CGFloat = 760
+    /// Постоянная боковая панель вкладок на iPad в широком окне.
+    static let sidebarWidth: CGFloat = 232
+    /// Компактная иконочная панель в портрете и узком Split View.
+    static let railWidth: CGFloat = 88
+    /// Минимальная ширина окна, при которой боковая панель показывает подписи.
+    static let fullSidebarMinWidth: CGFloat = 1100
+    /// Минимальная ширина контента для двухколоночной главной.
+    static let twoColumnMinWidth: CGFloat = 820
+
+    static func gridColumns(minimum: CGFloat, spacing: CGFloat = 12) -> [GridItem] {
+        [GridItem(.adaptive(minimum: minimum), spacing: spacing)]
+    }
+}
+
+/// Прокручиваемая страница для iPad: фирменный фон, отступы и ограниченная ширина.
+struct RmWideScroll<Content: View>: View {
+    var maxWidth: CGFloat = RmAdaptive.contentMaxWidth
+    var spacing: CGFloat = 16
+    let content: Content
+
+    init(
+        maxWidth: CGFloat = RmAdaptive.contentMaxWidth,
+        spacing: CGFloat = 16,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.maxWidth = maxWidth
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        RmBackground {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: spacing) {
+                    content
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+                .frame(maxWidth: maxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+private struct RmReadableListModifier: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let maxWidth: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if horizontalSizeClass == .regular {
+            ZStack {
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                content
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: maxWidth)
+                    .frame(maxWidth: .infinity)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Ограничивает ширину List/Form на iPad, сохраняя системный grouped-фон.
+    func rmReadableListWidth(_ maxWidth: CGFloat = RmAdaptive.readableWidth) -> some View {
+        modifier(RmReadableListModifier(maxWidth: maxWidth))
+    }
+}
+
 struct SectionTitle: View {
     let title: String
     var actionTitle: String?

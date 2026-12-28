@@ -1,0 +1,71 @@
+name: macOS Widget
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "macos/**"
+      - "docs/LAN_SYNC.md"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths:
+      - "macos/**"
+      - "docs/LAN_SYNC.md"
+      - ".github/workflows/macos.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: macos
+        run: xcodegen generate
+
+      - name: Run LAN Sync protocol tests
+        working-directory: macos
+        run: |
+          xcodebuild test \
+            -project RadioMedvedMac.xcodeproj \
+            -scheme RadioMedvedMac \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData
+
+      - name: Build unsigned macOS widget app
+        working-directory: macos
+        run: |
+          xcodebuild \
+            -project RadioMedvedMac.xcodeproj \
+            -scheme RadioMedvedMac \
+            -configuration Release \
+            -sdk macosx \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package app archive
+        working-directory: macos
+        run: |
+          mkdir -p ../dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/DerivedData/Build/Products/Release/RadioMedved.app \
+            ../dist/radio-medved-macos.zip
+          ls -lh ../dist/radio-medved-macos.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: radio-medved-macos
+          path: dist/radio-medved-macos.zip
+          if-no-files-found: error

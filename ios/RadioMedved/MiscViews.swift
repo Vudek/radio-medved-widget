@@ -10,20 +10,32 @@ struct PlayerView: View {
 
     var body: some View {
         RmBackground {
-            ScrollView {
-                VStack(spacing: 18) {
-                    if let current = player.current {
-                        playerContent(current)
-                    } else {
-                        emptyContent
+            GeometryReader { proxy in
+                let wide = proxy.size.width >= 840
+                ScrollView {
+                    Group {
+                        if let current = player.current {
+                            if wide {
+                                widePlayerContent(current)
+                                    .frame(
+                                        minHeight: max(proxy.size.height - 36, 0),
+                                        alignment: .center
+                                    )
+                            } else {
+                                playerContent(current)
+                            }
+                        } else {
+                            emptyContent
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: RmAdaptive.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 28)
-                .frame(maxWidth: .infinity)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
         .navigationTitle("Плеер")
         .navigationBarTitleDisplayMode(.inline)
@@ -50,79 +62,120 @@ struct PlayerView: View {
             }
             .frame(maxWidth: 320)
         }
+        .frame(maxWidth: 520)
     }
 
+    /// Одна колонка для iPhone и узких окон iPad.
     private func playerContent(_ current: PlaybackDescriptor) -> some View {
         let isLive = current.kind == .live
-        let title = isLive && !player.metadataTitle.isEmpty ? player.metadataTitle : current.title
-        let artist = isLive && !player.metadataArtist.isEmpty ? player.metadataArtist : current.artist
         return VStack(spacing: 16) {
-            artwork(current, isLive: isLive)
-
-            VStack(spacing: 6) {
-                Text(title.isEmpty ? (isLive ? "Прямой эфир" : "Без названия") : title)
-                    .font(.title2.weight(.bold))
-                    .foregroundColor(rmText)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(artist.isEmpty ? "Radio Medved" : artist)
-                    .font(.subheadline)
-                    .foregroundColor(rmTextSub)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                if isLive {
-                    let channelName = model.channels.first(where: { $0.id == current.channelId })?.name
-                        ?? (current.channelId ?? "Medved")
-                    Text("\(channelName) · AAC \(current.quality ?? "320")")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(rmAccentText)
-                } else if current.kind == .episode {
-                    Text("Подкаст")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(rmAccentText)
-                } else if current.kind == .preview {
-                    Text("Превью трека")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(rmAccentText)
-                }
-            }
-
-            if let playbackError = player.errorMessage {
-                ErrorBannerView(message: playbackError)
-            }
-
+            artwork(current, isLive: isLive, size: isLive ? 220 : 240)
+            playerTitleBlock(current, isLive: isLive)
+            playbackErrorBanner
             if !isLive && player.duration > 0 {
                 seekControls
             }
-
             playbackControls(isLive: isLive)
-
             if isLive {
                 liveChannelSwitcher(current)
             }
-
-            if !isLive {
-                SecondaryPillButton(title: "Остановить воспроизведение", icon: "stop.fill") {
-                    player.stop()
-                    RmHaptics.impact(.light)
-                }
-            }
-
+            stopButton(isLive: isLive)
             volumeCard
+            equalizerButton
+        }
+        .frame(maxWidth: 520)
+    }
 
-            SecondaryPillButton(title: "Открыть эквалайзер", icon: "waveform") {
-                navigate(.equalizer)
+    /// iPad: обложка и подпись слева, управление, громкость и качество справа.
+    private func widePlayerContent(_ current: PlaybackDescriptor) -> some View {
+        let isLive = current.kind == .live
+        return HStack(alignment: .top, spacing: 32) {
+            VStack(spacing: 18) {
+                artwork(current, isLive: isLive, size: 320)
+                playerTitleBlock(current, isLive: isLive)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+
+            VStack(spacing: 14) {
+                playbackErrorBanner
+                if !isLive && player.duration > 0 {
+                    seekControls
+                }
+                playbackControls(isLive: isLive)
+                if isLive {
+                    liveChannelSwitcher(current)
+                }
+                stopButton(isLive: isLive)
+                volumeCard
+                equalizerButton
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private var playbackErrorBanner: some View {
+        if let playbackError = player.errorMessage {
+            ErrorBannerView(message: playbackError)
+        }
+    }
+
+    @ViewBuilder
+    private func stopButton(isLive: Bool) -> some View {
+        if !isLive {
+            SecondaryPillButton(title: "Остановить воспроизведение", icon: "stop.fill") {
+                player.stop()
+                RmHaptics.impact(.light)
+            }
+        }
+    }
+
+    private var equalizerButton: some View {
+        SecondaryPillButton(title: "Открыть эквалайзер", icon: "waveform") {
+            navigate(.equalizer)
+        }
+    }
+
+    private func playerTitleBlock(_ current: PlaybackDescriptor, isLive: Bool) -> some View {
+        let title = isLive && !player.metadataTitle.isEmpty ? player.metadataTitle : current.title
+        let artist = isLive && !player.metadataArtist.isEmpty ? player.metadataArtist : current.artist
+        return VStack(spacing: 6) {
+            Text(title.isEmpty ? (isLive ? "Прямой эфир" : "Без названия") : title)
+                .font(.title2.weight(.bold))
+                .foregroundColor(rmText)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(artist.isEmpty ? "Radio Medved" : artist)
+                .font(.subheadline)
+                .foregroundColor(rmTextSub)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            if isLive {
+                let channelName = model.channels.first(where: { $0.id == current.channelId })?.name
+                    ?? (current.channelId ?? "Medved")
+                Text("\(channelName) · AAC \(current.quality ?? "320")")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+            } else if current.kind == .episode {
+                Text("Подкаст")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+            } else if current.kind == .preview {
+                Text("Превью трека")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmAccentText)
             }
         }
     }
 
     @ViewBuilder
-    private func artwork(_ current: PlaybackDescriptor, isLive: Bool) -> some View {
+    private func artwork(_ current: PlaybackDescriptor, isLive: Bool, size: CGFloat) -> some View {
         if isLive {
             ZStack(alignment: .topLeading) {
-                ChannelLogo(channelId: current.channelId ?? "medved", url: nil, size: 220)
-                    .frame(width: 220, height: 220)
+                ChannelLogo(channelId: current.channelId ?? "medved", url: nil, size: size)
+                    .frame(width: size, height: size)
                 HStack(spacing: 4) {
                     Circle()
                         .fill(Color.white)
@@ -136,13 +189,14 @@ struct PlayerView: View {
                 .background(Capsule().fill(rmLive))
                 .padding(10)
             }
-            .frame(width: 220, height: 220)
+            .frame(width: size, height: size)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Прямой эфир. \(current.title)")
         } else {
-            CoverArt(url: player.artworkURL ?? current.artworkURL, cornerRadius: 24)
-                .frame(width: 240, height: 240)
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(rmBorder, lineWidth: 1))
+            let radius: CGFloat = size >= 280 ? 28 : 24
+            CoverArt(url: player.artworkURL ?? current.artworkURL, cornerRadius: radius)
+                .frame(width: size, height: size)
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(rmBorder, lineWidth: 1))
         }
     }
 
@@ -275,15 +329,17 @@ struct PlayerView: View {
     }
 
     private var volumeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let silenced = player.isMuted || player.volume <= 0.01
+        let percent = Int((player.volume * 100).rounded())
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 RmIconButton(
-                    systemName: player.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    accessibilityLabel: player.volume <= 0.01 ? "Включить звук" : "Выключить звук",
+                    systemName: silenced ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    accessibilityLabel: silenced ? "Включить звук" : "Выключить звук",
                     size: 16,
                     tint: rmTextSub
                 ) {
-                    player.setVolume(player.volume > 0.01 ? 0 : 0.8)
+                    player.toggleMute()
                     RmHaptics.selection()
                 }
                 Slider(
@@ -295,13 +351,13 @@ struct PlayerView: View {
                 )
                 .tint(rmAccentFill)
                 .accessibilityLabel("Уровень радио")
-                .accessibilityValue("\(Int((player.volume * 100).rounded())) процентов")
-                Text("\(Int((player.volume * 100).rounded()))%")
+                .accessibilityValue("\(percent) процентов\(player.isMuted ? ", звук выключен" : "")")
+                Text("\(percent)%")
                     .font(.caption.monospacedDigit())
                     .foregroundColor(rmTextSub)
                     .frame(width: 42, alignment: .trailing)
             }
-            Text("Уровень радио синхронизируется с аккаунтом. Системная громкость и аудиовыход — в Пункте управления или кнопкой маршрута в верхней панели.")
+            Text("Уровень радио синхронизируется с аккаунтом и устройствами в локальной сети. Системная громкость и аудиовыход — в Пункте управления или кнопкой маршрута в верхней панели.")
                 .font(.caption)
                 .foregroundColor(rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)
@@ -324,44 +380,35 @@ private struct RoutePickerButton: UIViewRepresentable {
 
 struct AboutView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var copiedEmail = false
 
+    private var rightsTitle: String {
+        model.settings.infoRightsTitle.isEmpty ? "Правообладателям" : model.settings.infoRightsTitle
+    }
+
     var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                wideContent
+            } else {
+                compactContent
+            }
+        }
+        .navigationTitle("О проекте")
+        .navigationBarTitleDisplayMode(.large)
+    }
+
+    /// iPhone: исходный системный список.
+    private var compactContent: some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 14) {
-                        ChannelLogo(channelId: "medved", url: nil, size: 56)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(model.settings.infoAboutTitle.isEmpty ? "Medved" : model.settings.infoAboutTitle)
-                                .font(rmFont(20, .heavy))
-                                .foregroundColor(rmText)
-                            if !model.settings.aboutText.isEmpty {
-                                Text(model.settings.aboutText)
-                                    .font(.subheadline)
-                                    .foregroundColor(rmTextSub)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    if !model.settings.infoAboutText.isEmpty {
-                        Text(model.settings.infoAboutText)
-                            .font(.body)
-                            .foregroundColor(rmText)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.vertical, 4)
+                aboutHeader
+                    .padding(.vertical, 4)
             }
 
             Section("Сайт и поддержка") {
-                LinkRow(
-                    title: "Официальный сайт",
-                    subtitle: "radiomedved.ru",
-                    systemImage: "safari.fill",
-                    urlString: "https://www.radiomedved.ru"
-                )
+                officialSiteRow
                 if !model.settings.infoContactsText.isEmpty {
                     Text(model.settings.infoContactsText)
                         .font(.subheadline)
@@ -369,66 +416,24 @@ struct AboutView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !model.settings.infoVk.isEmpty {
-                    LinkRow(
-                        title: "ВКонтакте",
-                        subtitle: "Сообщество радио",
-                        assetImage: "VK",
-                        urlString: model.settings.infoVk
-                    )
+                    vkRow
                 }
                 if !model.settings.infoTg.isEmpty {
-                    LinkRow(
-                        title: "Telegram",
-                        subtitle: "Новости и анонсы",
-                        assetImage: "Telegram",
-                        urlString: model.settings.infoTg
-                    )
+                    telegramRow
                 }
-                LinkRow(
-                    title: "Связь с разработчиком",
-                    subtitle: "@vudekosu · обновления и обратная связь",
-                    assetImage: "Telegram",
-                    urlString: "https://t.me/vudekosu"
-                )
+                developerRow
                 if !model.settings.infoEmail.isEmpty {
-                    Button {
-                        copyEmail()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "envelope.fill")
-                                .font(.body.weight(.semibold))
-                                .foregroundColor(rmAccentText)
-                                .frame(width: 28)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Email")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundColor(rmText)
-                                Text(model.settings.infoEmail)
-                                    .font(.footnote)
-                                    .foregroundColor(rmTextSub)
-                                    .lineLimit(2)
-                            }
-                            Spacer()
-                            Text(copiedEmail ? "Скопировано" : "Копировать")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundColor(rmAccentText)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(copiedEmail ? "Email скопирован" : "Скопировать email \(model.settings.infoEmail)")
+                    emailRow
                 }
                 if model.settings.showDonation {
-                    LinkRow(
-                        title: "Поддержать радио",
-                        subtitle: "dalink.to/radiomedved",
-                        systemImage: "heart.fill",
-                        urlString: model.settings.donationURL
-                    )
+                    donationRow
                 }
+            }
+
+            Section("Синхронизация") {
+                LanSyncCard(service: model.lanSync)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
 
             Section {
@@ -440,7 +445,7 @@ struct AboutView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
-                Text(model.settings.infoRightsTitle.isEmpty ? "Правообладателям" : model.settings.infoRightsTitle)
+                Text(rightsTitle)
             }
 
             Section {
@@ -455,8 +460,172 @@ struct AboutView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("О проекте")
-        .navigationBarTitleDisplayMode(.large)
+    }
+
+    /// iPad: широкие карточки и сетка ссылок в две колонки.
+    private var wideContent: some View {
+        RmWideScroll(maxWidth: 1040, spacing: 16) {
+            aboutHeader
+                .rmCard(padding: 20)
+
+            SectionTitle(title: "Сайт и поддержка")
+            if !model.settings.infoContactsText.isEmpty {
+                Text(model.settings.infoContactsText)
+                    .font(.subheadline)
+                    .foregroundColor(rmTextSub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            LazyVGrid(columns: RmAdaptive.gridColumns(minimum: 320, spacing: 12), spacing: 12) {
+                officialSiteRow
+                    .rmCard(padding: 12, cornerRadius: 16)
+                if !model.settings.infoVk.isEmpty {
+                    vkRow
+                        .rmCard(padding: 12, cornerRadius: 16)
+                }
+                if !model.settings.infoTg.isEmpty {
+                    telegramRow
+                        .rmCard(padding: 12, cornerRadius: 16)
+                }
+                developerRow
+                    .rmCard(padding: 12, cornerRadius: 16)
+                if !model.settings.infoEmail.isEmpty {
+                    emailRow
+                        .rmCard(padding: 12, cornerRadius: 16)
+                }
+                if model.settings.showDonation {
+                    donationRow
+                        .rmCard(padding: 12, cornerRadius: 16)
+                }
+            }
+
+            SectionTitle(title: "Синхронизация")
+            LanSyncCard(service: model.lanSync)
+
+            if !model.settings.infoRightsText.isEmpty {
+                SectionTitle(title: rightsTitle)
+                Text(model.settings.infoRightsText)
+                    .font(.subheadline)
+                    .foregroundColor(rmTextSub)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .rmCard(padding: 16)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Radio Medved для iOS · версия \(AppInfo.version)")
+                    .font(.footnote)
+                    .foregroundColor(rmTextSub)
+                Text("Потоки, метаданные, обложки, каталог и аккаунт — с официального сайта radiomedved.ru. Названия, логотипы, контент и аудиопотоки принадлежат их правообладателям.")
+                    .font(.caption)
+                    .foregroundColor(rmTextSub)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .rmCard(padding: 16)
+        }
+    }
+
+    private var aboutHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                ChannelLogo(channelId: "medved", url: nil, size: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.settings.infoAboutTitle.isEmpty ? "Medved" : model.settings.infoAboutTitle)
+                        .font(rmFont(20, .heavy))
+                        .foregroundColor(rmText)
+                    if !model.settings.aboutText.isEmpty {
+                        Text(model.settings.aboutText)
+                            .font(.subheadline)
+                            .foregroundColor(rmTextSub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if !model.settings.infoAboutText.isEmpty {
+                Text(model.settings.infoAboutText)
+                    .font(.body)
+                    .foregroundColor(rmText)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var officialSiteRow: some View {
+        LinkRow(
+            title: "Официальный сайт",
+            subtitle: "radiomedved.ru",
+            systemImage: "safari.fill",
+            urlString: "https://www.radiomedved.ru"
+        )
+    }
+
+    private var vkRow: some View {
+        LinkRow(
+            title: "ВКонтакте",
+            subtitle: "Сообщество радио",
+            assetImage: "VK",
+            urlString: model.settings.infoVk
+        )
+    }
+
+    private var telegramRow: some View {
+        LinkRow(
+            title: "Telegram",
+            subtitle: "Новости и анонсы",
+            assetImage: "Telegram",
+            urlString: model.settings.infoTg
+        )
+    }
+
+    private var developerRow: some View {
+        LinkRow(
+            title: "Связь с разработчиком",
+            subtitle: "@vudekosu · обновления и обратная связь",
+            assetImage: "Telegram",
+            urlString: "https://t.me/vudekosu"
+        )
+    }
+
+    private var donationRow: some View {
+        LinkRow(
+            title: "Поддержать радио",
+            subtitle: "dalink.to/radiomedved",
+            systemImage: "heart.fill",
+            urlString: model.settings.donationURL
+        )
+    }
+
+    private var emailRow: some View {
+        Button {
+            copyEmail()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "envelope.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Email")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmText)
+                    Text(model.settings.infoEmail)
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Text(copiedEmail ? "Скопировано" : "Копировать")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(copiedEmail ? "Email скопирован" : "Скопировать email \(model.settings.infoEmail)")
     }
 
     private func copyEmail() {
@@ -464,6 +633,89 @@ struct AboutView: View {
         copiedEmail = true
         RmHaptics.selection()
         UIAccessibility.post(notification: .announcement, argument: "Email скопирован")
+    }
+}
+
+/// Карточка «Локальная сеть»: статус LAN Sync и найденные устройства.
+private struct LanSyncCard: View {
+    @ObservedObject var service: LanSyncService
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi")
+                    .font(.body.weight(.semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 36, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(rmFieldFill))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Локальная сеть · без шифрования")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(rmText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Синхронизация с приложениями Radio Medved")
+                        .font(.footnote)
+                        .foregroundColor(rmTextSub)
+                }
+                Spacer(minLength: 0)
+            }
+
+            if service.peers.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(rmTextSub)
+                        .accessibilityHidden(true)
+                    Text(service.isRunning ? "Ищем устройства Radio Medved в этой сети…" : "Синхронизация не запущена")
+                        .font(.subheadline)
+                        .foregroundColor(rmTextSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(service.peers) { peer in
+                        peerRow(peer)
+                    }
+                }
+            }
+
+            Text("Станция, качество, громкость и эквалайзер обновляются на всех устройствах одновременно.")
+                .font(.caption)
+                .foregroundColor(rmTextSub)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .rmCard(padding: 16)
+    }
+
+    private func peerRow(_ peer: LanPeer) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: peer.systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmAccentText)
+                .frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(rmFieldFill))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(peer.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(rmText)
+                    .lineLimit(2)
+                Text(peer.detailText)
+                    .font(.caption)
+                    .foregroundColor(rmTextSub)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Circle()
+                .fill(rmGreen)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(peer.name), \(peer.detailText), в сети")
     }
 }
 
