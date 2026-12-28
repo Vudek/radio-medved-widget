@@ -4,697 +4,44 @@ import Network
 import UIKit
 import Darwin
 
-// MARK: - Protocol constants and pure helpers
-
-enum LanSyncProtocol {
-    static let version = 2
-    static let port: UInt16 = 47820
-    static let multicastHost = "239.255.77.77"
-    static let broadcastHost = "255.255.255.255"
-    static let serviceType = "_radiomedved._udp"
-    static let netServiceType = "_radiomedved._udp."
-    static let serviceDomain = "local."
-    static let platform = "ios"
-    static let heartbeatInterval: TimeInterval = 2.0
-    static let peerTimeout: TimeInterval = 6.0
-    static let dirtyThrottle: TimeInterval = 0.04
-    static let maxDeviceNameLength = 48
-    static let maxPacketBytes = 65_535
-}
-
-enum LanActiveDeviceId {
-    static let maxLength = 128
-
-    /// Нормализует `activeDeviceId`: обрезает пробелы, отклоняет пустые,
-    /// слишком длинные и содержащие управляющие символы значения.
-    /// Регистр сохраняется, собственный id разрешён.
-    static func normalize(_ raw: String?) -> String? {
-        guard let raw = raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= maxLength else { return nil }
-        guard trimmed.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        return trimmed
-    }
-}
-
-enum LanSyncMath {
-    static func clamp(_ value: Float, lower: Float, upper: Float, fallback: Float) -> Float {
-        guard value.isFinite else { return fallback }
-        return Swift.min(Swift.max(value, lower), upper)
-    }
-}
-
-enum LanPlatform {
-    static let known: Set<String> = ["android", "windows", "linux", "ios", "macos"]
-
-    static func normalize(_ raw: String?) -> String {
-        let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return known.contains(value) ? value : "unknown"
-    }
-}
-
-enum LanDeviceIdentity {
-    static let deviceIdKey = "rm_lan_device_id"
-
-    /// Стабильный UUID v4 устройства в UserDefaults.
-    static func resolveDeviceId(defaults: UserDefaults = .standard) -> String {
-        if let existing = defaults.string(forKey: deviceIdKey),
-           !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return existing
-        }
-        let generated = UUID().uuidString.lowercased()
-        defaults.set(generated, forKey: deviceIdKey)
-        return generated
-    }
-
-    static func makeDeviceName(rawName: String, isPad: Bool) -> String {
-        let prefix = isPad ? "iPad" : "iPhone"
-        let clean = LanDeviceName.sanitize(rawName)
-        let fallback = clean.isEmpty ? "iOS" : clean
-        let available = max(1, LanSyncProtocol.maxDeviceNameLength - prefix.count - 3)
-        let clipped = String(fallback.prefix(available))
-        return String("\(prefix) · \(clipped)".prefix(LanSyncProtocol.maxDeviceNameLength))
-    }
-
-    @MainActor
-    static func localDeviceName() -> String {
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        return makeDeviceName(rawName: UIDevice.current.name, isPad: isPad)
-    }
-}
-
-enum LanDeviceName {
-    static func sanitize(_ raw: String) -> String {
-        let withoutControls = raw.components(separatedBy: .controlCharacters).joined(separator: " ")
-        return withoutControls
-            .split(whereSeparator: { $0.isWhitespace })
-            .joined(separator: " ")
-    }
-
-    static func sanitizedDisplayName(_ raw: String) -> String {
-        let clean = sanitize(raw)
-        let fallback = clean.isEmpty ? "Radio Medved" : clean
-        return String(fallback.prefix(LanSyncProtocol.maxDeviceNameLength))
-    }
-}
-
-// MARK: - Wire payloads
-
-struct LanPlaybackPayload: Codable, Equatable {
-    let station: String?
-    let quality: String
-    let playing: Bool
-
-    init(station: String?, quality: String, playing: Bool) {
-        let normalizedStation = Self.normalizeStation(station)
-        self.station = normalizedStation
-        self.quality = Self.normalizeQuality(quality, station: normalizedStation)
-        self.playing = normalizedStation != nil && playing
-    }
-
-    static func normalizeStation(_ raw: String?) -> String? {
-        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
-            return nil
-        }
-        switch value {
-        case "medved", "zoomer":
-            return value
-        default:
-            return nil
-        }
-    }
-
-    static func normalizeQuality(_ raw: String?, station: String?) -> String {
-        if station == "zoomer" { return "320" }
-        let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return value == "128" ? "128" : "320"
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let station = try container.decodeIfPresent(String.self, forKey: .station)
-        let quality = try container.decodeIfPresent(String.self, forKey: .quality) ?? "320"
-        let playing = try container.decodeIfPresent(Bool.self, forKey: .playing) ?? false
-        self.init(station: station, quality: quality, playing: playing)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        if let station = station {
-            try container.encode(station, forKey: .station)
-        } else {
-            try container.encodeNil(forKey: .station)
-        }
-        try container.encode(quality, forKey: .quality)
-        try container.encode(playing, forKey: .playing)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case station
-        case quality
-        case playing
-    }
-}
-
-struct LanEqualizerPayload: Codable, Equatable {
-    let enabled: Bool
-    let gains: [Float]
-    let preampDb: Float
-    let preset: String
-
-    static let presetNames: Set<String> = Set(eqPresets.map { $0.name } + ["Custom"])
-
-    init(enabled: Bool, gains: [Float], preampDb: Float, preset: String) {
-        self.enabled = enabled
-        self.gains = Self.normalizeGains(gains)
-        self.preampDb = LanSyncMath.clamp(preampDb, lower: eqPreampMinDb, upper: eqPreampMaxDb, fallback: 0)
-        self.preset = Self.normalizePreset(preset)
-    }
-
-    init(settings: EqualizerSettings) {
-        self.init(
-            enabled: settings.enabled,
-            gains: settings.gains,
-            preampDb: settings.preampDb,
-            preset: settings.preset
-        )
-    }
-
-    var settings: EqualizerSettings {
-        EqualizerSettings(enabled: enabled, gains: gains, preampDb: preampDb, preset: preset)
-    }
-
-    static func normalizeGains(_ values: [Float]) -> [Float] {
-        var result = values.prefix(eqBands.count).map {
-            LanSyncMath.clamp($0, lower: eqMinDb, upper: eqMaxDb, fallback: 0)
-        }
-        while result.count < eqBands.count {
-            result.append(0)
-        }
-        return result
-    }
-
-    static func normalizePreset(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let match = presetNames.first(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            return match
-        }
-        return "Custom"
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        let gains = try container.decodeIfPresent([Float].self, forKey: .gains) ?? []
-        let preamp = try container.decodeIfPresent(Float.self, forKey: .preampDb) ?? 0
-        let preset = try container.decodeIfPresent(String.self, forKey: .preset) ?? "Flat"
-        self.init(enabled: enabled, gains: gains, preampDb: preamp, preset: preset)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(enabled, forKey: .enabled)
-        try container.encode(gains, forKey: .gains)
-        try container.encode(preampDb, forKey: .preampDb)
-        try container.encode(preset, forKey: .preset)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case enabled
-        case gains
-        case preampDb
-        case preset
-    }
-}
-
-struct LanNowPlayingPayload: Codable, Equatable {
-    let title: String
-    let artist: String
-
-    init(title: String, artist: String) {
-        self.title = String(title.prefix(120))
-        self.artist = String(artist.prefix(120))
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
-        let artist = try container.decodeIfPresent(String.self, forKey: .artist) ?? ""
-        self.init(title: title, artist: artist)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(title, forKey: .title)
-        try container.encode(artist, forKey: .artist)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case title
-        case artist
-    }
-}
-
-struct LanStatePacket: Codable, Equatable {
-    let v: Int
-    let type: String
-    let deviceId: String
-    let deviceName: String
-    let platform: String
-    let rev: Int64
-    let sentAt: Int64
-    let activeDeviceId: String?
-    let volume: Float
-    let muted: Bool
-    let playback: LanPlaybackPayload?
-    let equalizer: LanEqualizerPayload
-    let nowPlaying: LanNowPlayingPayload?
-
-    init(
-        deviceId: String,
-        deviceName: String,
-        platform: String = LanSyncProtocol.platform,
-        rev: Int64,
-        sentAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-        activeDeviceId: String? = nil,
-        volume: Float,
-        muted: Bool,
-        playback: LanPlaybackPayload?,
-        equalizer: LanEqualizerPayload,
-        nowPlaying: LanNowPlayingPayload?
-    ) {
-        self.v = LanSyncProtocol.version
-        self.type = "state"
-        self.deviceId = deviceId
-        let cleanName = LanDeviceName.sanitizedDisplayName(deviceName)
-        self.deviceName = String(cleanName.prefix(LanSyncProtocol.maxDeviceNameLength))
-        self.platform = LanPlatform.normalize(platform)
-        self.rev = max(0, rev)
-        self.sentAt = sentAt
-        self.activeDeviceId = LanActiveDeviceId.normalize(activeDeviceId)
-        self.volume = LanSyncMath.clamp(volume, lower: 0, upper: 1, fallback: 1)
-        self.muted = muted
-        self.playback = playback
-        self.equalizer = equalizer
-        self.nowPlaying = nowPlaying
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let v = try container.decodeIfPresent(Int.self, forKey: .v) ?? 0
-        let type = try container.decodeIfPresent(String.self, forKey: .type) ?? ""
-        let rawId = try container.decodeIfPresent(String.self, forKey: .deviceId) ?? ""
-        let deviceId = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawName = try container.decodeIfPresent(String.self, forKey: .deviceName) ?? "iOS"
-        let platform = try container.decodeIfPresent(String.self, forKey: .platform) ?? "unknown"
-        let rev = try container.decodeIfPresent(Int64.self, forKey: .rev) ?? 0
-        let sentAt = try container.decodeIfPresent(Int64.self, forKey: .sentAt) ?? 0
-        let rawActiveDeviceId = try container.decodeIfPresent(String.self, forKey: .activeDeviceId)
-        let volume = try container.decodeIfPresent(Float.self, forKey: .volume) ?? 1
-        let muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
-        let playback = try container.decodeIfPresent(LanPlaybackPayload.self, forKey: .playback)
-        let equalizer = try container.decodeIfPresent(LanEqualizerPayload.self, forKey: .equalizer)
-            ?? LanEqualizerPayload(settings: EqualizerSettings())
-        let nowPlaying = try container.decodeIfPresent(LanNowPlayingPayload.self, forKey: .nowPlaying)
-        self.v = v
-        self.type = type
-        self.deviceId = deviceId
-        self.deviceName = LanDeviceName.sanitizedDisplayName(rawName)
-        self.platform = LanPlatform.normalize(platform)
-        self.rev = max(0, rev)
-        self.sentAt = sentAt
-        self.activeDeviceId = LanActiveDeviceId.normalize(rawActiveDeviceId)
-        self.volume = LanSyncMath.clamp(volume, lower: 0, upper: 1, fallback: 1)
-        self.muted = muted
-        self.playback = playback
-        self.equalizer = equalizer
-        self.nowPlaying = nowPlaying
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(v, forKey: .v)
-        try container.encode(type, forKey: .type)
-        try container.encode(deviceId, forKey: .deviceId)
-        try container.encode(deviceName, forKey: .deviceName)
-        try container.encode(platform, forKey: .platform)
-        try container.encode(rev, forKey: .rev)
-        try container.encode(sentAt, forKey: .sentAt)
-        if let activeDeviceId = activeDeviceId {
-            try container.encode(activeDeviceId, forKey: .activeDeviceId)
-        } else {
-            try container.encodeNil(forKey: .activeDeviceId)
-        }
-        try container.encode(volume, forKey: .volume)
-        try container.encode(muted, forKey: .muted)
-        if let playback = playback {
-            try container.encode(playback, forKey: .playback)
-        } else {
-            try container.encodeNil(forKey: .playback)
-        }
-        try container.encode(equalizer, forKey: .equalizer)
-        if let nowPlaying = nowPlaying {
-            try container.encode(nowPlaying, forKey: .nowPlaying)
-        }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case v
-        case type
-        case deviceId
-        case deviceName
-        case platform
-        case rev
-        case sentAt
-        case activeDeviceId
-        case volume
-        case muted
-        case playback
-        case equalizer
-        case nowPlaying
-    }
-}
-
-struct LanByePacket: Encodable, Equatable {
-    let v: Int
-    let type: String
-    let deviceId: String
-
-    init(deviceId: String) {
-        self.v = LanSyncProtocol.version
-        self.type = "bye"
-        self.deviceId = deviceId
-    }
-}
-
-enum LanInboundPacket: Equatable {
-    case state(LanStatePacket)
-    case bye(deviceId: String)
-}
-
-enum LanSyncCodec {
-    private struct Envelope: Decodable {
-        let v: Int?
-        let type: String?
-        let deviceId: String?
-        let rev: Int64?
-    }
-
-    static func decode(_ data: Data) -> LanInboundPacket? {
-        guard !data.isEmpty, data.count <= LanSyncProtocol.maxPacketBytes else { return nil }
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-              envelope.v == LanSyncProtocol.version,
-              let type = envelope.type,
-              let rawId = envelope.deviceId else {
-            return nil
-        }
-        let deviceId = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !deviceId.isEmpty, deviceId.count <= 128 else { return nil }
-        switch type {
-        case "bye":
-            return .bye(deviceId: deviceId)
-        case "state":
-            if let rev = envelope.rev, rev < 0 { return nil }
-            guard let packet = try? JSONDecoder().decode(LanStatePacket.self, from: data),
-                  packet.v == LanSyncProtocol.version,
-                  packet.type == "state",
-                  packet.deviceId == deviceId else {
-                return nil
-            }
-            return .state(packet)
-        default:
-            return nil
-        }
-    }
-
-    static func encodeState(_ packet: LanStatePacket) -> Data? {
-        try? JSONEncoder().encode(packet)
-    }
-
-    static func encodeBye(deviceId: String) -> Data? {
-        try? JSONEncoder().encode(LanByePacket(deviceId: deviceId))
-    }
-}
-
-// MARK: - Lamport conflict resolution (pure, testable)
-
-struct LanSyncClock: Equatable {
-    private(set) var localRev: Int64 = 0
-    private(set) var maxSeenRev: Int64 = 0
-
-    mutating func nextLocalRevision() -> Int64 {
-        localRev = Swift.max(localRev, maxSeenRev) + 1
-        maxSeenRev = localRev
-        return localRev
-    }
-
-    /// Обновляет часы и возвращает true, если входящее состояние выигрывает конфликт.
-    @discardableResult
-    mutating func receive(remoteRev: Int64, remoteDeviceId: String, selfDeviceId: String) -> Bool {
-        let rev = Swift.max(0, remoteRev)
-        let shouldApply = rev > localRev || (rev == localRev && remoteDeviceId > selfDeviceId)
-        maxSeenRev = Swift.max(maxSeenRev, rev)
-        localRev = Swift.max(localRev, rev)
-        return shouldApply
-    }
-}
-
-struct LanSyncArbitrator: Equatable {
-    let selfDeviceId: String
-    private(set) var clock = LanSyncClock()
-
-    var localRev: Int64 { clock.localRev }
-    var maxSeenRev: Int64 { clock.maxSeenRev }
-
-    init(selfDeviceId: String) {
-        self.selfDeviceId = selfDeviceId
-    }
-
-    mutating func beginLocalChange() -> Int64 {
-        clock.nextLocalRevision()
-    }
-
-    @discardableResult
-    mutating func receive(remoteRev: Int64, remoteDeviceId: String) -> Bool {
-        guard !remoteDeviceId.isEmpty, remoteDeviceId != selfDeviceId else { return false }
-        return clock.receive(
-            remoteRev: remoteRev,
-            remoteDeviceId: remoteDeviceId,
-            selfDeviceId: selfDeviceId
-        )
-    }
-}
-
-enum LanPlaybackPolicy {
-    /// playback: null (подкаст/превью) не меняет чужое воспроизведение;
-    /// локальный подкаст/превью также игнорирует входящий playback.
-    static func shouldApply(_ playback: LanPlaybackPayload?, localStateIsNonLive: Bool) -> Bool {
-        playback != nil && !localStateIsNonLive
-    }
-}
-
-enum LanActiveDevicePolicy {
-    /// Выбрать можно это устройство или любого онлайн-peer'а.
-    static func canSelect(_ id: String, selfDeviceId: String, onlinePeerIds: Set<String>) -> Bool {
-        id == selfDeviceId || onlinePeerIds.contains(id)
-    }
-
-    /// activeDeviceId указывает на оффлайн-peer (не self) -> «Устройство недоступно».
-    static func isUnavailable(
-        activeDeviceId: String?,
-        selfDeviceId: String,
-        onlinePeerIds: Set<String>
-    ) -> Bool {
-        guard let activeDeviceId = activeDeviceId else { return false }
-        return activeDeviceId != selfDeviceId && !onlinePeerIds.contains(activeDeviceId)
-    }
-
-    /// nil или оффлайн-активное устройство: локальная команда эфира
-    /// автоматически назначает активным self. Онлайн-peer не перехватывается.
-    static func shouldClaimLocalOwnership(
-        activeDeviceId: String?,
-        selfDeviceId: String,
-        onlinePeerIds: Set<String>
-    ) -> Bool {
-        guard let activeDeviceId = activeDeviceId else { return true }
-        return activeDeviceId == selfDeviceId || !onlinePeerIds.contains(activeDeviceId)
-    }
-}
-
-enum LanRemotePlaybackAction: Equatable {
-    case ignoreNonLive
-    case applyLocally(LanPlaybackPayload)
-    case mirrorLocally(LanPlaybackPayload)
-    case releaseLocalLive
-    case none
-}
-
-enum LanRemotePlaybackPolicy {
-    /// Решение для принятого удалённого state: кто владелец эфира и что делать
-    /// с локальным звуком. `playback: null` (подкаст/превью) — no-op:
-    /// не меняет activeDeviceId и не трогает локальный звук.
-    /// Подкаст/превью на этом устройстве игнорирует эфир.
-    static func action(
-        activeDeviceId: String?,
-        selfDeviceId: String,
-        playback: LanPlaybackPayload?,
-        localStateIsNonLive: Bool
-    ) -> LanRemotePlaybackAction {
-        guard let playback = playback else { return .none }
-        guard !localStateIsNonLive else { return .ignoreNonLive }
-        let isSelf = activeDeviceId == selfDeviceId
-        return isSelf ? .applyLocally(playback) : .mirrorLocally(playback)
-    }
-
-    /// Пока локально играет подкаст/превью, принятый удалённый live-эфир
-    /// не применяется к звуку, но запоминается для восстановления при остановке,
-    /// если активно удалённое устройство. `playback == nil` (чужой локальный
-    /// подкаст/превью) возвращает nil и не затирает сохранённую сессию.
-    static func remoteLiveWhileNonLive(
-        activeDeviceId: String?,
-        selfDeviceId: String,
-        playback: LanPlaybackPayload?,
-        localStateIsNonLive: Bool
-    ) -> LanPlaybackPayload? {
-        guard localStateIsNonLive,
-              let activeDeviceId = activeDeviceId,
-              activeDeviceId != selfDeviceId,
-              let playback = playback else { return nil }
-        return playback
-    }
-}
-
-struct LanSyncSnapshot: Equatable {
-    var volume: Float
-    var muted: Bool
-    var activeDeviceId: String?
-    var playback: LanPlaybackPayload?
-    var equalizer: LanEqualizerPayload
-
-    init(
-        volume: Float,
-        muted: Bool,
-        activeDeviceId: String? = nil,
-        playback: LanPlaybackPayload?,
-        equalizer: LanEqualizerPayload
-    ) {
-        self.volume = volume
-        self.muted = muted
-        self.activeDeviceId = LanActiveDeviceId.normalize(activeDeviceId)
-        self.playback = playback
-        self.equalizer = equalizer
-    }
-
-    init(packet: LanStatePacket) {
-        self.init(
-            volume: packet.volume,
-            muted: packet.muted,
-            activeDeviceId: packet.activeDeviceId,
-            playback: packet.playback,
-            equalizer: packet.equalizer
-        )
-    }
-
-    static let empty = LanSyncSnapshot(
-        volume: 1,
-        muted: false,
-        activeDeviceId: nil,
-        playback: nil,
-        equalizer: LanEqualizerPayload(settings: EqualizerSettings())
-    )
-}
-
-extension LanSyncArbitrator {
-    /// Сравнение полезной нагрузки для разрешения конфликтов и эхо-проверки.
-    /// activeDeviceId входит в сравнение наравне с громкостью, playback и эквалайзером.
-    static func payloadsEqual(_ lhs: LanSyncSnapshot, _ rhs: LanSyncSnapshot) -> Bool {
-        lhs == rhs
-    }
-}
-
-enum LanSyncEchoPolicy {
-    static func shouldSendOwnState(
-        isNewPeer: Bool,
-        acceptedRemote: Bool,
-        remoteSnapshot: LanSyncSnapshot,
-        localSnapshot: LanSyncSnapshot
-    ) -> Bool {
-        if isNewPeer { return true }
-        return !acceptedRemote && !LanSyncArbitrator.payloadsEqual(remoteSnapshot, localSnapshot)
-    }
-}
-
-struct LanSyncCallbacks {
-    var readSnapshot: @MainActor () -> LanSyncSnapshot
-    var readNowPlaying: @MainActor () -> LanNowPlayingPayload?
-    var localStateIsNonLive: @MainActor () -> Bool
-    /// Локальный выбор устройства в списке (self или онлайн-peer).
-    var applyActiveDeviceSelection: @MainActor (Bool) -> Void
-    /// Принятый удалённый state: activeDeviceId, playback (nil = подкаст/превью)
-    /// и признак локального не-эфирного воспроизведения.
-    var applyRemoteActiveDevice: @MainActor (String?, LanPlaybackPayload?, Bool) -> Void
-    var applyVolume: @MainActor (Float, Bool) -> Void
-    var applyEqualizer: @MainActor (LanEqualizerPayload) -> Void
-}
-
-struct LanPeer: Identifiable, Equatable {
-    let id: String
-    let name: String
-    let platform: String
-    let nowPlayingTitle: String?
-    let nowPlayingArtist: String?
-}
-
-extension LanPeer {
-    var platformLabel: String {
-        switch platform {
-        case "ios": return "iPhone / iPad"
-        case "android": return "Android"
-        case "windows": return "Windows"
-        case "linux": return "Linux"
-        case "macos": return "macOS"
-        default: return "Локальная сеть"
-        }
-    }
-
-    var systemImage: String {
-        switch platform {
-        case "ios": return name.hasPrefix("iPad") ? "ipad" : "iphone"
-        case "android": return "phone.fill"
-        case "windows", "linux": return "desktopcomputer"
-        case "macos": return "laptopcomputer"
-        default: return "wifi"
-        }
-    }
-
-    var detailText: String {
-        let title = nowPlayingTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let artist = nowPlayingArtist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var parts = [platformLabel]
-        if !title.isEmpty {
-            parts.append(artist.isEmpty ? title : "\(title) — \(artist)")
-        } else if !artist.isEmpty {
-            parts.append(artist)
-        }
-        return parts.joined(separator: " · ")
-    }
-}
-
 // MARK: - UDP socket (multicast/broadcast/direct unicast, guarded)
+
+struct LanUdpEndpoint: Hashable {
+    let address: UInt32 // host byte order
+    let port: UInt16
+}
 
 final class LanUdpSocket {
     private let queue: DispatchQueue
-    private let onPacket: (Data, UInt32) -> Void
+    private let onPacket: (Data, UInt32, UInt16) -> Void
     private let multicastAddress: UInt32
     private let broadcastAddress: UInt32
+    private let directedBroadcasts: [UInt32]
+    private(set) var localAddresses: [String]
     private var fd: Int32 = -1
     private var source: DispatchSourceRead?
 
-    init?(onPacket: @escaping (Data, UInt32) -> Void) {
+    init?(
+        listenPort: UInt16 = LanSyncProtocol.port,
+        onPacket: @escaping (Data, UInt32, UInt16) -> Void
+    ) {
         self.queue = DispatchQueue(label: "ru.radiomedved.lansync.udp", qos: .utility)
         self.onPacket = onPacket
-        self.multicastAddress = LanUdpSocket.parseIPv4(LanSyncProtocol.multicastHost)
-        self.broadcastAddress = LanUdpSocket.parseIPv4(LanSyncProtocol.broadcastHost)
+        self.multicastAddress = LanIPv4Address.parseHostOrder(LanSyncProtocol.multicastHost) ?? 0
+        self.broadcastAddress = UInt32.max
+        let physicalInterfaces = LanNetworkInterfaces.discover()
+        self.localAddresses = LanIPv4Address.normalizeList(
+            physicalInterfaces.map { LanIPv4Address.format($0.address) }
+        )
+        var broadcasts: [UInt32] = []
+        var seenBroadcasts = Set<UInt32>()
+        for interface in physicalInterfaces {
+            if let broadcast = interface.broadcast,
+               seenBroadcasts.insert(broadcast).inserted {
+                broadcasts.append(broadcast)
+            }
+        }
+        self.directedBroadcasts = broadcasts
 
         let socketFD = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard socketFD >= 0 else { return nil }
@@ -707,7 +54,7 @@ final class LanUdpSocket {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = LanSyncProtocol.port.bigEndian
+        address.sin_port = listenPort.bigEndian
         address.sin_addr = in_addr(s_addr: 0)
         let bindResult = withUnsafePointer(to: &address) { pointer -> Int32 in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
@@ -719,18 +66,45 @@ final class LanUdpSocket {
             return nil
         }
 
-        var membership = ip_mreq()
-        membership.imr_multiaddr = in_addr(s_addr: multicastAddress)
-        membership.imr_interface = in_addr(s_addr: 0)
-        _ = setsockopt(
-            socketFD,
-            IPPROTO_IP,
-            IP_ADD_MEMBERSHIP,
-            &membership,
-            socklen_t(MemoryLayout<ip_mreq>.size)
-        )
-        var ttl: Int32 = 1
-        _ = setsockopt(socketFD, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, socklen_t(MemoryLayout<Int32>.size))
+        // Привязка к физическому интерфейсу: VPN default route (utun/ppp/...)
+        // не должен уводить multicast/broadcast/unicast в туннель.
+        let primary = physicalInterfaces.first
+        if let primary = primary {
+            if primary.index != 0 {
+                var interfaceIndex = primary.index
+                _ = setsockopt(
+                    socketFD,
+                    IPPROTO_IP,
+                    IP_BOUND_IF,
+                    &interfaceIndex,
+                    socklen_t(MemoryLayout<UInt32>.size)
+                )
+            }
+            var multicastInterface = in_addr(s_addr: primary.address.bigEndian)
+            _ = setsockopt(
+                socketFD,
+                IPPROTO_IP,
+                IP_MULTICAST_IF,
+                &multicastInterface,
+                socklen_t(MemoryLayout<in_addr>.size)
+            )
+        }
+
+        // imr_interface = IPv4 физического интерфейса, не INADDR_ANY/VPN.
+        if let primary = primary {
+            var membership = ip_mreq()
+            membership.imr_multiaddr = in_addr(s_addr: multicastAddress.bigEndian)
+            membership.imr_interface = in_addr(s_addr: primary.address.bigEndian)
+            _ = setsockopt(
+                socketFD,
+                IPPROTO_IP,
+                IP_ADD_MEMBERSHIP,
+                &membership,
+                socklen_t(MemoryLayout<ip_mreq>.size)
+            )
+        }
+        var ttl: UInt8 = 1
+        _ = setsockopt(socketFD, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, socklen_t(MemoryLayout<UInt8>.size))
         var loopEnabled: UInt8 = 1
         _ = setsockopt(
             socketFD,
@@ -758,17 +132,6 @@ final class LanUdpSocket {
         readSource.resume()
     }
 
-    private static func parseIPv4(_ text: String) -> UInt32 {
-        var address = in_addr()
-        let parsed = text.withCString { pointer in
-            inet_pton(AF_INET, pointer, &address)
-        }
-        if parsed == 1 {
-            return address.s_addr
-        }
-        return text == LanSyncProtocol.broadcastHost ? UInt32.max : 0
-    }
-
     func sendMulticast(_ data: Data) {
         queue.async { [weak self] in
             guard let self = self, self.fd >= 0 else { return }
@@ -780,24 +143,36 @@ final class LanUdpSocket {
         queue.async { [weak self] in
             guard let self = self, self.fd >= 0 else { return }
             self.sendOnQueue(data, address: self.broadcastAddress, port: LanSyncProtocol.port)
+            for broadcast in self.directedBroadcasts where broadcast != self.broadcastAddress {
+                self.sendOnQueue(data, address: broadcast, port: LanSyncProtocol.port)
+            }
         }
     }
 
     func sendUnicast(_ data: Data, address: UInt32, port: UInt16 = LanSyncProtocol.port) {
         queue.async { [weak self] in
-            guard let self = self, self.fd >= 0 else { return }
+            guard let self = self, self.fd >= 0, address != 0, port != 0 else { return }
             self.sendOnQueue(data, address: address, port: port)
         }
     }
 
+    func sendUnicast(_ data: Data, to endpoint: LanUdpEndpoint) {
+        sendUnicast(data, address: endpoint.address, port: endpoint.port)
+    }
+
     /// Отправляет bye по всем каналам и закрывает сокет в рамках одной очереди.
-    func sendAndClose(data: Data, directAddresses: [UInt32]) {
+    func sendAndClose(data: Data, unicastTargets: [LanUdpEndpoint]) {
         queue.async {
             if self.fd >= 0 {
                 self.sendOnQueue(data, address: self.multicastAddress, port: LanSyncProtocol.port)
                 self.sendOnQueue(data, address: self.broadcastAddress, port: LanSyncProtocol.port)
-                for address in directAddresses where address != 0 {
-                    self.sendOnQueue(data, address: address, port: LanSyncProtocol.port)
+                for broadcast in self.directedBroadcasts where broadcast != self.broadcastAddress {
+                    self.sendOnQueue(data, address: broadcast, port: LanSyncProtocol.port)
+                }
+                var seen = Set<LanUdpEndpoint>()
+                for target in unicastTargets where target.address != 0 && target.port != 0 {
+                    guard seen.insert(target).inserted else { continue }
+                    self.sendOnQueue(data, address: target.address, port: target.port)
                 }
             }
             self.closeOnQueue()
@@ -822,18 +197,19 @@ final class LanUdpSocket {
     }
 
     private func sendOnQueue(_ data: Data, address: UInt32, port: UInt16) {
-        guard fd >= 0, !data.isEmpty, data.count <= LanSyncProtocol.maxPacketBytes else { return }
+        guard fd >= 0, !data.isEmpty, data.count <= LanSyncProtocol.maxPacketBytes, port != 0 else { return }
         var target = sockaddr_in()
         target.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         target.sin_family = sa_family_t(AF_INET)
         target.sin_port = port.bigEndian
-        target.sin_addr = in_addr(s_addr: address)
+        target.sin_addr = in_addr(s_addr: address.bigEndian)
         _ = data.withUnsafeBytes { rawBuffer -> Int in
-            withUnsafePointer(to: &target) { pointer -> Int in
+            guard let baseAddress = rawBuffer.baseAddress else { return -1 }
+            return withUnsafePointer(to: &target) { pointer -> Int in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
                     sendto(
                         fd,
-                        rawBuffer.baseAddress,
+                        baseAddress,
                         data.count,
                         0,
                         sockaddrPointer,
@@ -854,9 +230,10 @@ final class LanUdpSocket {
             let received = withUnsafeMutablePointer(to: &sender) { senderPointer -> Int in
                 senderPointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer -> Int in
                     buffer.withUnsafeMutableBytes { rawBuffer -> Int in
-                        recvfrom(
+                        guard let baseAddress = rawBuffer.baseAddress else { return -1 }
+                        return recvfrom(
                             fd,
-                            rawBuffer.baseAddress,
+                            baseAddress,
                             bufferSize,
                             0,
                             sockaddrPointer,
@@ -870,10 +247,9 @@ final class LanUdpSocket {
                   sender.sin_family == sa_family_t(AF_INET),
                   received <= bufferSize else { continue }
             let data = Data(buffer.prefix(received))
-            let address = sender.sin_addr.s_addr
-            queue.async { [weak self] in
-                self?.onPacket(data, address)
-            }
+            let address = UInt32(bigEndian: sender.sin_addr.s_addr)
+            let port = UInt16(bigEndian: sender.sin_port)
+            onPacket(data, address, port)
         }
     }
 }
@@ -1032,7 +408,9 @@ private struct LanPeerRecord {
     var platform: String
     var nowPlaying: LanNowPlayingPayload?
     var lastSeen: Date
-    var directAddress: UInt32?
+    var advertisedAddresses: [String]
+    var listenPort: Int
+    var learnedEndpoint: LanPeerEndpoint?
 
     init(packet: LanStatePacket, lastSeen: Date) {
         self.id = packet.deviceId
@@ -1040,7 +418,9 @@ private struct LanPeerRecord {
         self.platform = packet.platform
         self.nowPlaying = packet.nowPlaying
         self.lastSeen = lastSeen
-        self.directAddress = nil
+        self.advertisedAddresses = packet.addresses
+        self.listenPort = packet.listenPort
+        self.learnedEndpoint = nil
     }
 }
 
@@ -1054,11 +434,15 @@ final class LanSyncService: ObservableObject {
 
     let deviceId: String
     let deviceName: String
+    private let defaults: UserDefaults
     private let bonjourQueue = DispatchQueue(label: "ru.radiomedved.lansync.bonjour", qos: .utility)
     private var callbacks: LanSyncCallbacks?
     private var arbitrator: LanSyncArbitrator
     private var snapshot: LanSyncSnapshot = .empty
     private var peerRecords: [String: LanPeerRecord] = [:]
+    private var knownPeers: [LanKnownPeer] = []
+    private var localAddresses: [String] = []
+    private var lastKnownPeerPersist = Date.distantPast
     private var bonjourPeers: [String: LanBonjourPeer] = [:]
     private var udpSocket: LanUdpSocket?
     private var publisher: LanBonjourPublisher?
@@ -1080,6 +464,7 @@ final class LanSyncService: ObservableObject {
         let resolvedId = deviceId ?? LanDeviceIdentity.resolveDeviceId(defaults: defaults)
         self.deviceId = resolvedId
         self.deviceName = deviceName ?? LanDeviceIdentity.localDeviceName()
+        self.defaults = defaults
         self.arbitrator = LanSyncArbitrator(selfDeviceId: resolvedId)
     }
 
@@ -1155,13 +540,23 @@ final class LanSyncService: ObservableObject {
         guard !started, callbacks != nil else { return }
         started = true
         snapshot = callbacks?.readSnapshot() ?? .empty
+        knownPeers = LanKnownPeerStore.load(defaults: defaults)
+        localAddresses = LanNetworkInterfaces.localAddresses()
+        lastKnownPeerPersist = .distantPast
 
-        let socket = LanUdpSocket { [weak self] data, senderAddress in
+        let socket = LanUdpSocket(onPacket: { [weak self] data, senderAddress, senderPort in
             Task { @MainActor [weak self] in
-                self?.handleIncoming(data: data, senderAddress: senderAddress)
+                self?.handleIncoming(
+                    data: data,
+                    senderAddress: senderAddress,
+                    senderPort: senderPort
+                )
             }
-        }
+        })
         udpSocket = socket
+        if let socket = socket, !socket.localAddresses.isEmpty {
+            localAddresses = socket.localAddresses
+        }
 
         let publisher = LanBonjourPublisher(deviceId: deviceId, deviceName: deviceName)
         self.publisher = publisher
@@ -1180,6 +575,7 @@ final class LanSyncService: ObservableObject {
         }
 
         isRunning = true
+        // Немедленный state + unicast-hello сохранённым peer'ам из UserDefaults.
         sendCurrentState()
         startTicker()
     }
@@ -1193,12 +589,12 @@ final class LanSyncService: ObservableObject {
         tickerTask = nil
         cancelPendingDirty()
 
-        let directAddresses = peerRecords.values.compactMap { $0.directAddress }
+        let unicastTargets = currentUnicastTargets()
         if let bye = LanSyncCodec.encodeBye(deviceId: deviceId) {
             for peer in bonjourPeers.values {
                 peer.connection.sendAndCancel(bye)
             }
-            udpSocket?.sendAndClose(data: bye, directAddresses: directAddresses)
+            udpSocket?.sendAndClose(data: bye, unicastTargets: unicastTargets)
         } else {
             for peer in bonjourPeers.values {
                 peer.connection.cancel()
@@ -1209,6 +605,7 @@ final class LanSyncService: ObservableObject {
         bonjourPeers.removeAll()
         peerRecords.removeAll()
         refreshPublishedPeers()
+        LanKnownPeerStore.save(knownPeers, defaults: defaults)
 
         if let observer = terminationObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -1278,7 +675,7 @@ final class LanSyncService: ObservableObject {
             guard let connection = connection else { return }
             if let data = data, !data.isEmpty {
                 Task { @MainActor [weak self] in
-                    self?.handleIncoming(data: data, senderAddress: 0)
+                    self?.handleIncoming(data: data, senderAddress: 0, senderPort: 0)
                 }
             }
             if error != nil {
@@ -1351,6 +748,8 @@ final class LanSyncService: ObservableObject {
                 tick += 1
                 self.prunePeers()
                 if tick % ticksPerHeartbeat == 0 {
+                    self.refreshLocalAddresses()
+                    self.pruneKnownPeers()
                     self.sendCurrentState()
                 }
             }
@@ -1409,7 +808,7 @@ final class LanSyncService: ObservableObject {
         }
     }
 
-    private func handleIncoming(data: Data, senderAddress: UInt32) {
+    private func handleIncoming(data: Data, senderAddress: UInt32, senderPort: UInt16) {
         guard started else { return }
         guard let packet = LanSyncCodec.decode(data) else { return }
         switch packet {
@@ -1425,10 +824,27 @@ final class LanSyncService: ObservableObject {
             record.platform = state.platform
             record.nowPlaying = state.nowPlaying
             record.lastSeen = now
-            if senderAddress != 0 {
-                record.directAddress = senderAddress
+            record.advertisedAddresses = state.addresses
+            record.listenPort = state.listenPort
+            if let learned = learnedEndpoint(address: senderAddress, port: senderPort) {
+                record.learnedEndpoint = learned
             }
             peerRecords[state.deviceId] = record
+            let recordEndpoints = endpoints(for: record)
+            let previousKnown = knownPeers.first(where: { $0.id == state.deviceId })
+            knownPeers = LanKnownPeerStore.upsert(
+                knownPeers,
+                id: state.deviceId,
+                endpoints: recordEndpoints,
+                now: now
+            )
+            let endpointsChanged = previousKnown?.endpoints != recordEndpoints
+            if previousKnown == nil
+                || endpointsChanged
+                || now.timeIntervalSince(lastKnownPeerPersist) >= 30 {
+                LanKnownPeerStore.save(knownPeers, defaults: defaults, now: now)
+                lastKnownPeerPersist = now
+            }
             refreshPublishedPeers()
 
             let shouldApply = arbitrator.receive(
@@ -1447,6 +863,63 @@ final class LanSyncService: ObservableObject {
             ) {
                 sendCurrentState()
             }
+        }
+    }
+
+    private func learnedEndpoint(address: UInt32, port: UInt16) -> LanPeerEndpoint? {
+        guard address != 0, port != 0,
+              LanIPv4Address.isTransportAddress(address) else { return nil }
+        return LanPeerEndpoint(address: LanIPv4Address.format(address), port: Int(port))
+    }
+
+    private func endpoints(for record: LanPeerRecord) -> [LanPeerEndpoint] {
+        var raw = record.advertisedAddresses.map {
+            LanPeerEndpoint(address: $0, port: record.listenPort)
+        }
+        if let learned = record.learnedEndpoint {
+            raw.append(learned)
+        }
+        return LanKnownPeerStore.normalizedEndpoints(raw)
+    }
+
+    private func udpTarget(for endpoint: LanPeerEndpoint) -> LanUdpEndpoint? {
+        guard let address = LanIPv4Address.parseHostOrder(endpoint.address),
+              (1...65535).contains(endpoint.port) else { return nil }
+        return LanUdpEndpoint(address: address, port: UInt16(endpoint.port))
+    }
+
+    private func currentUnicastTargets() -> [LanUdpEndpoint] {
+        var targets: [LanUdpEndpoint] = []
+        var seen = Set<LanUdpEndpoint>()
+        for record in peerRecords.values {
+            for endpoint in endpoints(for: record) {
+                guard let target = udpTarget(for: endpoint),
+                      seen.insert(target).inserted else { continue }
+                targets.append(target)
+            }
+        }
+        for peer in knownPeers {
+            for endpoint in peer.endpoints {
+                guard let target = udpTarget(for: endpoint),
+                      seen.insert(target).inserted else { continue }
+                targets.append(target)
+            }
+        }
+        return targets
+    }
+
+    private func refreshLocalAddresses() {
+        let updated = LanNetworkInterfaces.localAddresses()
+        if updated != localAddresses {
+            localAddresses = updated
+        }
+    }
+
+    private func pruneKnownPeers() {
+        let pruned = LanKnownPeerStore.prune(knownPeers, now: Date())
+        if pruned != knownPeers {
+            knownPeers = pruned
+            LanKnownPeerStore.save(pruned, defaults: defaults)
         }
     }
 
@@ -1479,7 +952,9 @@ final class LanSyncService: ObservableObject {
             muted: current.muted,
             playback: current.playback,
             equalizer: current.equalizer,
-            nowPlaying: callbacks.readNowPlaying()
+            nowPlaying: callbacks.readNowPlaying(),
+            addresses: localAddresses,
+            listenPort: LanSyncProtocol.defaultListenPort
         )
         return LanSyncCodec.encodeState(packet)
     }
@@ -1488,10 +963,8 @@ final class LanSyncService: ObservableObject {
         guard started, let data = makeStateData() else { return }
         udpSocket?.sendMulticast(data)
         udpSocket?.sendBroadcast(data)
-        for record in peerRecords.values {
-            if let address = record.directAddress, address != 0 {
-                udpSocket?.sendUnicast(data, address: address, port: LanSyncProtocol.port)
-            }
+        for target in currentUnicastTargets() {
+            udpSocket?.sendUnicast(data, to: target)
         }
         for peer in bonjourPeers.values {
             peer.connection.send(data)
@@ -1515,6 +988,13 @@ final class LanSyncService: ObservableObject {
         }
         if let bonjour = bonjourPeers.removeValue(forKey: id) {
             bonjour.connection.cancel()
+            changed = true
+        }
+        let beforeKnown = knownPeers
+        knownPeers = LanKnownPeerStore.remove(knownPeers, id: id)
+        if knownPeers != beforeKnown {
+            LanKnownPeerStore.save(knownPeers, defaults: defaults)
+            lastKnownPeerPersist = Date()
             changed = true
         }
         if changed {

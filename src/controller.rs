@@ -1,7 +1,7 @@
 //! Application controller: station/quality selection, playback state, volume,
 //! mute handling, metadata events and configuration persistence.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 
@@ -17,7 +17,6 @@ use crate::model::{
     station_index, AppState, Config, EqDrag, MediaKey, Playback, Shortcut, TrayDeviceEntry,
     TrayState, UiEvent, UiHit, OFFICIAL_SITE, STATIONS, VOLUME_MAX,
 };
-use crate::platform;
 use crate::ui;
 
 pub struct Controller {
@@ -26,6 +25,7 @@ pub struct Controller {
     shared_station: SharedStation,
     tx: Sender<UiEvent>,
     lan: LanSync,
+    lan_clock_origin: Instant,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +193,23 @@ fn build_tray_devices(
     devices
 }
 
+fn open_url(url: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn();
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = url;
+    }
+}
+
 fn lan_snapshot_for(state: &AppState) -> LocalState {
     let playback = match state
         .selected
@@ -240,10 +257,10 @@ impl Controller {
             shared_station,
             tx,
             lan: LanSync::new(),
+            lan_clock_origin: Instant::now(),
         };
-        let now = Instant::now();
         let snapshot = lan_snapshot_for(&controller.state);
-        controller.lan.flush(now, &snapshot);
+        controller.lan.flush(Duration::ZERO, &snapshot);
         controller
     }
 
@@ -294,7 +311,7 @@ impl Controller {
     /// отправляет heartbeat/грязное состояние. Возвращает true, если UI
     /// требуется перерисовка.
     pub fn lan_tick(&mut self) -> bool {
-        let now = Instant::now();
+        let now = self.lan_clock_origin.elapsed();
         let snapshot = lan_snapshot_for(&self.state);
         let accepted = self.lan.poll(now, &snapshot);
         let mut changed = false;
@@ -932,7 +949,7 @@ impl Controller {
     }
 
     pub fn open_website(&mut self) {
-        platform::open_url(OFFICIAL_SITE);
+        open_url(OFFICIAL_SITE);
     }
 
     pub fn process_event(&mut self, event: UiEvent) -> bool {
@@ -1224,7 +1241,6 @@ mod tests {
                 platform: "android".to_string(),
                 rev: 1,
                 now_playing: None,
-                last_seen: Instant::now(),
             },
             PeerInfo {
                 device_id: "peer-a".to_string(),
@@ -1232,7 +1248,6 @@ mod tests {
                 platform: "macos".to_string(),
                 rev: 1,
                 now_playing: None,
-                last_seen: Instant::now(),
             },
         ];
         let devices = build_tray_devices(Some("peer-b"), "self-id", &peers);

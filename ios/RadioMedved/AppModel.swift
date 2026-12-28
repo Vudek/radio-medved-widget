@@ -3,6 +3,9 @@ import Combine
 
 @MainActor
 final class AppModel: ObservableObject {
+    /// Общий экземпляр для SwiftUI-сцены и CarPlay-сцены (iPhone).
+    static let shared = AppModel()
+
     let api = RadioAPI()
     let equalizer = EqualizerStore()
     let player: AudioPlayer
@@ -300,6 +303,25 @@ final class AppModel: ObservableObject {
 
     func rememberEmail(_ email: String) {
         defaults.set(email, forKey: "rm_last_email")
+    }
+
+    /// Включает станцию по id (в том числе из CarPlay) через AudioPlayer
+    /// с учётом LAN ownership/зеркалирования.
+    func switchToStation(_ channelId: String) {
+        let channel = channelForStation(channelId)
+        let quality: String
+        if channel.id == "zoomer" {
+            quality = "320"
+        } else if let current = player.current,
+                  current.kind == .live,
+                  current.channelId == channel.id,
+                  let existing = current.quality,
+                  existing == "128" || existing == "320" {
+            quality = existing
+        } else {
+            quality = "320"
+        }
+        player.playLive(channel: channel, quality: quality)
     }
 
     private func switchLiveStation(offset: Int) {

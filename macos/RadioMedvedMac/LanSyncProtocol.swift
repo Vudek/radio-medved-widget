@@ -7,6 +7,8 @@ import CoreFoundation
 enum LanSyncConstants {
     static let protocolVersion = 2
     static let udpPort: UInt16 = 47820
+    static let defaultListenPort = 47820
+    static let maxAdvertisedAddresses = 8
     static let multicastHost = "239.255.77.77"
     static let broadcastHost = "255.255.255.255"
     static let bonjourType = "_radiomedved._udp"
@@ -157,6 +159,68 @@ enum LanSyncNormalize {
         return LanSyncPlayback(station: station, quality: quality, playing: playing)
     }
 
+    /// Строгий IPv4-адрес без пробелов/ведущих нулей. Транспортные адреса
+    /// отбрасывают loopback (127/8), unspecified (0.0.0.0), multicast (224/4)
+    /// и broadcast (255.255.255.255); невалидные строки возвращают nil.
+    static func ipv4Address(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var octets: [Int] = []
+        octets.reserveCapacity(4)
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3, !(part.count > 1 && part.hasPrefix("0")) else {
+                return nil
+            }
+            var value = 0
+            for scalar in part.unicodeScalars {
+                guard scalar.value >= 48, scalar.value <= 57 else { return nil }
+                value = value * 10 + Int(scalar.value - 48)
+            }
+            guard value <= 255 else { return nil }
+            octets.append(value)
+        }
+        let first = octets[0]
+        let second = octets[1]
+        let third = octets[2]
+        let fourth = octets[3]
+        if first == 0 && second == 0 && third == 0 && fourth == 0 { return nil }
+        if first == 127 { return nil }
+        if first >= 224 && first <= 239 { return nil }
+        if first == 255 && second == 255 && third == 255 && fourth == 255 { return nil }
+        return "\(first).\(second).\(third).\(fourth)"
+    }
+
+    /// Нормализация транспортных addresses: trim/валидация IPv4, фильтр
+    /// loopback/unspecified/multicast/broadcast, дедупликация и лимит 8.
+    static func addresses(_ raw: [String]) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        result.reserveCapacity(min(raw.count, LanSyncConstants.maxAdvertisedAddresses))
+        for item in raw {
+            guard let normalized = ipv4Address(item) else { continue }
+            guard seen.insert(normalized).inserted else { continue }
+            result.append(normalized)
+            if result.count >= LanSyncConstants.maxAdvertisedAddresses { break }
+        }
+        return result
+    }
+
+    /// Безопасный разбор JSON-массива addresses: не-массивы и не-строки
+    /// игнорируются (старые v2-пакеты без поля получают []).
+    static func addresses(jsonValue raw: Any?) -> [String] {
+        guard let array = raw as? [Any] else { return [] }
+        return addresses(array.compactMap { $0 as? String })
+    }
+
+    /// listenPort 1…65535; отсутствующее/невалидное значение → 47820.
+    static func listenPort(_ raw: Int?) -> Int {
+        guard let raw = raw, (1...65535).contains(raw) else {
+            return LanSyncConstants.defaultListenPort
+        }
+        return raw
+    }
+
     /// Имя по умолчанию для macOS: «macOS · <hostname>» без домена .local.
     static func defaultMacDeviceName() -> String {
         let host = ProcessInfo.processInfo.hostName
@@ -210,9 +274,44 @@ struct LanSyncState: Equatable {
     var playback: LanSyncPlayback?
     var equalizer: LanSyncEqualizer
     var nowPlaying: LanSyncNowPlaying?
+    /// Транспортные метаданные (не входят в payload и не влияют на эхо/Lamport):
+    /// IPv4-адреса физических интерфейсов и порт unicast-приёма.
+    var addresses: [String]
+    var listenPort: Int
 
-    /// Синхронизируемая часть состояния без метаданных отправителя и часов:
-    /// по ней определяется, нужно ли реально применять изменения и трогать UI.
+    init(
+        deviceId: String,
+        deviceName: String,
+        platform: String,
+        rev: Int,
+        sentAt: Int64,
+        activeDeviceId: String?,
+        volume: Float,
+        muted: Bool,
+        playback: LanSyncPlayback?,
+        equalizer: LanSyncEqualizer,
+        nowPlaying: LanSyncNowPlaying?,
+        addresses: [String] = [],
+        listenPort: Int = 47820
+    ) {
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+        self.platform = platform
+        self.rev = rev
+        self.sentAt = sentAt
+        self.activeDeviceId = activeDeviceId
+        self.volume = volume
+        self.muted = muted
+        self.playback = playback
+        self.equalizer = equalizer
+        self.nowPlaying = nowPlaying
+        self.addresses = addresses
+        self.listenPort = listenPort
+    }
+
+    /// Синхронизируемая часть состояния без метаданных отправителя, часов и
+    /// транспортных адресов/порта: по ней определяется, нужно ли реально
+    /// применять изменения и трогать UI.
     var payload: LanSyncPayload {
         LanSyncPayload(
             activeDeviceId: activeDeviceId,
@@ -633,6 +732,8 @@ enum LanSyncCodec {
                 "deviceId": state.deviceId,
                 "deviceName": LanSyncNormalize.sanitizeDeviceName(state.deviceName, fallback: "macOS"),
                 "platform": state.platform,
+                "addresses": LanSyncNormalize.addresses(state.addresses),
+                "listenPort": LanSyncNormalize.listenPort(state.listenPort),
                 "rev": max(0, state.rev),
                 "sentAt": state.sentAt > 0 ? state.sentAt : nowMillis(),
                 "volume": Double(LanSyncNormalize.volume(state.volume)),
@@ -720,6 +821,8 @@ enum LanSyncCodec {
             let playback = parsePlayback(dict["playback"])
             let equalizer = parseEqualizer(dict["equalizer"])
             let nowPlaying = parseNowPlaying(dict["nowPlaying"])
+            let addresses = LanSyncNormalize.addresses(jsonValue: dict["addresses"])
+            let listenPort = LanSyncNormalize.listenPort(strictIntValue(dict["listenPort"]))
             let sentAt = int64Value(dict["sentAt"]) ?? 0
             let state = LanSyncState(
                 deviceId: deviceId,
@@ -732,7 +835,9 @@ enum LanSyncCodec {
                 muted: muted,
                 playback: playback,
                 equalizer: equalizer,
-                nowPlaying: nowPlaying
+                nowPlaying: nowPlaying,
+                addresses: addresses,
+                listenPort: listenPort
             )
             return .state(state)
         default:
@@ -807,6 +912,17 @@ enum LanSyncCodec {
             return parsed
         }
         return nil
+    }
+
+    /// Строго целое JSON-число (без строк и дробных значений) — для listenPort.
+    private static func strictIntValue(_ value: Any?) -> Int? {
+        guard let number = numberValue(value) else { return nil }
+        let double = number.doubleValue
+        guard double.isFinite,
+              double >= Double(Int.min),
+              double <= Double(Int.max),
+              double.rounded(.towardZero) == double else { return nil }
+        return Int(double)
     }
 
     private static func int64Value(_ value: Any?) -> Int64? {

@@ -14,6 +14,7 @@ class RadioApp : Application() {
     override fun onTerminate() {
         if (::container.isInitialized) {
             container.lanSync.stop()
+            container.cast.release()
         }
         super.onTerminate()
     }

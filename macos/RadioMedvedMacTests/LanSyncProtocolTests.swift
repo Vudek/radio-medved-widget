@@ -20,7 +20,9 @@ final class LanSyncProtocolTests: XCTestCase {
             gains: [7, 6, 4.5, 2, 0, 0, 0, 0, 0, 0],
             preampDb: -2,
             preset: "Bass Boost"
-        )
+        ),
+        addresses: [String] = [],
+        listenPort: Int = 47820
     ) -> LanSyncState {
         LanSyncState(
             deviceId: deviceId ?? selfId,
@@ -33,7 +35,9 @@ final class LanSyncProtocolTests: XCTestCase {
             muted: muted,
             playback: playback,
             equalizer: equalizer,
-            nowPlaying: LanSyncNowPlaying(title: "Love Out Loud", artist: "DASH BERLIN")
+            nowPlaying: LanSyncNowPlaying(title: "Love Out Loud", artist: "DASH BERLIN"),
+            addresses: addresses,
+            listenPort: listenPort
         )
     }
 
@@ -319,6 +323,179 @@ final class LanSyncProtocolTests: XCTestCase {
         for text in cases {
             XCTAssertNil(LanSyncCodec.decode(Data(text.utf8)), "Должен игнорироваться пакет: \(text)")
         }
+    }
+
+    // MARK: 1c. Transport metadata: addresses/listenPort (v2, backward compatible)
+
+    func testTransportMetadataRoundTrip() throws {
+        let state = makeState(
+            rev: 9,
+            activeDeviceId: "Active-Device",
+            addresses: ["192.168.1.25", "10.0.0.7"],
+            listenPort: 50000
+        )
+        let data = try XCTUnwrap(LanSyncCodec.encode(.state(state)))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((object["v"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual(object["addresses"] as? [String], ["192.168.1.25", "10.0.0.7"])
+        XCTAssertEqual((object["listenPort"] as? NSNumber)?.intValue, 50000)
+
+        guard case .state(let parsed)? = LanSyncCodec.decode(data) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(parsed.addresses, ["192.168.1.25", "10.0.0.7"])
+        XCTAssertEqual(parsed.listenPort, 50000)
+        XCTAssertEqual(parsed, state)
+    }
+
+    func testTransportMetadataDoesNotAffectPayloadEquality() {
+        let first = makeState(rev: 5, addresses: ["192.168.1.10"], listenPort: 50000)
+        let second = makeState(rev: 5, addresses: ["10.0.0.20"], listenPort: 47821)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(first.payload, second.payload)
+        // Метаданные/sentAt/rev/nowPlaying не входят в сравниваемый payload.
+        XCTAssertEqual(first.payload, makeState(rev: 999, addresses: [], listenPort: 1234).payload)
+    }
+
+    func testAddressesNormalizationFiltersDeduplicatesAndCaps() throws {
+        let raw: [String] = [
+            " 192.168.1.20 ",
+            "192.168.1.20",
+            "127.0.0.1",
+            "127.10.0.1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "239.255.77.77",
+            "255.255.255.255",
+            "192.168.1.256",
+            "192.168.1",
+            "192.168.1.1.1",
+            "01.2.3.4",
+            "not-an-ip",
+            "   ",
+            "10.0.0.5",
+        ]
+        XCTAssertEqual(LanSyncNormalize.addresses(raw), ["192.168.1.20", "10.0.0.5"])
+
+        let many = (1...12).map { "10.0.0.\($0)" }
+        let capped = LanSyncNormalize.addresses(many)
+        XCTAssertEqual(capped, [
+            "10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4",
+            "10.0.0.5", "10.0.0.6", "10.0.0.7", "10.0.0.8",
+        ])
+        XCTAssertEqual(LanSyncNormalize.ipv4Address("  192.168.0.10\n"), "192.168.0.10")
+        XCTAssertNil(LanSyncNormalize.ipv4Address("127.0.0.1"))
+        XCTAssertNil(LanSyncNormalize.ipv4Address("224.0.0.1"))
+        XCTAssertNil(LanSyncNormalize.ipv4Address("255.255.255.255"))
+
+        // Кодек нормализует addresses при encode и decode.
+        let state = makeState(
+            rev: 1,
+            addresses: [" 192.168.1.5 ", "192.168.1.5", "127.0.0.1", "224.0.0.1"]
+        )
+        let data = try XCTUnwrap(LanSyncCodec.encode(.state(state)))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["addresses"] as? [String], ["192.168.1.5"])
+        guard case .state(let decoded)? = LanSyncCodec.decode(data) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(decoded.addresses, ["192.168.1.5"])
+
+        let json = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"addresses":[" 192.168.1.9 ","127.0.0.1",42,"10.0.0.3"]}"#
+        guard case .state(let jsonDecoded)? = LanSyncCodec.decode(Data(json.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(jsonDecoded.addresses, ["192.168.1.9", "10.0.0.3"])
+    }
+
+    func testListenPortValidationAndDefaults() throws {
+        XCTAssertEqual(LanSyncNormalize.listenPort(nil), 47820)
+        XCTAssertEqual(LanSyncNormalize.listenPort(0), 47820)
+        XCTAssertEqual(LanSyncNormalize.listenPort(-5), 47820)
+        XCTAssertEqual(LanSyncNormalize.listenPort(65536), 47820)
+        XCTAssertEqual(LanSyncNormalize.listenPort(1), 1)
+        XCTAssertEqual(LanSyncNormalize.listenPort(65535), 65535)
+
+        // Невалидный listenPort в state при encode превращается в 47820.
+        let invalidState = makeState(rev: 2, listenPort: 70000)
+        let data = try XCTUnwrap(LanSyncCodec.encode(.state(invalidState)))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual((object["listenPort"] as? NSNumber)?.intValue, 47820)
+        guard case .state(let encodedDecoded)? = LanSyncCodec.decode(data) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(encodedDecoded.listenPort, 47820)
+        XCTAssertEqual(encodedDecoded.payload, invalidState.payload)
+
+        // Ноль/строка/отсутствие/неверный тип → 47820.
+        let invalidJSON = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"listenPort":0,"addresses":"192.168.1.1"}"#
+        guard case .state(let invalidDecoded)? = LanSyncCodec.decode(Data(invalidJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(invalidDecoded.listenPort, 47820)
+        XCTAssertEqual(invalidDecoded.addresses, [])
+
+        let boolPortJSON = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"listenPort":true}"#
+        guard case .state(let boolDecoded)? = LanSyncCodec.decode(Data(boolPortJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(boolDecoded.listenPort, 47820)
+
+        let fractionalPortJSON = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"listenPort":123.5}"#
+        guard case .state(let fractionalDecoded)? = LanSyncCodec.decode(Data(fractionalPortJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(fractionalDecoded.listenPort, 47820)
+
+        let stringPortJSON = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"listenPort":"12345"}"#
+        guard case .state(let stringDecoded)? = LanSyncCodec.decode(Data(stringPortJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(stringDecoded.listenPort, 47820)
+
+        let validJSON = #"{"v":2,"type":"state","deviceId":"remote","rev":1,"listenPort":65535,"addresses":["192.168.1.30"]}"#
+        guard case .state(let validDecoded)? = LanSyncCodec.decode(Data(validJSON.utf8)) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(validDecoded.listenPort, 65535)
+        XCTAssertEqual(validDecoded.addresses, ["192.168.1.30"])
+    }
+
+    func testOldV2PacketWithoutTransportFieldsStillDecodes() throws {
+        let oldJSON = #"""
+        {"v":2,"type":"state","deviceId":"remote","deviceName":"Old Peer","platform":"android","rev":4,"sentAt":1730000000000,"activeDeviceId":null,"volume":0.5,"muted":false,"playback":{"station":"medved","quality":"320","playing":true},"equalizer":{"enabled":false,"gains":[0,0,0,0,0,0,0,0,0,0],"preampDb":0,"preset":"Flat"}}
+        """#
+        guard case .state(let state)? = LanSyncCodec.decode(Data(oldJSON.utf8)) else {
+            XCTFail("Старый v2-пакет без addresses/listenPort должен декодироваться")
+            return
+        }
+        XCTAssertEqual(state.addresses, [])
+        XCTAssertEqual(state.listenPort, 47820)
+        XCTAssertEqual(state.deviceId, "remote")
+        XCTAssertEqual(state.volume, 0.5)
+        XCTAssertEqual(state.playback, LanSyncPlayback(station: "medved", quality: "320", playing: true))
+        XCTAssertNil(state.payload.activeDeviceId)
+
+        // Перекодирование добавляет явные поля, не меняя v=2 и payload.
+        let reencoded = try XCTUnwrap(LanSyncCodec.encode(.state(state)))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: reencoded) as? [String: Any])
+        XCTAssertEqual((object["v"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual(object["addresses"] as? [String], [String]())
+        XCTAssertEqual((object["listenPort"] as? NSNumber)?.intValue, 47820)
+        guard case .state(let roundTrip)? = LanSyncCodec.decode(reencoded) else {
+            XCTFail("Ожидался state")
+            return
+        }
+        XCTAssertEqual(roundTrip, state)
     }
 
     // MARK: 2. Lamport conflicts

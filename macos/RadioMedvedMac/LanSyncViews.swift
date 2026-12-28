@@ -220,6 +220,38 @@ struct PlaybackDevicePickerSheet: View {
                             .foregroundColor(rmTextSub)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
+
+                        RmGroupHeader(title: "Вывод звука этого устройства")
+                        RmListCard {
+                            HStack(alignment: .center, spacing: 12) {
+                                Image(systemName: "airplayaudio")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(rmAccentText)
+                                    .frame(width: 36, height: 36)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(rmFieldFill)
+                                    )
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("AirPlay и Bluetooth")
+                                        .rmTypography(.subheadline, weight: .semibold)
+                                        .foregroundColor(rmText)
+                                    Text("Системный вывод звука этого Mac: AirPlay, Bluetooth-наушники или колонки. Отдельно от выбора устройства LAN Sync.")
+                                        .rmTypography(.caption)
+                                        .foregroundColor(rmTextSub)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 4)
+                                AirPlayRoutePickerView()
+                                    .frame(width: 44, height: 44)
+                                    .accessibilityLabel("AirPlay и Bluetooth")
+                                    .help("Выбрать системный вывод звука (AirPlay или Bluetooth) для этого Mac")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 56)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 4)

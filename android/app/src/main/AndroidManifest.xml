@@ -28,6 +28,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.RadioMedved">
 
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="ru.radiomedved.app.cast.CastOptionsProvider" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

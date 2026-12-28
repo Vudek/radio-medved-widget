@@ -15,6 +15,7 @@ path = "src/main.rs"
 ab_glyph = "=0.2.33"
 crossbeam-channel = "=0.5.17"
 dirs = "=6.0.0"
+if-addrs = "=0.16.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
 serde = { version = "=1.0.230", features = ["derive"] }

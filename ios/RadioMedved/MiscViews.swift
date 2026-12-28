@@ -52,7 +52,8 @@ struct PlayerView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 RoutePickerButton()
                     .frame(width: 44, height: 44)
-                    .accessibilityLabel("Выбрать аудиовыход")
+                    .accessibilityLabel("Выбрать AirPlay или Bluetooth устройство")
+                    .accessibilityHint("Открывает системный выбор аудиовыхода этого устройства")
             }
         }
         .sheet(isPresented: $showDevicePicker) {
@@ -77,6 +78,8 @@ struct PlayerView: View {
                 showDevicePicker = true
             }
             .frame(maxWidth: 360)
+            SystemAudioOutputCard()
+                .frame(maxWidth: 360)
         }
         .frame(maxWidth: 520)
     }
@@ -95,6 +98,7 @@ struct PlayerView: View {
             PlayerDeviceSelectorBar(service: model.lanSync) {
                 showDevicePicker = true
             }
+            SystemAudioOutputCard()
             if isLive {
                 liveChannelSwitcher(current)
             }
@@ -124,6 +128,7 @@ struct PlayerView: View {
                 PlayerDeviceSelectorBar(service: model.lanSync) {
                     showDevicePicker = true
                 }
+                SystemAudioOutputCard()
                 if isLive {
                     liveChannelSwitcher(current)
                 }
@@ -379,7 +384,7 @@ struct PlayerView: View {
                     .foregroundColor(rmTextSub)
                     .frame(width: 42, alignment: .trailing)
             }
-            Text("Уровень радио синхронизируется с аккаунтом и устройствами в локальной сети. Системная громкость и аудиовыход — в Пункте управления или кнопкой маршрута в верхней панели.")
+            Text("Уровень радио синхронизируется с аккаунтом и устройствами в локальной сети. Системная громкость и аудиовыход (AirPlay/Bluetooth) — в Пункте управления или карточке «AirPlay и Bluetooth».")
                 .font(.caption)
                 .foregroundColor(rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)
@@ -388,16 +393,85 @@ struct PlayerView: View {
     }
 }
 
+/// Системный выбор аудиовыхода iOS/iPadOS (AirPlay, Bluetooth, динамики,
+/// наушники, USB). Работает независимо от LAN Sync activeDeviceId.
 private struct RoutePickerButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = .label
-        view.activeTintColor = .label
-        view.backgroundColor = .clear
+        configure(view)
         return view
     }
 
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        configure(uiView)
+    }
+
+    private func configure(_ view: AVRoutePickerView) {
+        view.prioritizesVideoDevices = false
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.tintColor = .label
+        view.activeTintColor = .systemOrange
+        view.accessibilityLabel = "Выбрать AirPlay или Bluetooth устройство"
+        view.accessibilityHint = "Открывает системный выбор аудиовыхода этого устройства"
+        view.accessibilityTraits = .button
+    }
+}
+
+/// Карточка «Вывод звука этого устройства»: системный маршрут (AirPlay /
+/// Bluetooth) отдельно от выбора активного устройства LAN Sync.
+private struct SystemAudioOutputCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Вывод звука этого устройства")
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(rmTextSub)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "airplayaudio")
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(rmAccentText)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(rmFieldFill)
+                        )
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AirPlay и Bluetooth")
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(rmText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Колонка, наушники или мультимедиа автомобиля")
+                            .font(.footnote)
+                            .foregroundColor(rmTextSub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    RoutePickerButton()
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Выбрать AirPlay или Bluetooth устройство")
+                        .accessibilityHint("Открывает системный выбор аудиовыхода этого устройства")
+                }
+                Text("Выбирает системный аудиовыход этого iPhone или iPad (AirPlay или Bluetooth) и не зависит от активного устройства LAN Sync. На iOS и iPadOS используется нативный AirPlay; Chromecast не поддерживается.")
+                    .font(.caption)
+                    .foregroundColor(rmTextSub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(rmBgElev)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(rmBorder, lineWidth: 1)
+            )
+        }
+    }
 }
 
 /// Inline-статус активного устройства эфира в плеере; открывает выбор устройства.
@@ -545,6 +619,7 @@ private struct LanDevicePickerSheet: View {
                             unavailableNotice
                         }
                         deviceList
+                        SystemAudioOutputCard()
                         footerNote
                     }
                     .padding(.horizontal, 20)

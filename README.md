@@ -8,8 +8,9 @@
   <b>Виджет-программа и приложение Radio Medved / Zoomer Radio</b><br>
   для Windows и Linux, Android, iPhone/iPad и macOS: прямой эфир, метаданные и
   обложки, 10-полосный эквалайзер, история, подкасты, поиск, аккаунт, тест
-  треков и локальная синхронизация между устройствами в одной сети с выбором
-  активного устройства воспроизведения.
+  треков, локальная синхронизация между устройствами в одной сети с выбором
+  активного устройства воспроизведения, а также вывод звука на AirPlay и
+  Bluetooth, CarPlay (только iPhone) и Chromecast (Android).
 </p>
 
 <p align="center">
@@ -37,14 +38,15 @@
 | Платформа | Что это | Технологии |
 | --- | --- | --- |
 | **Windows / Linux** | Виджет-программа в системном трее: компактное окно 360×432 в стиле Windows 10 Fluent / Flat, встроенный AAC-плеер, эквалайзер и настройки | Rust, `tiny-skia`, `rodio`/`cpal`, `symphonia`, GTK3 / Win32 |
-| **Android** | Приложение радиостанций для телефонов, планшетов и Android TV / Google TV: эфир, эквалайзер, подкасты, история, чарт, поиск, аккаунт, тест треков, медиа-уведомление и плитка быстрых настроек | Kotlin, Jetpack Compose, Material 3, Media3/ExoPlayer |
-| **iOS / iPadOS** | Универсальное приложение-компаньон для iPhone и iPad с тем же набором функций, нативным управлением воспроизведением и адаптивными iPad-раскладками | SwiftUI, AVFoundation, MediaPlayer, `MTAudioProcessingTap` |
-| **macOS** | Компактный виджет-окно в стиле iPhone-версии: тот же набор функций, строка состояния macOS, «Поверх всех окон» и LAN Sync | SwiftUI, AppKit, AVFoundation, MediaPlayer, `MTAudioProcessingTap` |
+| **Android** | Приложение радиостанций для телефонов, планшетов и Android TV / Google TV: эфир, эквалайзер, подкасты, история, чарт, поиск, аккаунт, тест треков, медиа-уведомление и плитка быстрых настроек; вывод на Chromecast и системные аудиовыходы | Kotlin, Jetpack Compose, Material 3, Media3/ExoPlayer, Google Cast SDK |
+| **iOS / iPadOS** | Универсальное приложение-компаньон для iPhone и iPad с тем же набором функций, нативным управлением воспроизведением, адаптивными iPad-раскладками и выводом на AirPlay/Bluetooth (CarPlay-аудио — только iPhone) | SwiftUI, AVFoundation, `AVRoutePickerView`, MediaPlayer, `MTAudioProcessingTap` |
+| **macOS** | Компактный виджет-окно в стиле iPhone-версии: тот же набор функций, строка состояния macOS, «Поверх всех окон», LAN Sync и вывод на AirPlay/Bluetooth | SwiftUI, AppKit, AVFoundation, `AVRoutePickerView`, MediaPlayer, `MTAudioProcessingTap` |
 
 Общая дизайн-система и доступность — в [`docs/DESIGN.md`](docs/DESIGN.md),
 Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS/iPadOS — в
 [`ios/DESIGN.md`](ios/DESIGN.md), macOS — в [`macos/DESIGN.md`](macos/DESIGN.md),
-протокол локальной синхронизации — в [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md).
+протокол локальной синхронизации — в [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md),
+маршруты вывода звука — в [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 Все скриншоты и превью собраны в [`docs/GALLERY.md`](docs/GALLERY.md).
 
 ## Desktop: виджет-программа для Windows и Linux
@@ -89,11 +91,19 @@ Android — в [`android/DESIGN.md`](android/DESIGN.md), iOS/iPadOS — в
   раз в 7 секунд; обложка WebP/JPEG/PNG кэшируется до смены трека.
 - **Настройки** сохраняются в JSON: громкость, mute, качество и эквалайзер.
 - **LAN Sync v2 (локальная сеть)**: автоматически находит другие Radio Medved в
-  одной сети (UDP 47820, multicast/broadcast), синхронизирует станцию,
-  качество, play/pause, громкость, mute и эквалайзер и позволяет выбрать в меню
-  трея «Устройство воспроизведения», на каком устройстве реально звучит эфир;
-  остальные работают пультами без локального звука. Протокол —
+  одной сети (UDP 47820, multicast/directed broadcast и прямой unicast),
+  синхронизирует станцию, качество, play/pause, громкость, mute и эквалайзер и
+  позволяет выбрать в меню трея «Устройство воспроизведения», на каком
+  устройстве реально звучит эфир; остальные работают пультами без локального
+  звука. Транспорт привязан к физическим LAN-интерфейсам и сохраняет известные
+  endpoints, поэтому устойчив к split/full-tunnel VPN (если VPN/firewall не
+  блокирует LAN client-to-client полностью). Протокол —
   [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md).
+- **Вывод звука**: только через системный аудиовыход ОС (WASAPI/ALSA/Pulse),
+  включая Bluetooth- и AirPlay-устройства, которые ОС представляет как
+  аудиовыходы; отдельного выбора устройства в приложении и нативных
+  AirPlay/CarPlay/Chromecast-отправителей нет. См.
+  [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 
 ### Управление (desktop)
 
@@ -182,10 +192,21 @@ TalkBack-семантика, Figtree в заголовках и акцентах
   устройства воспроизведения в плеере (кнопка устройства открывает список
   «Это устройство» + онлайн-устройства LAN). Звучит только выбранное
   устройство, остальные показывают общую сессию и управляют ею как пультом.
-  `MulticastSocket` + `MulticastLock`, `NsdManager` (`_radiomedved._udp`) для
-  Bonjour-совместимости с Apple, троттлинг ползунков и Lamport-конфликты без
-  эхо-петель. В «О проекте» — карточка «Локальная сеть · без шифрования» со
-  списком устройств.
+  `MulticastSocket` + `MulticastLock`, привязка сокета к не-VPN сети
+  Wi‑Fi/Ethernet, `NsdManager` (`_radiomedved._udp`) для Bonjour-совместимости
+  с Apple, directed broadcast/прямой unicast на объявленные `addresses`/
+  `listenPort` и сохранённые endpoints (устойчивость к VPN), троттлинг
+  ползунков и Lamport-конфликты без эхо-петель. В «О проекте» — карточка
+  «Локальная сеть · без шифрования» со списком устройств.
+- **Вывод звука**: Chromecast через Google Cast SDK (`CastOptionsProvider`,
+  обнаружение `MediaRouter`, трансляция живого AAC-потока на ресивер по
+  умолчанию `CC1AD845`; Google Play Services опциональны и корректно
+  обрабатываются при отсутствии). Bluetooth/USB/наушники — системный уровень
+  Android: показываются подключённые аудиовыходы и кнопки открытия настроек
+  Bluetooth/звука; приложение не может принудительно выбрать A2DP-маршрут.
+  AirPlay/CarPlay на Android не поддерживаются; Chromecast-ресивер не получает
+  локальный 10-полосный эквалайзер. Подробнее —
+  [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 
 <p align="center">
   <a href="docs/GALLERY.md"><img src="docs/images/android-home.png" width="180" alt="Android: главная (тёмная тема)"></a>
@@ -242,10 +263,19 @@ Increase Contrast, VoiceOver и тактильная обратная связь
   многоколоночные сетки, двухпанельные плеер и эквалайзер.
 - **LAN Sync v2**: автоматическая синхронизация по
   [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md) — Bonjour `_radiomedved._udp`
-  (`NetService` + `NWBrowser` + unicast `NWConnection`/`NWListener`) и
-  multicast/broadcast UDP 47820; в плеере iPhone/iPad — кнопка выбора
-  устройства и лист «Подключиться к устройству» с активным устройством и
-  подписью «Играет на …»; карточка «Локальная сеть» в «О проекте».
+  (`NetService` + `NWBrowser` + unicast `NWConnection`/`NWListener`), multicast/
+  directed broadcast UDP 47820, привязка к физическому интерфейсу
+  (`IP_BOUND_IF`/`IP_MULTICAST_IF`), прямой unicast на объявленные
+  `addresses`/`listenPort` и сохранённые endpoints (устойчивость к VPN); в
+  плеере iPhone/iPad — кнопка выбора устройства и лист с активным устройством
+  и подписью «Играет на …»; карточка «Локальная сеть» в «О проекте».
+- **Вывод звука**: AirPlay, Bluetooth и системный аудиовыход через нативный
+  `AVRoutePickerView` в плеере/листе устройства. CarPlay-аудио поддерживается
+  **только на iPhone** и требует одобренного Apple entitlement
+  `com.apple.developer.carplay-audio` (сцены/шаблоны CarPlay в приложении); на
+  iPad CarPlay недоступен. Chromecast не нативен для iOS — Google Cast SDK не
+  добавляется, для ТВ/аудиосистемы используется AirPlay. См.
+  [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 - **Сезонное и пасхалка**: новогодний логотип (25.12–08.01), кот в каждом
   десятом экране загрузки, иконки VK/Telegram и строка связи с разработчиком
   [@vudekosu](https://t.me/vudekosu).
@@ -305,9 +335,15 @@ Sideloadly / TrollStore) или собрать в Xcode со своей кома
 [`macos/DESIGN.md`](macos/DESIGN.md).
 
 - **LAN Sync v2**: Bonjour `_radiomedved._udp` (`NWListener`/`NWBrowser` +
-  unicast) и multicast/broadcast UDP 47820; выбор активного устройства в
+  unicast), multicast/directed broadcast UDP 47820, привязка к физическому
+  интерфейсу, прямой unicast на объявленные `addresses`/`listenPort` и
+  сохранённые endpoints (устойчивость к VPN); выбор активного устройства в
   плеере и в меню строки состояния, подпись «Играет на …», карточка «Локальная
   сеть» на главной и в «О проекте».
+- **Вывод звука**: AirPlay, Bluetooth и системный аудиовыход через нативный
+  `AVRoutePickerView` в выборе устройства/плеере. CarPlay на macOS недоступен,
+  нативного Chromecast-отправителя нет. См.
+  [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 - **Системные разрешения**: `NSLocalNetworkUsageDescription` и
   `NSBonjourServices`; App Sandbox для unsigned-сборки отключён (см.
   [`macos/README.md`](macos/README.md)).
@@ -369,11 +405,35 @@ macOS) автоматически находят друг друга в одно
   воспроизведения». При старте с нуля или если активный peer пропал, первое
   локальное действие с эфиром или выбор устройства автоматически назначают
   владельца; самопроизвольного включения звука на всех устройствах нет.
-- **Транспорт**: UDP 47820 — multicast `239.255.77.77` + broadcast
-  `255.255.255.255`; для Apple-платформ дополнительно Bonjour
-  `_radiomedved._udp` (TXT `v=2`, `id`, `name`, `platform`) с unicast
-  `NWConnection`/`NWListener`; на Android — `MulticastLock` и `NsdManager`.
-  Клиенты v1 игнорируются.
+- **Транспорт**: UDP 47820 — multicast `239.255.77.77`, directed subnet
+  broadcast на физических интерфейсах и broadcast `255.255.255.255`; для
+  Apple-платформ дополнительно Bonjour `_radiomedved._udp` (TXT `v=2`, `id`,
+  `name`, `platform`) с unicast `NWConnection`/`NWListener`; на Android —
+  `MulticastLock` и `NsdManager`. Аддитивное расширение v2 (тот же `v=2`,
+  старые v2-клиенты совместимы) добавляет необязательные транспортные поля
+  `addresses`/`listenPort` вне сравниваемого payload и прямой unicast на
+  объявленные адреса/порт, выученные endpoints и Bonjour-адреса. Сокеты
+  привязываются к физическим LAN-интерфейсам (VPN-интерфейсы `utun`, `ppp`,
+  `tun`, `tap`, `wg`, `tailscale` игнорируются), известные peer'ы сохраняются
+  локально и получают unicast hello при старте — это сохраняет работу при
+  split/full-tunnel VPN, меняющем default route/multicast/Bonjour. Клиенты v1
+  игнорируются.
+- **VPN-ограничение**: если VPN/firewall полностью блокирует client-to-client
+  трафик в LAN или ОС запрещает доступ к локальной сети, обойти это нельзя —
+  нужно разрешить локальную сеть/доступ, отключить LAN-blocking или настроить
+  split tunneling.
+- **Устройство воспроизведения и вывод звука**: `activeDeviceId` LAN Sync
+  выбирает, какое приложение владеет эфиром; «Вывод звука» — отдельный
+  локальный маршрут на активном устройстве: iOS/iPadOS — AirPlay/Bluetooth
+  через нативный `AVRoutePickerView` и CarPlay-аудио только на iPhone
+  (одобренный entitlement), без Chromecast; macOS — AirPlay/Bluetooth через
+  `AVRoutePickerView`, без CarPlay/Chromecast; Android — Chromecast через
+  Google Cast SDK (ресивер `CC1AD845`, опциональные Google Play Services) и
+  системные Bluetooth/настройки звука без принудительного A2DP; desktop —
+  системный аудиовыход ОС без нативных AirPlay/CarPlay/Chromecast. Громкость/
+  mute/эквалайзер синхронизируются как параметры приложения; Chromecast-ресивер
+  не получает локальный 10-полосный эквалайзер, а системный маршрут зависит от
+  ОС. Матрица — [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 - **Протокол**: компактный JSON, Lamport `rev` + детерминированный tie-break по
   `deviceId`, heartbeat 2 с, троттлинг ~40 мс, таймаут peer 6 с и `bye` при
   выходе. Полное описание и тест-требования — в
@@ -384,15 +444,46 @@ macOS) автоматически находят друг друга в одно
   (Android — «О проекте», iOS — «О проекте», macOS — главная/«О проекте»/меню
   строки состояния; desktop — меню трея).
 
+## Вывод звука
+
+Подробная матрица, настройка и ограничения — в
+[`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md). Кратко:
+
+- **iOS/iPadOS**: AirPlay, Bluetooth и системный вывод через нативный
+  `AVRoutePickerView` в плеере/листе устройства. CarPlay-аудио — только iPhone
+  и только при одобренном Apple entitlement `com.apple.developer.carplay-audio`
+  (сцены/шаблоны в приложении); на iPad CarPlay недоступен. Chromecast не
+  нативен для iOS, Google Cast SDK не добавляется — AirPlay остаётся нативным
+  Apple-маршрутом на ТВ/аудиосистему.
+- **macOS**: AirPlay и Bluetooth через нативный `AVRoutePickerView` в выборе
+  устройства/плеере; CarPlay недоступен, нативного Chromecast нет.
+- **Android**: Chromecast через Google Cast SDK (`CastOptionsProvider`,
+  `MediaRouter`, трансляция живого AAC-потока, ресивер по умолчанию
+  `CC1AD845`; при отсутствии Google Play Services приложение работает, а Cast
+  корректно отключается). Bluetooth/USB/наушники — системный вывод ОС:
+  показываются подключённые устройства и кнопки открытия настроек
+  Bluetooth/звука Android; приложение не может программно форсировать
+  A2DP-маршрут. AirPlay/CarPlay не поддерживаются.
+- **Desktop Windows/Linux**: только системный аудиовыход ОС (включая
+  Bluetooth/AirPlay-устройства, представленные в ОС); нативных
+  AirPlay/CarPlay/Chromecast-отправителей нет.
+
+Chromecast-ресивер воспроизводит AAC-поток сам и не имеет локального
+10-полосного эквалайзера; системный маршрут может иметь собственную громкость
+и обработку, зависящую от ОС.
+
 ## Галерея
 
 Полная галерея всех приложений — [`docs/GALLERY.md`](docs/GALLERY.md):
 7 desktop-превью, 12 реальных скриншотов Android (тёмная и светлая тема,
 плеер, эквалайзер, история, подкасты, поиск, трек, профиль, вход, «О проекте»),
 дизайн-макеты iPhone (5), iPad (5) и macOS-виджета (5), а также праздничные
-материалы. Селектор активного устройства LAN Sync v2 в плеерах и меню трея
-добавлен после съёмки/генерации этих изображений — как он устроен, описано в
-[`docs/DESIGN.md`](docs/DESIGN.md) и [`docs/LAN_SYNC.md`](docs/LAN_SYNC.md).
+материалы. Селектор активного устройства LAN Sync v2 в плеерах и меню трея и
+новые разделы «Вывод звука» (AirPlay/Bluetooth/CarPlay/Chromecast) добавлены
+после съёмки/генерации этих изображений — новые изображения не
+генерировались; как всё устроено, описано в [`docs/DESIGN.md`](docs/DESIGN.md),
+[`docs/LAN_SYNC.md`](docs/LAN_SYNC.md) и
+[`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 
 | Desktop (Windows/Linux) | Android | iOS / iPadOS (макет) | macOS (макет) |
 |:---:|:---:|:---:|:---:|
@@ -552,13 +643,13 @@ src/
   main.rs             CLI и точка входа
   model.rs            станции, качества, состояние UI/трея, конфиг
   equalizer.rs        10-полосный эквалайзер: настройки, пресеты, биквады
-  lan_sync.rs         LAN Sync v2: UDP multicast/broadcast, Lamport, peers, activeDeviceId
+  lan_sync.rs         LAN Sync v2: UDP multicast/broadcast/unicast, физические интерфейсы, Lamport, peers, activeDeviceId
   controller.rs       станции/качество, плей/пауза, громкость/mute, эквалайзер
   audio.rs            ADTS-парсер, AAC-декодер, очередь PCM, эквалайзер, rodio
   metadata.rs         now-playing API и обложки
   ui.rs               раскладка 360×432 (Fluent/Flat), hit-test, отрисовка tiny-skia
   platform/
-    mod.rs            абстракция платформ и открытие URL
+    mod.rs            абстракция платформ (запуск Linux/Windows)
     linux.rs          GTK3-окно + AppIndicator
     mpris.rs          медиа-кнопки Linux (MPRIS через GIO)
     windows.rs        winit/softbuffer + Win32-трей и меню
@@ -571,18 +662,21 @@ docs/
   GALLERY.md          галерея скриншотов и превью всех приложений
   DESIGN.md           обзор дизайн-системы desktop / Android / iOS / macOS
   LAN_SYNC.md         протокол локальной синхронизации LAN Sync v2
+  OUTPUT_ROUTES.md    вывод звука: AirPlay/Bluetooth, CarPlay (iPhone), Chromecast (Android), системный вывод
   images/             логотипы, скриншоты Android, превью desktop, макеты iOS/iPad/macOS
 android/              нативное Android-приложение (Kotlin, Compose, Media3) для телефонов, планшетов и Android TV
   app/src/main/java/ru/radiomedved/app/
     data/             API сайта, cookie-сессия, настройки, авторизация
-    audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor)
+    audio/            кастомный 10-полосный DSP-эквалайзер (Media3 AudioProcessor) и системные аудиовыходы
+    cast/             Chromecast: Google Cast SDK, CastOptionsProvider, CastOutputManager
     playback/         MediaSessionService, ExoPlayer, уведомление, плитка и метаданные
     sync/             LAN Sync v2: протокол, Lamport, активное устройство, MulticastSocket/NSD
     ui/               Compose-экраны, тема, адаптивные phone/tablet/TV раскладки
   DESIGN.md           дизайн-система и аудит Android
 ios/                  универсальное iPhone/iPad-приложение (SwiftUI, AVFoundation, MediaPlayer)
   project.yml         проект XcodeGen (TARGETED_DEVICE_FAMILY = 1,2)
-  RadioMedved/        исходники, LanSync.swift, ресурсы, Info.plist, ассеты
+  RadioMedved/        исходники, LanSync.swift/Protocol.swift, CarPlaySceneDelegate.swift, ресурсы, Info.plist, entitlements, ассеты
+  RadioMedvedTests/   XCTest чистых helper'ов LAN Sync (addresses/listenPort, peer store)
   DESIGN.md           дизайн-система, iPad-адаптация и аудит iOS
 macos/                компактный macOS-виджет в стиле iPhone (SwiftUI/AppKit, macOS 13+)
   project.yml         проект XcodeGen: приложение + XCTest протокола LAN Sync
@@ -598,8 +692,10 @@ macos/                компактный macOS-виджет в стиле iPho
   AppIndicator, ALSA/Pulse); полностью статической сборки GTK нет.
 - Поток живой, без перемотки. Пауза останавливает поток, продолжение
   переподключается к эфиру.
-- Аудио идёт через системное устройство вывода по умолчанию; выбор
-  конкретного устройства и запись эфира не предусмотрены.
+- Desktop-виджет выводит звук через системный аудиовыход ОС (WASAPI/ALSA/Pulse,
+  включая Bluetooth/AirPlay-устройства, представленные в ОС); отдельного выбора
+  аудиоустройства в приложении и нативных AirPlay/CarPlay/Chromecast-
+  отправителей нет; запись эфира не предусмотрена.
 - Для работы нужен интернет к `radiomedved.ru` и `air.radiomedved.ru`.
 - Desktop-виджет — компактное растровое окно без дерева доступности и обхода
   по `Tab`; доступность обеспечивается контрастом, хит-зонами, горячими
@@ -619,10 +715,25 @@ macos/                компактный macOS-виджет в стиле iPho
 - LAN Sync v2 работает только в локальной сети, без шифрования и авторизации;
   на iOS/macOS нужен доступ к локальной сети (`NSLocalNetworkUsageDescription`,
   Bonjour `_radiomedved._udp`), на Android — `CHANGE_WIFI_MULTICAST_STATE`.
-  Все устройства должны быть обновлены до v2 (клиенты v1 игнорируются). Сети с
-  изоляцией клиентов/VPN могут блокировать multicast/Bonjour. Ручной smoke-тест
-  синхронизации и переноса звука между реальными устройствами остаётся
-  обязательной проверкой после установки.
+  Клиенты v1 игнорируются; новые транспортные поля `addresses`/`listenPort`
+  аддитивны и сохраняют совместимость со старыми приложениями v2. Прямой
+  LAN-транспорт (физические интерфейсы, directed broadcast, unicast на
+  объявленные адреса/порт и сохранённые endpoints) обходит типичные проблемы
+  split/full-tunnel VPN с default route/multicast/Bonjour, но не может обойти
+  VPN/firewall, полностью блокирующий client-to-client трафик, или запрет
+  локальной сети со стороны ОС. Ручной smoke-тест синхронизации и переноса
+  звука между реальными устройствами остаётся обязательной проверкой после
+  установки.
+- Вывод звука: AirPlay/Bluetooth на Apple и Chromecast на Android требуют
+  ручной проверки на реальных устройствах и в реальной локальной сети.
+  CarPlay-аудио доступно только на iPhone и только при одобренном Apple
+  entitlement `com.apple.developer.carplay-audio`, на iPad CarPlay недоступен.
+  Chromecast требует доступных Google Play Services (при их отсутствии Cast
+  корректно отключается) и не получает локальный 10-полосный эквалайзер
+  приложения; телефон и Chromecast должны быть доступны друг другу в LAN.
+  Bluetooth на Android остаётся системным маршрутом — приложение не может
+  принудительно выбрать A2DP. Desktop не имеет нативных AirPlay/CarPlay/
+  Chromecast-отправителей. Подробнее — [`docs/OUTPUT_ROUTES.md`](docs/OUTPUT_ROUTES.md).
 
 ## AI-assisted
 

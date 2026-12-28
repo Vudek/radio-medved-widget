@@ -67,26 +67,55 @@ struct PlayerView: View {
     }
 
     private var playbackDeviceRow: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Устройство воспроизведения")
-                    .rmTypography(.caption)
-                    .foregroundColor(rmTextSub)
-                Text(deviceStatusText)
-                    .rmTypography(.subheadline, weight: .semibold)
-                    .foregroundColor(deviceStatusColor)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("Устройство воспроизведения: \(deviceStatusText)")
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Устройство воспроизведения")
+                        .rmTypography(.caption)
+                        .foregroundColor(rmTextSub)
+                    Text(deviceStatusText)
+                        .rmTypography(.subheadline, weight: .semibold)
+                        .foregroundColor(deviceStatusColor)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Устройство воспроизведения: \(deviceStatusText)")
+                }
+                Spacer(minLength: 4)
+                RmIconButton(
+                    systemName: "hifispeaker.2",
+                    accessibilityLabel: "Подключиться к устройству",
+                    size: 17,
+                    tint: rmAccentText
+                ) {
+                    showDevicePicker = true
+                }
             }
-            Spacer(minLength: 4)
-            RmIconButton(
-                systemName: "hifispeaker.2",
-                accessibilityLabel: "Подключиться к устройству",
-                size: 17,
-                tint: rmAccentText
-            ) {
-                showDevicePicker = true
+            RmDivider()
+                .padding(.vertical, 8)
+            HStack(spacing: 10) {
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(rmAccentText)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(rmFieldFill)
+                    )
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AirPlay и Bluetooth")
+                        .rmTypography(.subheadline, weight: .semibold)
+                        .foregroundColor(rmText)
+                    Text("Системный вывод звука этого Mac")
+                        .rmTypography(.caption)
+                        .foregroundColor(rmTextSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                AirPlayRoutePickerView()
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("AirPlay и Bluetooth")
+                    .help("Выбрать системный вывод звука (AirPlay или Bluetooth) для этого Mac")
             }
         }
         .rmCard(padding: 10, cornerRadius: 16)
@@ -157,7 +186,7 @@ struct PlayerView: View {
                 navigate(.equalizer)
             }
 
-            Text("Системная громкость, вывод звука и экран блокировки Mac управляются в Пункте управления macOS. Уровень радио меняет только громкость этого приложения.")
+            Text("Системная громкость и остальные параметры вывода звука Mac управляются в Пункте управления macOS; кнопка «AirPlay и Bluetooth» выбирает системный аудиовыход этого Mac. Уровень радио меняет только громкость этого приложения.")
                 .rmTypography(.caption)
                 .foregroundColor(rmTextSub)
                 .multilineTextAlignment(.center)
@@ -358,7 +387,7 @@ struct PlayerView: View {
                     .foregroundColor(rmTextSub)
                     .frame(width: 40, alignment: .trailing)
             }
-            Text("Уровень радио синхронизируется с аккаунтом и устройствами в локальной сети. Системная громкость и аудиовыход — в Пункте управления macOS.")
+            Text("Уровень радио синхронизируется с аккаунтом и устройствами в локальной сети. Системный вывод звука — кнопка «AirPlay и Bluetooth» или Пункт управления macOS.")
                 .rmTypography(.caption)
                 .foregroundColor(rmTextSub)
                 .fixedSize(horizontal: false, vertical: true)

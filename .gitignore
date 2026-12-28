@@ -4,3 +4,15 @@
 *.tmp
 *.swp
 .DS_Store
+
+# Local IDE/build artifacts
+.idea/
+*.iml
+.kotlin/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.apk
+*.aab
+*.ipa

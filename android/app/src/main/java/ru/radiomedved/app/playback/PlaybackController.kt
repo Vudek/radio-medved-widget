@@ -15,6 +15,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.radiomedved.app.R
+import ru.radiomedved.app.cast.CastOutput
+import ru.radiomedved.app.cast.CastPolicy
 import ru.radiomedved.app.data.Channel
 import ru.radiomedved.app.data.Episode
 import ru.radiomedved.app.data.Podcast
@@ -52,6 +55,8 @@ data class PlayerUiState(
     val volume: Float = 1f,
     val muted: Boolean = false,
     val error: String? = null,
+    val castDeviceName: String? = null,
+    val isCasting: Boolean = false,
 )
 
 class PlaybackController(
@@ -90,6 +95,14 @@ class PlaybackController(
     /** True when PlayerUiState mirrors a LAN live session while ExoPlayer has no live stream. */
     private var mirroringLanLive = false
     private var suppressListenerUpdates = false
+
+    /** Google Cast output attached by AppContainer; null keeps all playback local. */
+    private var castOutput: CastOutput? = null
+    private var castStateJob: Job? = null
+    private var lastCastConnectedId: String? = null
+
+    /** True while live radio is routed to Cast (local live ExoPlayer audio is stopped). */
+    private var castingLive = false
 
     private data class SavedRemoteLive(val station: String, val quality: String, val playing: Boolean)
     private var savedRemoteLive: SavedRemoteLive? = null
@@ -141,6 +154,252 @@ class PlaybackController(
         } finally {
             suppressListenerUpdates = false
         }
+    }
+
+    // --- Google Cast output (live radio only; podcasts/previews stay local) ---
+
+    fun attachCastOutput(output: CastOutput?) {
+        castStateJob?.cancel()
+        castStateJob = null
+        castOutput = output
+        if (output == null) {
+            lastCastConnectedId = null
+            if (castingLive) onCastSessionDisconnected()
+            return
+        }
+        castStateJob = scope.launch {
+            output.state.collect { castState ->
+                val device = castState.connectedDevice
+                if (device != null) {
+                    val key = "${device.id}|${device.name}"
+                    if (lastCastConnectedId != key) {
+                        lastCastConnectedId = key
+                        onCastSessionConnected(device.name)
+                    }
+                } else if (lastCastConnectedId != null || castingLive) {
+                    lastCastConnectedId = null
+                    onCastSessionDisconnected()
+                } else if (_state.value.isCasting || _state.value.castDeviceName != null) {
+                    syncCastUiFields(null)
+                }
+            }
+        }
+    }
+
+    fun connectCastDevice(deviceId: String) {
+        runOnMain {
+            val output = castOutput ?: return@runOnMain
+            val current = _state.value
+            val localOnly = current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW
+            if (localOnly) {
+                val decision = CastPolicy.decideConnect(
+                    isLocalOnly = true,
+                    isLive = false,
+                    isLanAudioOwner = true,
+                )
+                CastPolicy.connectBlockedMessage(decision)?.let { output.reportError(it) }
+                return@runOnMain
+            }
+            if (current.kind == PlaybackKind.LIVE) {
+                val channelId = normalizeStation(current.channelId)
+                if (channelId != null) {
+                    val wasOwner = isLanAudioOwner()
+                    val allowed = resolveLiveCommand(channelId, current.isPlaying)
+                    if (!allowed) {
+                        val decision = CastPolicy.decideConnect(
+                            isLocalOnly = false,
+                            isLive = true,
+                            isLanAudioOwner = false,
+                        )
+                        CastPolicy.connectBlockedMessage(decision)?.let { output.reportError(it) }
+                        return@runOnMain
+                    }
+                    if (!wasOwner && isLanAudioOwner()) onLocalChange?.invoke()
+                }
+            }
+            output.connect(deviceId)
+        }
+    }
+
+    fun disconnectCastDevice() {
+        runOnMain {
+            castOutput?.disconnect()
+        }
+    }
+
+    private fun hasCastSession(): Boolean =
+        castOutput?.state?.value?.connectedDevice != null || _state.value.isCasting
+
+    private fun syncCastUiFields(deviceName: String?) {
+        val current = _state.value
+        val isCasting = deviceName != null
+        if (current.isCasting == isCasting && current.castDeviceName == deviceName) return
+        _state.value = current.copy(isCasting = isCasting, castDeviceName = deviceName)
+    }
+
+    private fun onCastSessionConnected(deviceName: String) {
+        val current = _state.value
+        if (current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW) {
+            val decision = CastPolicy.decideConnect(
+                isLocalOnly = true,
+                isLive = false,
+                isLanAudioOwner = true,
+            )
+            CastPolicy.connectBlockedMessage(decision)?.let { castOutput?.reportError(it) }
+            castOutput?.disconnect()
+            return
+        }
+        if (current.kind == PlaybackKind.LIVE) {
+            val channelId = normalizeStation(current.channelId)
+            if (channelId != null) {
+                val channel = Channel.fallback.firstOrNull { it.id == channelId }
+                if (channel != null) {
+                    val wasOwner = isLanAudioOwner()
+                    val allowed = resolveLiveCommand(channelId, current.isPlaying)
+                    if (!allowed) {
+                        val decision = CastPolicy.decideConnect(
+                            isLocalOnly = false,
+                            isLive = true,
+                            isLanAudioOwner = false,
+                        )
+                        CastPolicy.connectBlockedMessage(decision)?.let { castOutput?.reportError(it) }
+                        castOutput?.disconnect()
+                        return
+                    }
+                    if (!wasOwner && isLanAudioOwner()) onLocalChange?.invoke()
+                    val quality = normalizeQualityForStation(channelId, current.quality)
+                    startCastingLive(channel, quality, current.isPlaying, deviceName)
+                    return
+                }
+            }
+        }
+        syncCastUiFields(deviceName)
+        castOutput?.setVolume(effectiveVolume(_state.value))
+    }
+
+    private fun onCastSessionDisconnected() {
+        val wasCasting = castingLive
+        castingLive = false
+        val currentBefore = _state.value
+        _state.value = currentBefore.copy(isCasting = false, castDeviceName = null)
+        if (!wasCasting) return
+        val channelId = normalizeStation(currentBefore.channelId)
+        val plan = CastPolicy.planDisconnect(
+            wasCastingLive = wasCasting,
+            isLiveKind = currentBefore.kind == PlaybackKind.LIVE,
+            hasStation = channelId != null,
+            wasPlaying = currentBefore.isPlaying,
+            isLanAudioOwner = isLanAudioOwner(),
+        )
+        when (plan) {
+            CastPolicy.DisconnectRestore.NONE -> Unit
+            CastPolicy.DisconnectRestore.LOCAL_PLAYING -> {
+                val channel = channelId?.let { id -> Channel.fallback.firstOrNull { it.id == id } }
+                if (channel != null) {
+                    val quality = normalizeQualityForStation(channel.id, currentBefore.quality)
+                    mirroringLanLive = false
+                    startLocalLive(channel, quality)
+                }
+            }
+            CastPolicy.DisconnectRestore.LOCAL_PAUSED -> {
+                val channel = channelId?.let { id -> Channel.fallback.firstOrNull { it.id == id } }
+                if (channel != null) {
+                    val quality = normalizeQualityForStation(channel.id, currentBefore.quality)
+                    mirroringLanLive = false
+                    pauseLocalLive(channel, quality)
+                }
+            }
+            CastPolicy.DisconnectRestore.MIRROR_LIVE -> {
+                val channel = channelId?.let { id -> Channel.fallback.firstOrNull { it.id == id } }
+                mirroringLanLive = true
+                releaseLocalAudioQuietly()
+                if (channel != null) {
+                    val quality = normalizeQualityForStation(channel.id, currentBefore.quality)
+                    updateMirroredLiveState(channel, quality, currentBefore.isPlaying)
+                } else {
+                    updateStoppedState()
+                }
+            }
+            CastPolicy.DisconnectRestore.MIRROR_STOPPED -> {
+                mirroringLanLive = true
+                releaseLocalAudioQuietly()
+                updateStoppedState()
+            }
+        }
+    }
+
+    private fun startCastingLive(
+        channel: Channel,
+        quality: String,
+        playing: Boolean,
+        deviceName: String?,
+    ) {
+        val normalizedQuality = normalizeQualityForStation(channel.id, quality)
+        castingLive = true
+        mirroringLanLive = false
+        prefs.edit()
+            .putString("last_channel", channel.id)
+            .putString("last_quality", normalizedQuality)
+            .apply()
+        releaseLocalAudioQuietly()
+        updateCastingLiveState(channel, normalizedQuality, playing, deviceName)
+        castOutput?.setVolume(effectiveVolume(_state.value))
+        val streamUrl = qualityStreamUrl(channel.id, normalizedQuality) +
+            "?t=${System.currentTimeMillis()}"
+        castOutput?.loadLive(
+            url = streamUrl,
+            title = channel.name,
+            artist = "Прямой эфир",
+            artworkUrl = channel.logoUrl,
+            autoplay = playing,
+        )
+    }
+
+    private fun updateCastingLiveState(
+        channel: Channel,
+        quality: String,
+        playing: Boolean,
+        deviceName: String?,
+    ) {
+        val normalizedQuality = normalizeQualityForStation(channel.id, quality)
+        val prev = _state.value
+        _state.value = prev.copy(
+            mediaId = "live:${channel.id}:$normalizedQuality",
+            kind = PlaybackKind.LIVE,
+            channelId = channel.id,
+            quality = normalizedQuality,
+            podcastId = null,
+            episodeId = null,
+            title = channel.name,
+            artist = "Прямой эфир",
+            artworkUrl = channel.logoUrl ?: localLogoUri(channel.id).toString(),
+            isPlaying = playing,
+            playWhenReady = playing,
+            isBuffering = false,
+            playbackState = if (playing) Player.STATE_READY else Player.STATE_IDLE,
+            positionMs = 0L,
+            durationMs = 0L,
+            bufferedPositionMs = 0L,
+            error = null,
+            castDeviceName = deviceName ?: prev.castDeviceName,
+            isCasting = true,
+        )
+    }
+
+    private fun endCastSessionForPolicy() {
+        val output = castOutput
+        val managerState = output?.state?.value
+        val hadCast = castingLive ||
+            _state.value.isCasting ||
+            managerState?.connectedDevice != null ||
+            managerState?.connectingDeviceId != null
+        castingLive = false
+        syncCastUiFields(null)
+        if (hadCast) output?.disconnect()
+    }
+
+    private fun endCastForLocalMedia() {
+        endCastSessionForPolicy()
     }
 
     private fun connect() {
@@ -301,7 +560,7 @@ class PlaybackController(
     }
 
     private fun localLiveIsPlaying(channelId: String, quality: String): Boolean {
-        if (mirroringLanLive) return false
+        if (mirroringLanLive || castingLive) return false
         val current = _state.value
         if (current.kind != PlaybackKind.LIVE || current.channelId != channelId ||
             normalizeQualityForStation(channelId, current.quality) != quality || !current.isPlaying
@@ -400,6 +659,7 @@ class PlaybackController(
         val normalizedQuality = normalizeQualityForStation(channel.id, quality)
         val applyLocally = resolveLiveCommand(channel.id, playing = true)
         if (!applyLocally) {
+            if (castingLive || hasCastSession()) endCastSessionForPolicy()
             mirroringLanLive = true
             releaseLocalAudioQuietly()
             prefs.edit()
@@ -407,6 +667,8 @@ class PlaybackController(
                 .putString("last_quality", normalizedQuality)
                 .apply()
             updateMirroredLiveState(channel, normalizedQuality, playing = true)
+        } else if (hasCastSession()) {
+            startCastingLive(channel, normalizedQuality, playing = true, deviceName = castOutput?.state?.value?.connectedDevice?.name)
         } else {
             startLocalLive(channel, normalizedQuality)
         }
@@ -419,6 +681,7 @@ class PlaybackController(
 
     fun playEpisode(podcast: Podcast, episode: Episode) {
         val url = episode.previewUrl ?: return
+        endCastForLocalMedia()
         rememberCurrentRemoteMirror()
         mirroringLanLive = false
         withController { player ->
@@ -471,6 +734,7 @@ class PlaybackController(
         mediaId: String,
         notifyLocal: Boolean,
     ) {
+        endCastForLocalMedia()
         rememberCurrentRemoteMirror()
         mirroringLanLive = false
         withController { player ->
@@ -567,9 +831,22 @@ class PlaybackController(
                 .putString("last_quality", quality)
                 .apply()
             if (!applyLocally) {
+                if (castingLive || hasCastSession()) endCastSessionForPolicy()
                 mirroringLanLive = true
                 releaseLocalAudioQuietly()
                 updateMirroredLiveState(channel, quality, targetPlaying)
+            } else if (hasCastSession()) {
+                val deviceName = castOutput?.state?.value?.connectedDevice?.name
+                if (targetPlaying) {
+                    // Resuming live radio reconnects to the live edge on Cast too.
+                    startCastingLive(channel, quality, true, deviceName)
+                } else {
+                    castingLive = true
+                    mirroringLanLive = false
+                    releaseLocalAudioQuietly()
+                    updateCastingLiveState(channel, quality, false, deviceName)
+                    castOutput?.pause()
+                }
             } else if (targetPlaying) {
                 // Resuming live radio reconnects to the live edge.
                 startLocalLive(channel, quality)
@@ -604,10 +881,15 @@ class PlaybackController(
         val applyLocally = resolveLiveCommand(null, playing = false)
         if (!applyLocally) {
             // Active remote peer: mirror the stop command, never touch local ExoPlayer.
+            if (castingLive || hasCastSession()) endCastSessionForPolicy()
             mirroringLanLive = true
             updateStoppedState()
             if (hadMedia || current.kind == PlaybackKind.LIVE) onLocalChange?.invoke()
             return
+        }
+        if (hasCastSession()) {
+            castingLive = false
+            castOutput?.stop()
         }
         mirroringLanLive = false
         releaseLocalAudioQuietly()
@@ -631,6 +913,7 @@ class PlaybackController(
             .apply()
         _state.value = current.copy(volume = clamped, muted = false)
         controller?.volume = clamped
+        castOutput?.setVolume(clamped)
         if (syncServer) onVolumeChanged?.invoke(clamped)
         onLocalChange?.invoke()
     }
@@ -650,11 +933,13 @@ class PlaybackController(
                 .apply()
             _state.value = current.copy(volume = restored, muted = false)
             controller?.volume = restored
+            castOutput?.setVolume(restored)
             if (restored != current.volume) onVolumeChanged?.invoke(restored)
         } else {
             prefs.edit().putBoolean("muted", true).apply()
             _state.value = current.copy(muted = true)
             controller?.volume = 0f
+            castOutput?.setVolume(0f)
         }
         onLocalChange?.invoke()
     }
@@ -667,7 +952,9 @@ class PlaybackController(
             if (current.volume == clamped) return@runOnMain
             prefs.edit().putFloat("volume", clamped).apply()
             _state.value = current.copy(volume = clamped)
-            controller?.volume = if (current.muted) 0f else clamped
+            val effective = if (current.muted) 0f else clamped
+            controller?.volume = effective
+            castOutput?.setVolume(effective)
         }
     }
 
@@ -688,6 +975,7 @@ class PlaybackController(
             }
             val effective = if (muted) 0f else clamped
             if (controller?.volume != effective) controller?.volume = effective
+            castOutput?.setVolume(effective)
         }
     }
 
@@ -701,11 +989,15 @@ class PlaybackController(
      */
     fun applyLocalOwnershipSelection(isSelfActive: Boolean) {
         runOnMain {
-            val current = _state.value
-            if (current.kind == PlaybackKind.EPISODE || current.kind == PlaybackKind.PREVIEW) {
+            val initial = _state.value
+            if (initial.kind == PlaybackKind.EPISODE || initial.kind == PlaybackKind.PREVIEW) {
                 return@runOnMain
             }
             if (!isSelfActive) {
+                if (castingLive || hasCastSession() || initial.isCasting) {
+                    endCastSessionForPolicy()
+                }
+                val current = _state.value
                 mirroringLanLive = true
                 releaseLocalAudioQuietly()
                 if (current.kind == PlaybackKind.LIVE) {
@@ -723,17 +1015,33 @@ class PlaybackController(
                 }
                 return@runOnMain
             }
+            val current = _state.value
             when (current.kind) {
                 PlaybackKind.LIVE -> {
                     val channelId = normalizeStation(current.channelId)
                     if (channelId == null) {
                         mirroringLanLive = false
+                        if (hasCastSession()) {
+                            castingLive = false
+                            castOutput?.stop()
+                        }
                         releaseLocalAudioQuietly()
                         updateStoppedState()
                         return@runOnMain
                     }
                     val channel = Channel.fallback.firstOrNull { it.id == channelId } ?: return@runOnMain
                     val quality = normalizeQualityForStation(channelId, current.quality)
+                    if (hasCastSession()) {
+                        val deviceName = castOutput?.state?.value?.connectedDevice?.name
+                        if (current.isPlaying) {
+                            if (castingLive) return@runOnMain
+                            startCastingLive(channel, quality, true, deviceName)
+                        } else {
+                            if (castingLive) return@runOnMain
+                            startCastingLive(channel, quality, false, deviceName)
+                        }
+                        return@runOnMain
+                    }
                     if (current.isPlaying) {
                         if (localLiveIsPlaying(channelId, quality)) return@runOnMain
                         startLocalLive(channel, quality)
@@ -779,11 +1087,15 @@ class PlaybackController(
                 "320"
             }
             if (!activeIsSelf) {
+                if (castingLive || hasCastSession() || current.isCasting) {
+                    endCastSessionForPolicy()
+                }
+                val cur = _state.value
                 val wasMirroring = mirroringLanLive
                 mirroringLanLive = true
                 releaseLocalAudioQuietly()
                 if (normalizedStation == null) {
-                    if (current.kind != PlaybackKind.NONE || current.mediaId != null) {
+                    if (cur.kind != PlaybackKind.NONE || cur.mediaId != null) {
                         updateStoppedState()
                     }
                     return@runOnMain
@@ -794,18 +1106,26 @@ class PlaybackController(
                     .putString("last_quality", normalizedQuality)
                     .apply()
                 val sameMirror = wasMirroring &&
-                    current.kind == PlaybackKind.LIVE &&
-                    current.channelId == normalizedStation &&
-                    normalizeQualityForStation(normalizedStation, current.quality) == normalizedQuality &&
-                    current.mediaId == "live:$normalizedStation:$normalizedQuality" &&
-                    current.isPlaying == playing &&
-                    current.playWhenReady == playing
+                    cur.kind == PlaybackKind.LIVE &&
+                    cur.channelId == normalizedStation &&
+                    normalizeQualityForStation(normalizedStation, cur.quality) == normalizedQuality &&
+                    cur.mediaId == "live:$normalizedStation:$normalizedQuality" &&
+                    cur.isPlaying == playing &&
+                    cur.playWhenReady == playing
                 if (!sameMirror) {
                     updateMirroredLiveState(channel, normalizedQuality, playing)
                 }
                 return@runOnMain
             }
             if (normalizedStation == null) {
+                if (hasCastSession()) {
+                    castingLive = false
+                    mirroringLanLive = false
+                    castOutput?.stop()
+                    releaseLocalAudioQuietly()
+                    updateStoppedState()
+                    return@runOnMain
+                }
                 val sameStopped = current.kind == PlaybackKind.NONE &&
                     current.mediaId == null &&
                     controller?.currentMediaItem == null &&
@@ -817,6 +1137,29 @@ class PlaybackController(
                 return@runOnMain
             }
             val channel = Channel.fallback.firstOrNull { it.id == normalizedStation } ?: return@runOnMain
+            if (hasCastSession()) {
+                val deviceName = castOutput?.state?.value?.connectedDevice?.name
+                val sameCastLive = current.kind == PlaybackKind.LIVE &&
+                    current.channelId == normalizedStation &&
+                    normalizeQualityForStation(normalizedStation, current.quality) == normalizedQuality
+                if (playing) {
+                    if (!ownershipChanged && sameCastLive && current.isPlaying && castingLive) {
+                        return@runOnMain
+                    }
+                    startCastingLive(channel, normalizedQuality, true, deviceName)
+                } else {
+                    if (!ownershipChanged && sameCastLive && !current.isPlaying && castingLive) {
+                        return@runOnMain
+                    }
+                    if (sameCastLive && castingLive && current.isPlaying) {
+                        updateCastingLiveState(channel, normalizedQuality, false, deviceName)
+                        castOutput?.pause()
+                    } else {
+                        startCastingLive(channel, normalizedQuality, false, deviceName)
+                    }
+                }
+                return@runOnMain
+            }
             val sameLive = current.kind == PlaybackKind.LIVE &&
                 current.channelId == normalizedStation &&
                 normalizeQualityForStation(normalizedStation, current.quality) == normalizedQuality &&
@@ -847,7 +1190,7 @@ class PlaybackController(
     }
 
     private fun updateState() {
-        if (mirroringLanLive || suppressListenerUpdates) return
+        if (mirroringLanLive || castingLive || suppressListenerUpdates) return
         // ExoPlayer is never the source of truth for a live session owned by a peer.
         if (_state.value.kind == PlaybackKind.LIVE && !isLanAudioOwner()) return
         val player = controller ?: return
@@ -904,6 +1247,8 @@ class PlaybackController(
             volume = current.volume.coerceIn(0f, 1f),
             muted = current.muted,
             error = player.playerError?.message,
+            castDeviceName = current.castDeviceName,
+            isCasting = current.isCasting,
         )
     }
 }

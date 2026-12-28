@@ -58,6 +58,10 @@ data class LanStatePacket(
     val playback: LanPlayback? = null,
     val equalizer: LanEqualizer = LanEqualizer(),
     val nowPlaying: LanNowPlaying? = null,
+    /** Transport metadata only: advertised local IPv4 addresses (never part of payload equality). */
+    val addresses: List<String> = emptyList(),
+    /** Transport metadata only: UDP listen port (1..65535, default 47820). */
+    val listenPort: Int = LAN_PORT,
 )
 
 @Serializable

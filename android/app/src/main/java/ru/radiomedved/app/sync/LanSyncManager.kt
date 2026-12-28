@@ -45,6 +45,8 @@ private data class Transport(
     val lock: WifiManager.MulticastLock?,
     val multicastAddress: InetAddress,
     val broadcastAddress: InetAddress,
+    val localAddresses: List<String>,
+    val directedBroadcasts: List<InetAddress>,
 )
 
 private data class NsdEndpoint(
@@ -81,6 +83,11 @@ class LanSyncManager(
         nowMs = System.currentTimeMillis(),
     )
 
+    private val knownPeersStore = KnownLanPeersStore(
+        initial = LanKnownPeersCodec.decode(prefs.getString("known_peers", null)),
+        selfDeviceId = deviceId,
+    )
+
     private val _peers = MutableStateFlow<Map<String, LanPeer>>(core.peersSnapshot())
     val peers: StateFlow<Map<String, LanPeer>> = _peers.asStateFlow()
 
@@ -103,6 +110,8 @@ class LanSyncManager(
     private var multicastLock: WifiManager.MulticastLock? = null
     private var multicastAddress: InetAddress? = null
     private var broadcastAddress: InetAddress? = null
+    private var localAddresses: List<String> = emptyList()
+    private var directedBroadcasts: List<InetAddress> = emptyList()
 
     private var receiveJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -166,6 +175,8 @@ class LanSyncManager(
             multicastLock = transport.lock
             multicastAddress = transport.multicastAddress
             broadcastAddress = transport.broadcastAddress
+            localAddresses = transport.localAddresses
+            directedBroadcasts = transport.directedBroadcasts
             _active.value = true
             val nowMs = System.currentTimeMillis()
             core.touchSelf(nowMs, nowPlaying = currentNowPlaying(), deviceName = deviceName, platform = platform)
@@ -189,19 +200,36 @@ class LanSyncManager(
                     acquire()
                 }
             }.getOrNull()
+            val snapshot = runCatching { AndroidLanEnvironment.snapshot(appContext) }.getOrNull()
             val created = MulticastSocket(null)
             sock = created
             created.reuseAddress = true
             created.broadcast = true
+            // Bind to the non-VPN physical network where supported; fall back to
+            // the default routing table if binding is unavailable/fails.
+            if (snapshot?.network != null) {
+                AndroidLanEnvironment.bindSocketToNetwork(created, snapshot.network)
+            }
             created.bind(InetSocketAddress(LAN_PORT))
             runCatching { created.timeToLive = 1 }
             // MulticastSocket.setLoopbackMode(disable): false enables loopback.
             runCatching { created.loopbackMode = false }
             created.soTimeout = RECEIVE_TIMEOUT_MS
-            joinMulticastGroup(created)
+            joinMulticastGroup(created, snapshot)
             val multicast = InetAddress.getByName(LAN_MULTICAST_GROUP)
             val broadcast = InetAddress.getByName(LAN_BROADCAST_ADDRESS)
-            return Transport(created, lock, multicast, broadcast)
+            val directed = snapshot?.broadcastAddresses.orEmpty().mapNotNull { host ->
+                if (!LanEnvironment.isDirectedBroadcastTarget(host)) return@mapNotNull null
+                runCatching { InetAddress.getByName(host) }.getOrNull()
+            }.distinct()
+            return Transport(
+                socket = created,
+                lock = lock,
+                multicastAddress = multicast,
+                broadcastAddress = broadcast,
+                localAddresses = snapshot?.addresses.orEmpty(),
+                directedBroadcasts = directed,
+            )
         } catch (t: Throwable) {
             runCatching { sock?.close() }
             runCatching { lock?.release() }
@@ -210,18 +238,35 @@ class LanSyncManager(
     }
 
     @Suppress("DEPRECATION")
-    private fun joinMulticastGroup(sock: MulticastSocket) {
+    private fun joinMulticastGroup(sock: MulticastSocket, snapshot: AndroidLanSnapshot?) {
         val group = runCatching { InetAddress.getByName(LAN_MULTICAST_GROUP) }.getOrNull() ?: return
         val interfaces = runCatching {
             NetworkInterface.getNetworkInterfaces()?.let { Collections.list(it) }.orEmpty()
         }.getOrDefault(emptyList())
-        var joined = false
+        val byName = LinkedHashMap<String, NetworkInterface>()
+        val descriptors = ArrayList<LanInterfaceDescriptor>()
         for (iface in interfaces) {
-            val supportsIpv4Multicast = runCatching {
-                iface.isUp && iface.supportsMulticast() &&
-                    Collections.list(iface.inetAddresses).any { it is Inet4Address }
-            }.getOrDefault(false)
-            if (!supportsIpv4Multicast) continue
+            val descriptor = runCatching {
+                val name = iface.name
+                byName[name] = iface
+                LanInterfaceDescriptor(
+                    name = name,
+                    isUp = iface.isUp,
+                    supportsMulticast = iface.supportsMulticast(),
+                    isLoopback = iface.isLoopback,
+                    isVirtual = iface.isVirtual,
+                    hasIpv4 = Collections.list(iface.inetAddresses).any { it is Inet4Address },
+                )
+            }.getOrNull() ?: continue
+            descriptors += descriptor
+        }
+        val ordered = LanEnvironment.selectMulticastInterfaces(
+            interfaces = descriptors,
+            preferredNames = snapshot?.preferredInterfaceNames.orEmpty(),
+        )
+        var joined = false
+        for (descriptor in ordered) {
+            val iface = byName[descriptor.name] ?: continue
             if (runCatching { sock.joinGroup(InetSocketAddress(group, LAN_PORT), iface) }.isSuccess) {
                 joined = true
             }
@@ -247,8 +292,10 @@ class LanSyncManager(
                     val raw = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
                     val message = LanProtocol.decode(raw) ?: continue
                     if (message.deviceId() == deviceId) continue
+                    val senderHost = packet.address?.hostAddress
+                    val senderPort = packet.port
                     scope.launch(Dispatchers.Main.immediate) {
-                        if (running.get()) handleMessage(message)
+                        if (running.get()) handleMessage(message, senderHost, senderPort)
                     }
                 } catch (_: SocketTimeoutException) {
                     // Loop to re-check cancellation.
@@ -440,47 +487,104 @@ class LanSyncManager(
             playback = payload.playback,
             equalizer = payload.equalizer,
             nowPlaying = currentNowPlaying(),
+            addresses = localAddresses,
+            listenPort = LAN_PORT,
         )
     }
 
     private fun sendCurrentState() {
         if (!running.get()) return
         val bytes = LanProtocol.encodeState(buildStatePacket()).toByteArray(Charsets.UTF_8)
-        sendBytes(bytes, nsdTargets.values.toList())
+        sendBytes(bytes)
     }
 
-    private fun sendBytes(bytes: ByteArray, targets: List<NsdEndpoint>) {
+    private fun currentUnicastTargets(): List<LanEndpoint> {
+        val nsdEndpoints = nsdTargets.values.map { LanEndpoint(it.host, it.port) }
+        return LanEnvironment.unicastTargets(
+            nsdEndpoints = nsdEndpoints,
+            knownPeers = knownPeersStore.snapshot(),
+            excludeAddresses = localAddresses.toSet(),
+        )
+    }
+
+    private fun sendBytes(bytes: ByteArray) {
         val sock = socket ?: return
         val multicast = multicastAddress
         val broadcast = broadcastAddress
+        val directed = directedBroadcasts
+        val targets = currentUnicastTargets()
         scope.launch(Dispatchers.IO) {
             sendMutex.withLock {
                 if (sock.isClosed || !running.get()) return@withLock
-                if (multicast != null) {
-                    runCatching {
-                        sock.send(DatagramPacket(bytes, bytes.size, multicast, LAN_PORT))
-                    }
-                }
-                if (broadcast != null) {
-                    runCatching {
-                        sock.send(DatagramPacket(bytes, bytes.size, broadcast, LAN_PORT))
-                    }
-                }
-                for (target in targets) {
-                    runCatching {
-                        val address = InetAddress.getByName(target.host)
-                        sock.send(DatagramPacket(bytes, bytes.size, address, target.port))
-                    }
-                }
+                sendPackets(sock, bytes, multicast, broadcast, directed, targets)
             }
         }
     }
 
-    private fun handleMessage(message: LanMessage) {
+    private fun sendPackets(
+        sock: MulticastSocket,
+        bytes: ByteArray,
+        multicast: InetAddress?,
+        broadcast: InetAddress?,
+        directed: List<InetAddress>,
+        targets: List<LanEndpoint>,
+    ) {
+        multicast?.let { address ->
+            runCatching { sock.send(DatagramPacket(bytes, bytes.size, address, LAN_PORT)) }
+        }
+        broadcast?.let { address ->
+            runCatching { sock.send(DatagramPacket(bytes, bytes.size, address, LAN_PORT)) }
+        }
+        for (address in directed) {
+            runCatching { sock.send(DatagramPacket(bytes, bytes.size, address, LAN_PORT)) }
+        }
+        for (target in targets) {
+            runCatching {
+                val address = InetAddress.getByName(target.host)
+                sock.send(DatagramPacket(bytes, bytes.size, address, target.port))
+            }
+        }
+    }
+
+    private fun rememberPeerEndpoint(
+        deviceId: String,
+        deviceName: String,
+        endpoints: List<LanEndpoint>,
+        nowMs: Long,
+    ) {
+        if (deviceId == this.deviceId || endpoints.isEmpty()) return
+        if (knownPeersStore.upsert(deviceId, deviceName, endpoints, nowMs)) {
+            persistKnownPeers()
+        }
+    }
+
+    private fun forgetPeer(deviceId: String) {
+        if (knownPeersStore.remove(deviceId)) {
+            persistKnownPeers()
+        }
+    }
+
+    private fun persistKnownPeers() {
+        runCatching {
+            prefs.edit()
+                .putString("known_peers", LanKnownPeersCodec.encode(knownPeersStore.snapshot()))
+                .apply()
+        }
+    }
+
+    private fun handleMessage(message: LanMessage, senderHost: String?, senderPort: Int?) {
         if (!running.get()) return
         val nowMs = System.currentTimeMillis()
         when (message) {
             is LanMessage.State -> {
+                val senderEndpoint = LanEnvironment.lanEndpointOrNull(senderHost, senderPort)
+                val learned = LanEnvironment.endpointsFromState(senderEndpoint, message.packet)
+                rememberPeerEndpoint(
+                    deviceId = message.packet.deviceId,
+                    deviceName = message.packet.deviceName,
+                    endpoints = learned,
+                    nowMs = nowMs,
+                )
                 val decision = core.onState(message.packet, currentPayload(), nowMs)
                 if (decision.ignored) return
                 core.touchSelf(nowMs, nowPlaying = currentNowPlaying(), deviceName = deviceName, platform = platform)
@@ -498,6 +602,11 @@ class LanSyncManager(
                 }
             }
             is LanMessage.Bye -> {
+                forgetPeer(message.packet.deviceId)
+                nsdTargets.entries
+                    .filter { it.value.deviceId == message.packet.deviceId }
+                    .map { it.key }
+                    .forEach { nsdTargets.remove(it) }
                 if (core.onBye(message.packet.deviceId)) {
                     publishPeers()
                 }
@@ -550,25 +659,15 @@ class LanSyncManager(
         if (wasRunning && sock != null && !sock.isClosed) {
             runCatching {
                 val bytes = LanProtocol.encodeBye(deviceId).toByteArray(Charsets.UTF_8)
-                val targets = nsdTargets.values.toList()
+                val targets = currentUnicastTargets()
                 val multicast = multicastAddress
                 val broadcast = broadcastAddress
+                val directed = directedBroadcasts
                 runBlocking(Dispatchers.IO) {
                     withTimeoutOrNull(500L) {
                         sendMutex.withLock {
                             if (sock.isClosed) return@withLock
-                            multicast?.let { address ->
-                                runCatching { sock.send(DatagramPacket(bytes, bytes.size, address, LAN_PORT)) }
-                            }
-                            broadcast?.let { address ->
-                                runCatching { sock.send(DatagramPacket(bytes, bytes.size, address, LAN_PORT)) }
-                            }
-                            for (target in targets) {
-                                runCatching {
-                                    val address = InetAddress.getByName(target.host)
-                                    sock.send(DatagramPacket(bytes, bytes.size, address, target.port))
-                                }
-                            }
+                            sendPackets(sock, bytes, multicast, broadcast, directed, targets)
                         }
                     }
                 }
@@ -584,6 +683,8 @@ class LanSyncManager(
         socket = null
         multicastAddress = null
         broadcastAddress = null
+        localAddresses = emptyList()
+        directedBroadcasts = emptyList()
         runCatching { multicastLock?.release() }
         multicastLock = null
         _active.value = false
@@ -749,6 +850,12 @@ class LanSyncManager(
         )
         val isNew = nsdTargets.put(serviceName, endpoint) == null
         pendingResolves.remove(serviceName)
+        rememberPeerEndpoint(
+            deviceId = peerId,
+            deviceName = peerName,
+            endpoints = listOf(LanEndpoint(host, port)),
+            nowMs = System.currentTimeMillis(),
+        )
         if (isNew && running.get()) {
             // Let Apple/Bonjour peers hear our state immediately over unicast.
             sendCurrentState()

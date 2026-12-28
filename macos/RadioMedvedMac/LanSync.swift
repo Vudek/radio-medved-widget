@@ -11,19 +11,50 @@ import AppKit
 //    platform=macos) и принимает unicast; NWBrowser ищет соседей и отправляет
 //    им state-датаграммы unicast через NWConnection.
 //  • Multicast 239.255.77.77:47820 (TTL=1, loopback) + broadcast
-//    255.255.255.255:47820 через отдельный POSIX UDP-сокет с
-//    SO_REUSEADDR/SO_REUSEPORT (основной канал для Android/desktop).
+//    255.255.255.255:47820 + directed broadcast физических подсетей через
+//    отдельный POSIX UDP-сокет (SO_REUSEADDR/SO_REUSEPORT). Сокет привязан к
+//    физическому IPv4-интерфейсу (IP_BOUND_IF / IP_MULTICAST_IF), поэтому
+//    VPN-маршрут по умолчанию (utun/ppp/ipsec/...) не ломает LAN-обмен.
+//  • Прямой UDP unicast: адреса/порт из state-пакета, адрес отправителя из
+//    recvfrom и сохранённые peer-endpoint'ы из UserDefaults (до 16).
 //  • Любая ошибка сокета/Bonjour не роняет приложение: каналы работают
 //    независимо и деградируют по отдельности.
 
-// MARK: - POSIX multicast/broadcast transport
+// MARK: - Endpoint metadata
+
+struct LanUDPEndpoint: Hashable {
+    let host: String
+    let port: UInt16
+
+    var key: String { "\(host):\(port)" }
+}
+
+private struct LanPhysicalInterface {
+    let name: String
+    let index: UInt32
+    let address: String
+    let addressInAddr: in_addr
+    let broadcast: String?
+}
+
+private struct LanKnownPeerEndpoint {
+    let endpoint: LanUDPEndpoint
+    let deviceId: String
+    var lastSeen: Date
+}
+
+// MARK: - POSIX multicast/broadcast/unicast transport
 
 final class LanUDPTransport {
     private let queue = DispatchQueue(label: "ru.radiomedved.mac.lan.udp", qos: .utility)
     private var fd: Int32 = -1
     private var source: DispatchSourceRead?
+    private var interfaces: [LanPhysicalInterface] = []
+    /// Адреса физических IPv4-интерфейсов, которые рекламируются в state.
+    /// Заполняется синхронно в start() до возврата.
+    private(set) var localAddresses: [String] = []
     /// Вызывается на внутренней очереди; сервис сам переходит на MainActor.
-    var onDatagram: ((Data) -> Void)?
+    var onDatagram: ((Data, LanUDPEndpoint?) -> Void)?
 
     func start() -> Bool {
         var created: Int32 = -1
@@ -54,6 +85,8 @@ final class LanUDPTransport {
             self.fd = -1
             self.source?.cancel()
             self.source = nil
+            self.interfaces = []
+            self.localAddresses = []
         }
     }
 
@@ -61,29 +94,33 @@ final class LanUDPTransport {
         source?.cancel()
     }
 
-    /// Асинхронная отправка в multicast и broadcast; ошибки намеренно игнорируются.
-    func send(_ data: Data) {
+    /// Асинхронная отправка: multicast + глобальный broadcast + directed
+    /// broadcast физических подсетей + unicast на известные endpoint'ы.
+    func send(_ data: Data, unicastEndpoints: [LanUDPEndpoint] = []) {
         guard !data.isEmpty else { return }
+        let endpoints = unicastEndpoints
         queue.async { [weak self] in
             guard let self = self, self.fd >= 0 else { return }
-            self.sendTo(host: LanSyncConstants.multicastHost, data: data)
-            self.sendTo(host: LanSyncConstants.broadcastHost, data: data)
+            self.sendToAll(data: data, unicastEndpoints: endpoints)
         }
     }
 
-    /// Синхронная отправка multicast+broadcast — для `bye` при завершении приложения.
-    func sendSync(_ data: Data) {
+    /// Синхронная отправка — для `bye` при завершении приложения.
+    func sendSync(_ data: Data, unicastEndpoints: [LanUDPEndpoint] = []) {
         guard !data.isEmpty else { return }
+        let endpoints = unicastEndpoints
         queue.sync {
             guard self.fd >= 0 else { return }
-            self.sendTo(host: LanSyncConstants.multicastHost, data: data)
-            self.sendTo(host: LanSyncConstants.broadcastHost, data: data)
+            self.sendToAll(data: data, unicastEndpoints: endpoints)
         }
     }
 
     // MARK: Socket setup
 
     private func openSocket() -> Int32 {
+        let physicalInterfaces = Self.enumeratePhysicalInterfaces()
+        let primary = physicalInterfaces.first
+
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { return -1 }
         var yes: Int32 = 1
@@ -111,54 +148,153 @@ final class LanUDPTransport {
         _ = setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, socklen_t(MemoryLayout<UInt8>.size))
         var loop: UInt8 = 1
         _ = setsockopt(fd, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, socklen_t(MemoryLayout<UInt8>.size))
-        joinMulticastGroup(fd: fd)
+        configurePhysicalInterface(fd: fd, primary: primary)
+        joinMulticastGroup(fd: fd, interface: primary)
+        interfaces = physicalInterfaces
+        localAddresses = LanSyncNormalize.addresses(physicalInterfaces.map { $0.address })
         return fd
     }
 
-    /// Вступает в группу 239.255.77.77 на всех активных IPv4-интерфейсах с multicast.
-    private func joinMulticastGroup(fd: Int32) {
-        let group = inet_addr(LanSyncConstants.multicastHost)
-        var added = false
-        var interfaces: UnsafeMutablePointer<ifaddrs>?
-        if getifaddrs(&interfaces) == 0, let first = interfaces {
-            var cursor: UnsafeMutablePointer<ifaddrs>? = first
-            while let pointer = cursor {
-                let flags = Int32(pointer.pointee.ifa_flags)
-                if let address = pointer.pointee.ifa_addr,
-                   address.pointee.sa_family == UInt8(AF_INET),
-                   (flags & IFF_UP) != 0,
-                   (flags & IFF_MULTICAST) != 0 {
-                    let interfaceAddress = UnsafeRawPointer(address)
-                        .assumingMemoryBound(to: sockaddr_in.self)
-                        .pointee
-                    var membership = ip_mreq()
-                    membership.imr_multiaddr.s_addr = group
-                    membership.imr_interface = interfaceAddress.sin_addr
-                    if setsockopt(
-                        fd,
-                        IPPROTO_IP,
-                        IP_ADD_MEMBERSHIP,
-                        &membership,
-                        socklen_t(MemoryLayout<ip_mreq>.size)
-                    ) == 0 {
-                        added = true
-                    }
-                }
-                cursor = pointer.pointee.ifa_next
-            }
-            freeifaddrs(first)
-        }
-        if !added {
-            var membership = ip_mreq()
-            membership.imr_multiaddr.s_addr = group
-            membership.imr_interface.s_addr = inet_addr("0.0.0.0")
+    /// Привязывает исходящий трафик к физическому интерфейсу, чтобы VPN не
+    /// уводил multicast/broadcast/unicast в туннель. Если IP_BOUND_IF не
+    /// поддерживается, остаётся хотя бы выбор multicast-интерфейса.
+    private func configurePhysicalInterface(fd: Int32, primary: LanPhysicalInterface?) {
+        guard let primary = primary else { return }
+        if primary.index != 0 {
+            var interfaceIndex = primary.index
             _ = setsockopt(
                 fd,
                 IPPROTO_IP,
-                IP_ADD_MEMBERSHIP,
-                &membership,
-                socklen_t(MemoryLayout<ip_mreq>.size)
+                IP_BOUND_IF,
+                &interfaceIndex,
+                socklen_t(MemoryLayout<UInt32>.size)
             )
+        }
+        var multicastInterface = primary.addressInAddr
+        _ = setsockopt(
+            fd,
+            IPPROTO_IP,
+            IP_MULTICAST_IF,
+            &multicastInterface,
+            socklen_t(MemoryLayout<in_addr>.size)
+        )
+    }
+
+    /// Вступает в группу 239.255.77.77 на физическом интерфейсе (imr_interface
+    /// = его IPv4); при отсутствии физических интерфейсов — INADDR_ANY.
+    private func joinMulticastGroup(fd: Int32, interface: LanPhysicalInterface?) {
+        var membership = ip_mreq()
+        membership.imr_multiaddr.s_addr = inet_addr(LanSyncConstants.multicastHost)
+        membership.imr_interface = interface?.addressInAddr ?? in_addr(s_addr: 0)
+        _ = setsockopt(
+            fd,
+            IPPROTO_IP,
+            IP_ADD_MEMBERSHIP,
+            &membership,
+            socklen_t(MemoryLayout<ip_mreq>.size)
+        )
+    }
+
+    // MARK: Interface enumeration
+
+    /// Перечисляет физические IPv4-интерфейсы через getifaddrs, игнорируя
+    /// loopback и VPN/виртуальные интерфейсы; en* идут первыми.
+    private static func enumeratePhysicalInterfaces() -> [LanPhysicalInterface] {
+        var result: [LanPhysicalInterface] = []
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return [] }
+        defer { freeifaddrs(first) }
+
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let pointer = cursor {
+            cursor = pointer.pointee.ifa_next
+            let flags = Int32(pointer.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_LOOPBACK) == 0,
+                  let addressPointer = pointer.pointee.ifa_addr,
+                  addressPointer.pointee.sa_family == UInt8(AF_INET) else { continue }
+
+            let name = String(cString: pointer.pointee.ifa_name)
+            guard isPhysicalInterfaceName(name) else { continue }
+
+            let interfaceSockaddr = UnsafeRawPointer(addressPointer)
+                .assumingMemoryBound(to: sockaddr_in.self)
+                .pointee
+            let hostOrder = UInt32(bigEndian: interfaceSockaddr.sin_addr.s_addr)
+            guard hostOrder != 0 else { continue }
+            let rawAddress = ipv4String(hostOrder)
+            guard let address = LanSyncNormalize.ipv4Address(rawAddress) else { continue }
+
+            var broadcast: String?
+            if (flags & IFF_BROADCAST) != 0,
+               let netmaskPointer = pointer.pointee.ifa_netmask,
+               netmaskPointer.pointee.sa_family == UInt8(AF_INET) {
+                let netmaskSockaddr = UnsafeRawPointer(netmaskPointer)
+                    .assumingMemoryBound(to: sockaddr_in.self)
+                    .pointee
+                let maskHost = UInt32(bigEndian: netmaskSockaddr.sin_addr.s_addr)
+                let hostBits = ~maskHost
+                if maskHost != 0, hostBits != 0 {
+                    let broadcastHost = (hostOrder & maskHost) | hostBits
+                    let candidate = ipv4String(broadcastHost)
+                    if candidate != address, LanSyncNormalize.ipv4Address(candidate) != nil {
+                        broadcast = candidate
+                    }
+                }
+            }
+
+            let index = UInt32(name.withCString { if_nametoindex($0) })
+            result.append(LanPhysicalInterface(
+                name: name,
+                index: index,
+                address: address,
+                addressInAddr: interfaceSockaddr.sin_addr,
+                broadcast: broadcast
+            ))
+        }
+
+        result.sort { lhs, rhs in
+            let lhsPreferred = lhs.name.hasPrefix("en")
+            let rhsPreferred = rhs.name.hasPrefix("en")
+            if lhsPreferred != rhsPreferred { return lhsPreferred }
+            if lhs.name != rhs.name { return lhs.name < rhs.name }
+            return lhs.address < rhs.address
+        }
+        return result
+    }
+
+    private static func isPhysicalInterfaceName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower.hasPrefix("en") { return true }
+        if lower.hasPrefix("lo") { return false }
+        let ignoredPrefixes = [
+            "utun", "ppp", "ipsec", "tun", "tap", "wg", "tailscale", "zerotier",
+            "bridge", "awdl", "llw", "anpi", "ap", "gif", "stf", "pktap", "feth",
+            "vmnet", "vboxnet", "veth", "docker", "zt", "ts",
+        ]
+        return !ignoredPrefixes.contains { lower.hasPrefix($0) }
+    }
+
+    private static func ipv4String(_ hostOrder: UInt32) -> String {
+        let first = (hostOrder >> 24) & 0xFF
+        let second = (hostOrder >> 16) & 0xFF
+        let third = (hostOrder >> 8) & 0xFF
+        let fourth = hostOrder & 0xFF
+        return "\(first).\(second).\(third).\(fourth)"
+    }
+
+    // MARK: Sending / receiving
+
+    private func sendToAll(data: Data, unicastEndpoints: [LanUDPEndpoint]) {
+        sendTo(host: LanSyncConstants.multicastHost, port: LanSyncConstants.udpPort, data: data)
+        sendTo(host: LanSyncConstants.broadcastHost, port: LanSyncConstants.udpPort, data: data)
+        for interface in interfaces {
+            if let broadcast = interface.broadcast {
+                sendTo(host: broadcast, port: LanSyncConstants.udpPort, data: data)
+            }
+        }
+        for endpoint in unicastEndpoints {
+            sendTo(host: endpoint.host, port: endpoint.port, data: data)
         }
     }
 
@@ -176,15 +312,30 @@ final class LanUDPTransport {
         }
         guard count > 0, count <= buffer.count else { return }
         let data = Data(buffer[0..<count])
-        onDatagram?(data)
+        onDatagram?(data, Self.endpoint(from: address))
     }
 
-    private func sendTo(host: String, data: Data) {
+    private static func endpoint(from address: sockaddr_in) -> LanUDPEndpoint? {
+        let hostOrder = UInt32(bigEndian: address.sin_addr.s_addr)
+        let port = UInt16(bigEndian: address.sin_port)
+        guard hostOrder != 0, port != 0 else { return nil }
+        return LanUDPEndpoint(host: ipv4String(hostOrder), port: port)
+    }
+
+    private func sendTo(host: String, port: UInt16, data: Data) {
+        guard port != 0 else { return }
+        var parsedAddress = in_addr()
+        let parsed = host.withCString { cString in
+            withUnsafeMutablePointer(to: &parsedAddress) { pointer in
+                inet_pton(AF_INET, cString, UnsafeMutableRawPointer(pointer))
+            }
+        }
+        guard parsed == 1 else { return }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = LanSyncConstants.udpPort.bigEndian
-        address.sin_addr = in_addr(s_addr: inet_addr(host))
+        address.sin_port = port.bigEndian
+        address.sin_addr = parsedAddress
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             withUnsafePointer(to: &address) { pointer in
@@ -219,6 +370,10 @@ final class LanSyncService: ObservableObject {
     var platform: String { LanSyncConstants.platform }
 
     private static let deviceIdKey = "rm_lan_device_id"
+    private static let knownPeersKey = "rm_lan_known_peers"
+    private static let maxKnownPeerEndpoints = 16
+    private static let knownPeerRetention: TimeInterval = 7 * 24 * 60 * 60
+    private static let knownPeerPersistInterval: TimeInterval = 30
 
     private let player: AudioPlayer
     private let equalizer: EqualizerStore
@@ -232,6 +387,8 @@ final class LanSyncService: ObservableObject {
     private var browser: NWBrowser?
     private var bonjourEndpoints: [String: NWEndpoint] = [:]
     private var directEndpoints: [String: (endpoint: NWEndpoint, seenAt: Date)] = [:]
+    private var knownPeerEndpoints: [String: LanKnownPeerEndpoint] = [:]
+    private var lastKnownPeerPersist = Date.distantPast
     private var inboundConnections: [ObjectIdentifier: NWConnection] = [:]
     private var outboundConnections: [ObjectIdentifier: NWConnection] = [:]
     private var peerRegistry = LanSyncPeerRegistry()
@@ -249,6 +406,10 @@ final class LanSyncService: ObservableObject {
 
     var onlinePeerIds: Set<String> {
         Set(peerRegistry.peers.keys)
+    }
+
+    private var knownPeerUnicastEndpoints: [LanUDPEndpoint] {
+        knownPeerEndpoints.values.map { $0.endpoint }
     }
 
     /// Роль этого устройства для live-эфира (owner / mirror / unassigned).
@@ -353,6 +514,7 @@ final class LanSyncService: ObservableObject {
         clock = LamportClock()
         lastAnnouncedPayload = currentPayload()
         isRunning = true
+        loadKnownPeerEndpoints()
 
         // App Nap не должен усыплять heartbeat, пока окно виджета закрыто.
         activityToken = ProcessInfo.processInfo.beginActivity(
@@ -374,10 +536,9 @@ final class LanSyncService: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // При старте сразу отправляем текущее состояние (rev = 0).
-        Task { @MainActor [weak self] in
-            self?.sendStateNow()
-        }
+        // При старте сразу отправляем текущее состояние (rev = 0), в том числе
+        // unicast-hello сохранённым peer'ам из UserDefaults.
+        sendStateNow()
     }
 
     /// Остановка: рассылает `bye`, закрывает сокеты, Bonjour и таймеры.
@@ -416,6 +577,8 @@ final class LanSyncService: ObservableObject {
         peerRegistry = LanSyncPeerRegistry()
         bonjourEndpoints = [:]
         directEndpoints = [:]
+        knownPeerEndpoints = [:]
+        lastKnownPeerPersist = .distantPast
         peers = []
         activeDeviceId = nil
         player.clearSavedRemoteLive()
@@ -428,9 +591,9 @@ final class LanSyncService: ObservableObject {
 
     private func startTransport() {
         let udp = LanUDPTransport()
-        udp.onDatagram = { [weak self] data in
+        udp.onDatagram = { [weak self] data, source in
             Task { @MainActor [weak self] in
-                self?.handleIncoming(data)
+                self?.handleIncoming(data, source: source)
             }
         }
         udpAvailable = udp.start()
@@ -753,15 +916,149 @@ final class LanSyncService: ObservableObject {
 
     private func prunePeers() {
         guard started else { return }
-        if peerRegistry.prune(now: Date()) > 0 {
+        let now = Date()
+        if peerRegistry.prune(now: now) > 0 {
             publishPeers()
         }
-        let directCutoff = Date().addingTimeInterval(-30)
+        let directCutoff = now.addingTimeInterval(-30)
         directEndpoints = directEndpoints.filter { $0.value.seenAt >= directCutoff }
+        if pruneKnownPeerEndpoints(now: now) {
+            persistKnownPeerEndpoints()
+            lastKnownPeerPersist = now
+        }
     }
 
     private func publishPeers() {
         peers = peerRegistry.sortedPeers
+    }
+
+    // MARK: Known peer endpoints
+
+    /// Загружает сохранённые unicast-endpoint'ы (не более 16, старше 7 дней
+    /// отбрасываются); используется для немедленного hello после запуска.
+    private func loadKnownPeerEndpoints() {
+        knownPeerEndpoints.removeAll()
+        lastKnownPeerPersist = .distantPast
+        if let data = defaults.data(forKey: Self.knownPeersKey),
+           let raw = try? JSONSerialization.jsonObject(with: data, options: []),
+           let items = raw as? [[String: Any]] {
+            for item in items {
+                guard let rawDeviceId = item["deviceId"] as? String,
+                      let deviceId = LanSyncNormalize.deviceId(rawDeviceId),
+                      let rawHost = item["host"] as? String,
+                      let host = LanSyncNormalize.ipv4Address(rawHost),
+                      let portNumber = (item["port"] as? NSNumber)?.intValue,
+                      (1...65535).contains(portNumber),
+                      let lastSeenSeconds = (item["lastSeen"] as? NSNumber)?.doubleValue,
+                      lastSeenSeconds.isFinite else { continue }
+                let endpoint = LanUDPEndpoint(host: host, port: UInt16(portNumber))
+                let record = LanKnownPeerEndpoint(
+                    endpoint: endpoint,
+                    deviceId: deviceId,
+                    lastSeen: Date(timeIntervalSince1970: lastSeenSeconds)
+                )
+                let key = endpoint.key
+                if let existing = knownPeerEndpoints[key], existing.lastSeen >= record.lastSeen {
+                    continue
+                }
+                knownPeerEndpoints[key] = record
+            }
+        }
+        let now = Date()
+        _ = pruneKnownPeerEndpoints(now: now)
+        persistKnownPeerEndpoints()
+        lastKnownPeerPersist = now
+    }
+
+    private func persistKnownPeerEndpoints() {
+        let records: [[String: Any]] = knownPeerEndpoints.values
+            .sorted { $0.lastSeen > $1.lastSeen }
+            .map { record -> [String: Any] in
+                [
+                    "deviceId": record.deviceId,
+                    "host": record.endpoint.host,
+                    "port": Int(record.endpoint.port),
+                    "lastSeen": record.lastSeen.timeIntervalSince1970,
+                ]
+            }
+        if records.isEmpty {
+            defaults.removeObject(forKey: Self.knownPeersKey)
+        } else if let data = try? JSONSerialization.data(withJSONObject: records, options: []) {
+            defaults.set(data, forKey: Self.knownPeersKey)
+        }
+    }
+
+    /// Удаляет устаревшие (старше 7 дней) и лишние (>16) endpoint'ы.
+    /// Возвращает true, если словарь изменился.
+    private func pruneKnownPeerEndpoints(now: Date) -> Bool {
+        let before = knownPeerEndpoints.count
+        let cutoff = now.addingTimeInterval(-Self.knownPeerRetention)
+        knownPeerEndpoints = knownPeerEndpoints.filter { $0.value.lastSeen >= cutoff }
+        if knownPeerEndpoints.count > Self.maxKnownPeerEndpoints {
+            let kept = knownPeerEndpoints
+                .sorted { lhs, rhs in
+                    if lhs.value.lastSeen != rhs.value.lastSeen {
+                        return lhs.value.lastSeen > rhs.value.lastSeen
+                    }
+                    return lhs.key < rhs.key
+                }
+                .prefix(Self.maxKnownPeerEndpoints)
+            var trimmed: [String: LanKnownPeerEndpoint] = [:]
+            for (key, value) in kept {
+                trimmed[key] = value
+            }
+            knownPeerEndpoints = trimmed
+        }
+        return knownPeerEndpoints.count != before
+    }
+
+    private func learnKnownPeerEndpoints(_ endpoints: [LanUDPEndpoint], deviceId: String, now: Date) {
+        var metadataChanged = false
+        for candidate in endpoints {
+            guard candidate.port != 0,
+                  let host = LanSyncNormalize.ipv4Address(candidate.host) else { continue }
+            let endpoint = LanUDPEndpoint(host: host, port: candidate.port)
+            let key = endpoint.key
+            let previous = knownPeerEndpoints[key]
+            if previous == nil || previous?.deviceId != deviceId {
+                metadataChanged = true
+            }
+            let lastSeen = max(previous?.lastSeen ?? now, now)
+            knownPeerEndpoints[key] = LanKnownPeerEndpoint(
+                endpoint: endpoint,
+                deviceId: deviceId,
+                lastSeen: lastSeen
+            )
+        }
+        if metadataChanged || now.timeIntervalSince(lastKnownPeerPersist) >= Self.knownPeerPersistInterval {
+            _ = pruneKnownPeerEndpoints(now: now)
+            persistKnownPeerEndpoints()
+            lastKnownPeerPersist = now
+        }
+    }
+
+    private func rememberPeerEndpoints(from state: LanSyncState, source: LanUDPEndpoint?, now: Date) {
+        var endpoints: [LanUDPEndpoint] = []
+        if let source = source {
+            endpoints.append(source)
+        }
+        if (1...65535).contains(state.listenPort) {
+            let port = UInt16(state.listenPort)
+            for address in state.addresses {
+                endpoints.append(LanUDPEndpoint(host: address, port: port))
+            }
+        }
+        guard !endpoints.isEmpty else { return }
+        learnKnownPeerEndpoints(endpoints, deviceId: state.deviceId, now: now)
+    }
+
+    private func removeKnownPeerEndpoints(forDeviceId deviceId: String) {
+        let before = knownPeerEndpoints.count
+        knownPeerEndpoints = knownPeerEndpoints.filter { $0.value.deviceId != deviceId }
+        if knownPeerEndpoints.count != before {
+            persistKnownPeerEndpoints()
+            lastKnownPeerPersist = Date()
+        }
     }
 
     // MARK: Snapshot
@@ -837,7 +1134,9 @@ final class LanSyncService: ObservableObject {
             muted: payload.muted,
             playback: payload.playback,
             equalizer: payload.equalizer,
-            nowPlaying: nowPlaying
+            nowPlaying: nowPlaying,
+            addresses: transport?.localAddresses ?? [],
+            listenPort: LanSyncConstants.defaultListenPort
         )
     }
 
@@ -853,7 +1152,7 @@ final class LanSyncService: ObservableObject {
     }
 
     private func sendData(_ data: Data) {
-        transport?.send(data)
+        transport?.send(data, unicastEndpoints: knownPeerUnicastEndpoints)
         var endpoints = Array(bonjourEndpoints.values)
         endpoints.append(contentsOf: directEndpoints.values.map { $0.endpoint })
         for endpoint in endpoints {
@@ -863,8 +1162,8 @@ final class LanSyncService: ObservableObject {
 
     private func sendBye() {
         guard let data = LanSyncCodec.encode(.bye(LanSyncBye(deviceId: deviceId))) else { return }
-        // Multicast/broadcast уходит синхронно, чтобы успеть до выхода процесса.
-        transport?.sendSync(data)
+        // Multicast/broadcast/directed/unicast уходят синхронно, чтобы успеть до выхода процесса.
+        transport?.sendSync(data, unicastEndpoints: knownPeerUnicastEndpoints)
         var endpoints = Array(bonjourEndpoints.values)
         endpoints.append(contentsOf: directEndpoints.values.map { $0.endpoint })
         for endpoint in endpoints {
@@ -874,12 +1173,13 @@ final class LanSyncService: ObservableObject {
 
     // MARK: Receiving
 
-    private func handleIncoming(_ data: Data) {
+    private func handleIncoming(_ data: Data, source: LanUDPEndpoint? = nil) {
         guard started else { return }
         guard let packet = LanSyncCodec.decode(data) else { return }
         switch packet {
         case .bye(let bye):
             guard bye.deviceId != deviceId else { return }
+            removeKnownPeerEndpoints(forDeviceId: bye.deviceId)
             // Исчезновение активного peer'а не запускает звук локально:
             // activeDeviceId остаётся указателем на недоступное устройство.
             if peerRegistry.remove(deviceId: bye.deviceId) {
@@ -888,7 +1188,9 @@ final class LanSyncService: ObservableObject {
 
         case .state(let remote):
             guard remote.deviceId != deviceId else { return }
-            let isNewPeer = peerRegistry.recordState(remote, at: Date())
+            let now = Date()
+            let isNewPeer = peerRegistry.recordState(remote, at: now)
+            rememberPeerEndpoints(from: remote, source: source, now: now)
 
             let remotePayload = remote.payload
             let localPayload = currentPayload()

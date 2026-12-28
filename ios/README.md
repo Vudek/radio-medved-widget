@@ -33,12 +33,39 @@ Guidelines с сохранением бренда Radio Medved (оранжевы
   контраст текста ≥ 4.5:1, зоны нажатия ≥ 44×44 pt, подписи VoiceOver,
   adjustable-ползунки эквалайзера, тактильная обратная связь, отсутствие
   автовоспроизведения в тесте.
-- **Фон и системное управление**: AVAudioSession `.playback`,
-  `UIBackgroundModes: audio`, Now Playing (`MPNowPlayingInfoCenter`) с
-  обложкой, экран блокировки, пульт и гарнитура (`MPRemoteCommandCenter`:
-  play/pause/toggle/stop/next/previous/seek), выбор аудиовыхода
-  (`AVRoutePickerView`), пауза при прерывании/отключении наушников,
-  автопереподключение живого потока при обрыве.
+- **Фон и системное управление**: AVAudioSession `.playback` с
+  `allowAirPlay` и `allowBluetoothA2DP`, `UIBackgroundModes: audio`, Now
+  Playing (`MPNowPlayingInfoCenter`) с обложкой, экран блокировки, пульт и
+  гарнитура (`MPRemoteCommandCenter`:
+  play/pause/toggle/stop/next/previous/seek), пауза при
+  прерывании/отключении наушников, автопереподключение живого потока при
+  обрыве.
+- **Вывод звука этого устройства (AirPlay/Bluetooth)**: в плеере и в листе
+  «Подключиться к устройству» есть раздел «Вывод звука этого устройства» с
+  карточкой «AirPlay и Bluetooth» и встроенным `AVRoutePickerView`
+  (`prioritizesVideoDevices = false`, прозрачный фон, динамический tint,
+  зона ≥ 44×44 pt, VoiceOver-подпись «Выбрать AirPlay или Bluetooth
+  устройство»). Это системный выбор аудиовыхода iPhone/iPad (AirPlay,
+  Bluetooth, наушники, динамики, USB) и он не зависит от активного устройства
+  LAN Sync; подпись явно поясняет разницу. Кнопка маршрута в тулбаре плеера
+  получила ту же понятную подпись. Chromecast на iOS/iPadOS по дизайну не
+  поддерживается (нативный маршрут для ТВ/акустики — AirPlay, Google Cast SDK
+  не добавляется).
+- **CarPlay (только iPhone)**: аудиоприложение CarPlay с `CarPlaySceneDelegate`
+  (`CPTemplateApplicationSceneDelegate`). Корневой `CPListTemplate`
+  «Radio Medved» содержит станции «Радио Medved» и «Zoomer Radio» с описанием
+  «Прямой эфир · AAC …»; выбор станции вызывает общий `AppModel.shared`
+  (`switchToStation`), который запускает эфир через `AudioPlayer` с учётом LAN
+  ownership/зеркалирования, и открывает системный `CPNowPlayingTemplate.shared`
+  (метаданные и кнопки — из `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter`).
+  В `Info.plist` добавлена CarPlay-сцена
+  `CPTemplateApplicationSceneSessionRoleApplication`, в
+  `RadioMedved.entitlements` — `com.apple.developer.carplay-audio = true`
+  (подключён через `CODE_SIGN_ENTITLEMENTS` в `project.yml`). CarPlay
+  недоступен на iPad; для реального устройства/автомобиля Apple должна
+  одобрить CarPlay audio entitlement и подпись должна включать его в
+  provisioning profile. Unsigned IPA из CI не получает доступ к CarPlay, пока
+  не переподписан с этим entitlement/provisioning.
 - **10-полосный эквалайзер**: собственный biquad-DSP (32 Гц…16 кГц, ±12 дБ),
   предусилитель, пресеты (Flat, Bass Boost, Club, Electronic, Pop, Rock,
   Vocal, Acoustic, Lo-fi), включение/выключение и сохранение настроек.
@@ -87,7 +114,25 @@ Guidelines с сохранением бренда Radio Medved (оранжевы
   iOS ошибки игнорируются, Bonjour продолжает работать). Lamport `rev`,
   tie-break по `deviceId`, heartbeat 2 с, троттлинг ~40 мс, таймаут peer 6 с,
   `bye` при корректном завершении; удалённые изменения применяются без эха и
-  без лишнего перезапуска потока. В «О проекте» есть карточка «Локальная
+  без лишнего перезапуска потока. **VPN-устойчивость транспорта**: state-пакет
+  `v: 2` дополнительно несёт транспортные поля `addresses` (IPv4-адреса LAN,
+  нормализация trim/`inet_pton`, отбрасывание loopback/unspecified/multicast/
+  broadcast/invalid, дедупликация, максимум 8, по умолчанию `[]`) и
+  `listenPort` (1…65535, по умолчанию/при ошибке 47820); старые v2-пакеты без
+  этих полей по-прежнему декодируются, а сами поля не входят в
+  `LanSyncSnapshot`/сравнение payload и не создают dirty/эхо. BSD UDP-сокет
+  находит физические IPv4-интерфейсы через `getifaddrs`, игнорируя loopback и
+  VPN/виртуальные (`utun`, `ppp`, `ipsec`, `tun`, `tap`, `wg`, `tailscale`,
+  `lo0`, `bridge`, `awdl`, `pdp_ip` и т. п.) и предпочитая `en*`; исходящий
+  трафик привязывается через `IP_BOUND_IF`, multicast — через
+  `IP_MULTICAST_IF`, вступление в группу — с `imr_interface` физического
+  адреса (без `INADDR_ANY`/VPN). State отправляется в multicast, глобальный
+  `255.255.255.255` и directed broadcast подсетей, а также прямым unicast на
+  объявленные peer'ом адреса/`listenPort`, выученный из `recvfrom` source
+  address/port и сохранённые peer-endpoint'ы. Известные peer'ы хранятся в
+  `UserDefaults` (`rm_lan_known_peers`, до 16, срок 7 дней), при старте
+  немедленно получают unicast hello, удаляются при `bye`. Bonjour остаётся
+  fallback-каналом. В «О проекте» есть карточка «Локальная
   сеть · без шифрования» с активным устройством, списком найденных устройств и
   текущим треком. `NSLocalNetworkUsageDescription` и `NSBonjourServices`
   добавлены в `Info.plist`; `deviceId` хранится в `UserDefaults`.
@@ -105,13 +150,15 @@ Guidelines с сохранением бренда Radio Medved (оранжевы
 ios/
   project.yml                 конфиг XcodeGen
   RadioMedved/
-    RadioMedvedApp.swift      точка входа SwiftUI
-    AppModel.swift            общее состояние, API, авторизация
+    RadioMedvedApp.swift      точка входа SwiftUI (AppModel.shared)
+    CarPlaySceneDelegate.swift CarPlay-аудиосцена: список станций и Now Playing
+    AppModel.swift            общее состояние, API, авторизация, switchToStation
     RadioAPI.swift            URLSession-клиент всех эндпоинтов сайта
     Models.swift              модели и JSON-парсеры
     AudioPlayer.swift         AVPlayer, Now Playing, remote commands, reconnect
     Equalizer.swift           biquad DSP + MTAudioProcessingTap + пресеты
-    LanSync.swift             LAN Sync v2: протокол, activeDeviceId, Lamport, Bonjour/UDP, UI-пиры
+    LanSyncProtocol.swift     LAN Sync v2: протокол, нормализация, endpoint'ы, Lamport
+    LanSync.swift             LAN Sync v2: UDP/Bonjour-транспорт, сервис, activeDeviceId
     Theme.swift               цвета, Figtree, общие компоненты и adaptive-хелперы
     RootView.swift            навигация, вкладки/панель iPad, мини-плеер
     HomeView.swift            эфир и главная
@@ -122,10 +169,13 @@ ios/
     AuthView.swift            вход и VK WebView
     TestView.swift            тест треков
     EqualizerView.swift       эквалайзер
-    MiscViews.swift           плеер и «О проекте»
-    Info.plist                фоновая аудиосессия, шрифты, ориентации iPad
+    MiscViews.swift           плеер, AirPlay/Bluetooth-карточка, «О проекте»
+    Info.plist                фоновая аудиосессия, CarPlay-сцена, шрифты, iPad
+    RadioMedved.entitlements  CarPlay audio entitlement (com.apple.developer.carplay-audio)
     Resources/                Figtree.ttf / Figtree-Italic.ttf
     Assets.xcassets           иконка, логотипы, NewYearLogo, LoadingCat, VK/Telegram
+  RadioMedvedTests/
+    LanSyncHelpersTests.swift unit-тесты чистых helper'ов LAN Sync (IPv4, порт, peer store, v2-совместимость)
   DESIGN.md                   дизайн-система, токены и аудит по Apple HIG
   README.md
 ```
@@ -158,6 +208,16 @@ xcodebuild -project RadioMedved.xcodeproj -scheme RadioMedved \
 `.github/workflows/release.yml` при пуше тега `v*` также собирает IPA и
 прикладывает `radio-medved-ios.ipa` к GitHub Release вместе с Windows, Linux,
 Android и `SHA256SUMS`.
+
+Unit-тесты чистых helper'ов LAN Sync (IPv4/порт/peer-store/совместимость
+v2-пакетов) находятся в `RadioMedvedTests` и запускаются на macOS:
+
+```sh
+cd ios
+xcodegen generate
+xcodebuild test -project RadioMedved.xcodeproj -scheme RadioMedved \
+  -destination 'platform=iOS Simulator,name=iPhone 16'
+```
 
 ### Подпись и установка
 
@@ -195,15 +255,31 @@ Xcode их стоит заменить настоящими скриншотам
   VoiceOver на iPad требуют ручной приёмки после сборки на macOS.
 - iPad-макеты в `docs/images/ipad-*.png` — дизайн-макеты по текущей вёрстке
   SwiftUI, а не реальные скриншоты устройства.
+- CarPlay поддерживается только на iPhone (не на iPad). Для CarPlay на
+  реальном устройстве нужны одобрение Apple и действующий
+  `com.apple.developer.carplay-audio` в provisioning profile; неподписанный IPA
+  из CI не имеет CarPlay-доступа, пока не переподписан с этим entitlement.
+  Проверка CarPlay возможна только на macOS/устройстве в автомобиле или
+  CarPlay-симуляторе, не в Linux.
+- AirPlay/Bluetooth — системный маршрут iOS/iPadOS через `AVRoutePickerView`;
+  приложение не управляет самим соединением и не может принудительно выбрать
+  Bluetooth-профиль. Chromecast на iOS/iPadOS намеренно не поддерживается
+  (используется нативный AirPlay).
 - LAN Sync v2 не проверялся в работе на двух устройствах/в симуляторе в
   Linux-окружении: при первом запуске iOS/iPadOS запросит разрешение на
   локальную сеть, multicast/broadcast на Apple-платформах может требовать
   отдельный entitlement (поэтому основной путь — Bonjour + unicast), протокол
-  без шифрования и рассчитан на доверенную домашнюю сеть. Нужна проверка
-  сборки в GitHub Actions macOS и ручной smoke-тест двух-трёх экземпляров
-  (iPhone/iPad + macOS/desktop/Android) в одной сети: выбор активного
-  устройства переносит звук, команды с пульта доходят до активного, подкаст на
-  одном устройстве не перебивает эфир, `v: 1` игнорируется.
+  без шифрования и рассчитан на доверенную домашнюю сеть. VPN-устойчивость
+  привязывает сокет к физическому интерфейсу и отправляет unicast на
+  объявленные/выученные/сохранённые адреса, но VPN или firewall, полностью
+  блокирующий client-to-client трафик в LAN, обойти нельзя. Нужна проверка
+  сборки в GitHub Actions macOS, запуск `RadioMedvedTests` в Xcode (на Linux
+  тесты не запускаются) и ручной smoke-тест двух-трёх экземпляров
+  (iPhone/iPad + macOS/desktop/Android) в одной сети (в том числе с включённым
+  VPN): выбор активного устройства переносит звук, команды с пульта доходят до
+  активного, подкаст на одном устройстве не перебивает эфир, `v: 1`
+  игнорируется, старые v2-пакеты без `addresses`/`listenPort` продолжают
+  работать.
 
 ## Лицензии
 

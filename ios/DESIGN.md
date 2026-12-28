@@ -233,7 +233,7 @@ Contrast. Отдельного переключателя нет: синхрон
 раньше, отправляет `stopped`; явный stop на зеркальном эфире останавливает
 общий эфир.
 
-Логика протокола вынесена в чистые структуры `LanSync.swift`
+Логика протокола вынесена в чистые структуры `LanSyncProtocol.swift`
 (`LanStatePacket` с `activeDeviceId` string/null, `LanPlaybackPayload`,
 `LanEqualizerPayload`, `LanSyncCodec`, `LanSyncClock`/`LanSyncArbitrator`,
 `LanSyncSnapshot`, `LanActiveDevicePolicy`, `LanRemotePlaybackPolicy`,
@@ -244,6 +244,74 @@ Lamport-конфликтами; сеть — Bonjour `_radiomedved._udp` (TXT `v
 дополнительный multicast/broadcast UDP 47820 с перехватом ошибок. Пакеты и
 TXT `v=1` игнорируются. UI показывает только факт присутствия в сети и не
 раскрывает детали транспорта.
+
+### VPN-устойчивый транспорт и совместимость v2
+
+- В state-пакет `v: 2` добавлены необязательные транспортные поля
+  camelCase: `addresses` (`[String]`, IPv4, по умолчанию `[]`) и
+  `listenPort` (Int 1…65535, по умолчанию/при ошибке `47820`). Адреса
+  проходят trim/`inet_pton`, фильтр loopback/unspecified/multicast/broadcast/
+  invalid, дедупликацию и лимит 8. Старые v2-пакеты без этих полей
+  декодируются, новые пакеты всегда кодируют поля явно. В
+  `LanSyncSnapshot`/`payloadsEqual`/эхо-политику они не входят, поэтому смена
+  адресов/порта не делает состояние «грязным».
+- `LanUdpSocket` перечисляет физические IPv4-интерфейсы через `getifaddrs`,
+  отбрасывая loopback и VPN/виртуальные имена (`utun`, `ppp`, `ipsec`, `tun`,
+  `tap`, `wg`, `tailscale`, `lo0`, `bridge`, `awdl`, `pdp_ip` и др.) и
+  сортируя `en*` первыми; вычисляет directed broadcast по netmask. Сокет
+  привязывается к основному физическому интерфейсу через `IP_BOUND_IF`,
+  multicast — через `IP_MULTICAST_IF`, вступление в группу — с
+  `imr_interface` = IPv4 физического интерфейса (не `INADDR_ANY`/VPN).
+- State уходит в multicast, глобальный broadcast и directed broadcast
+  подсетей, а также unicast на объявленные peer'ом `addresses`/`listenPort`,
+  выученный из `recvfrom` source address/port и сохранённые peer-endpoint'ы.
+  Известные peer'ы хранятся в `UserDefaults` (`rm_lan_known_peers`, до 16,
+  срок 7 дней): при старте/загрузке им сразу отправляется unicast hello, при
+  `bye` запись удаляется. Bonjour/`NetService`/`NWBrowser`/`NWConnection`
+  остаётся fallback-каналом.
+
+## Вывод звука этого устройства (AirPlay/Bluetooth)
+
+Карточка «Вывод звука этого устройства» с заголовком «AirPlay и Bluetooth»
+добавлена и в плеер (`PlayerView`, включая iPad- и empty-состояния), и в лист
+«Подключиться к устройству» (`LanDevicePickerSheet`) после списка LAN-устройств,
+где строка «Это устройство» по-прежнему всегда первая. Внутри — нативный
+`AVRoutePickerView` (`UIViewRepresentable`): `prioritizesVideoDevices = false`,
+прозрачный фон, динамические системные цвета (`tintColor = .label`,
+`activeTintColor = .systemOrange`), зона ≥ 44×44 pt, VoiceOver-подпись
+«Выбрать AirPlay или Bluetooth устройство»; кнопка маршрута в тулбаре плеера
+получила ту же подпись. Подпись карточки поясняет, что это системный
+аудиовыход данного iPhone/iPad (AirPlay/Bluetooth/наушники/динамики/USB) и он
+независим от активного устройства LAN Sync; там же указано, что Chromecast на
+iOS/iPadOS не поддерживается, а нативный маршрут для ТВ/акустики — AirPlay.
+`AVAudioSession` уже настроена как `.playback` с `.allowAirPlay` и
+`.allowBluetoothA2DP`, поэтому выбранный системный маршрут применяется к
+`AVPlayer` без дополнительных настроек.
+
+## CarPlay (только iPhone)
+
+- `AppModel` сделан общим синглтоном (`AppModel.shared`), который использует
+  и SwiftUI-приложение, и `CarPlaySceneDelegate`; добавлен
+  `switchToStation(_:)`, запускающий эфир через `AudioPlayer` с учётом LAN
+  ownership/зеркалирования.
+- `CarPlaySceneDelegate` (`@MainActor`, `NSObject`,
+  `CPTemplateApplicationSceneDelegate`) на `didConnect` ставит корневой
+  `CPListTemplate` «Radio Medved» с секцией станций «Радио Medved» и «Zoomer
+  Radio» (detail text «Прямой эфир · AAC …»). Выбор станции вызывает
+  `switchToStation` и при необходимости открывает `CPNowPlayingTemplate.shared`
+  (без дублирования, если он уже сверху); системные метаданные и команды
+  приходят из `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter` в `AudioPlayer`.
+  `didDisconnect` очищает `CPInterfaceController`.
+- В `Info.plist` под `UIApplicationSceneManifest` добавлена конфигурация
+  сцены `CPTemplateApplicationSceneSessionRoleApplication` (`CarPlay`,
+  `CPTemplateApplicationScene`, `$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate`),
+  `UIApplicationSupportsMultipleScenes = false` сохранён. Добавлен
+  `RadioMedved.entitlements` с `com.apple.developer.carplay-audio = true`,
+  подключённый через `CODE_SIGN_ENTITLEMENTS` в `project.yml`.
+- CarPlay — только iPhone (на iPad недоступен). Для реального устройства
+  Apple должна одобрить CarPlay audio entitlement; неподписанный IPA из CI не
+  получает CarPlay-доступ, пока не переподписан с entitlement и
+  provisioning profile.
 
 ## Подпись и движение
 
@@ -294,7 +362,15 @@ TXT `v=1` игнорируются. UI показывает только фак�
   Over; Stage Manager и изменение ширины окна через границу regular ↔ compact;
   боковая панель/рейка, двухколоночная главная, сетки, двухпанельные плеер и
   эквалайзер, мини-плеер, VoiceOver и AX1–AX5 на iPad.
-- Прерывания аудио (звонок), отключение наушников, выбор AirPlay/Bluetooth.
+- Прерывания аудио (звонок), отключение наушников, выбор AirPlay/Bluetooth
+  через карточку «AirPlay и Bluetooth» в плеере и листе устройства (голос
+  VoiceOver «Выбрать AirPlay или Bluetooth устройство», зона ≥ 44×44 pt,
+  системный лист маршрута, независимость от LAN Sync).
+- CarPlay (только iPhone, подписанный профиль с одобренным
+  `com.apple.developer.carplay-audio`): появление приложения на экране CarPlay,
+  список «Радио Medved» / «Zoomer Radio», запуск эфира и переход на Now
+  Playing, управление play/pause/next/previous, корректное отключение сцены;
+  на iPad CarPlay не появляется.
 - Сборка Xcode 16/26 в GitHub Actions (в Linux-окружении `xcodebuild`
   недоступен); iPad-макеты в `docs/images/ipad-*.png` — дизайн-макеты, а не
   реальные скриншоты.
@@ -311,7 +387,11 @@ TXT `v=1` игнорируются. UI показывает только фак�
   не-активном пульте восстанавливает зеркальный эфир и не отправляет `stop`
   владельцу; появление/исчезновение peer по таймауту
   6 с и `bye`; отклонение `v: 1`; системный запрос разрешения локальной сети
-  и карточка «Локальная сеть» с VoiceOver/Dynamic Type.
+  и карточка «Локальная сеть» с VoiceOver/Dynamic Type; работа при включённом
+  VPN на физическом LAN-интерфейсе (IP_BOUND_IF/unicast), приём старых
+  v2-пакетов без `addresses`/`listenPort`, отсутствие ложного dirty/эха при
+  смене транспортных полей, unicast-hello сохранённым peer'ам после
+  перезапуска и удаление peer'а по `bye`.
 - Новогодний логотип 25.12–08.01, пасхалка с котом на каждом 10-м экране
   загрузки, иконки VK/Telegram и переход на `https://t.me/vudekosu`.
 

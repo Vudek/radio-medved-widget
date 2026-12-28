@@ -10,23 +10,6 @@ mod smtc;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-pub fn open_url(url: &str) {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn();
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        let _ = url;
-    }
-}
-
 pub fn run_platform(show_initially: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {

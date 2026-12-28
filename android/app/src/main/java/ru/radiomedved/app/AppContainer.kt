@@ -7,6 +7,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import ru.radiomedved.app.audio.EqualizerRepository
+import ru.radiomedved.app.cast.CastOutput
+import ru.radiomedved.app.cast.CastOutputManager
 import ru.radiomedved.app.data.AuthRepository
 import ru.radiomedved.app.data.RadioApi
 import ru.radiomedved.app.data.SiteRepository
@@ -20,12 +22,15 @@ class AppContainer(context: Context) {
     val playback = PlaybackController(context, api)
     val auth = AuthRepository(context, api)
     val site = SiteRepository(api)
+    val cast: CastOutput = CastOutputManager(appContext)
 
     /** Process-wide scope so playback and LAN sync stay alive in the background. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val lanSync = LanSyncManager(appContext, playback, equalizer, appScope)
 
     init {
+        playback.attachCastOutput(cast)
+        cast.start()
         playback.onVolumeChanged = { value -> auth.saveVolume(value) }
         appScope.launch {
             auth.volumeFromServer.filterNotNull().collect { value ->

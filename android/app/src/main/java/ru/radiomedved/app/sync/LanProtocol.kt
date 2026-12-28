@@ -53,6 +53,12 @@ object LanProtocol {
     fun normalizeVolume(value: Float): Float =
         if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
 
+    fun normalizeAddresses(raw: List<String>?): List<String> =
+        LanEnvironment.normalizeAddresses(raw)
+
+    fun normalizeListenPort(value: Int?): Int =
+        LanEnvironment.normalizeListenPort(value)
+
     /**
      * Active playback device id: trimmed opaque string (case preserved), or null
      * when missing/blank/too long/contains control characters.
@@ -137,6 +143,8 @@ object LanProtocol {
                 artist = sanitizeText(it.artist, 160),
             )
         },
+        addresses = normalizeAddresses(packet.addresses),
+        listenPort = normalizeListenPort(packet.listenPort),
     )
 
     fun encodeState(packet: LanStatePacket): String =
@@ -188,6 +196,8 @@ object LanProtocol {
                     playback = root.parsePlayback(),
                     equalizer = root.parseEqualizer(),
                     nowPlaying = root.parseNowPlaying(),
+                    addresses = root.parseAddresses(),
+                    listenPort = root.parseListenPort(),
                 )
                 LanMessage.State(normalizeState(packet))
             }
@@ -303,6 +313,27 @@ object LanProtocol {
         val title = (obj["title"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty()
         val artist = (obj["artist"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty()
         return LanNowPlaying(title = title.trim(), artist = artist.trim())
+    }
+
+    private fun JsonObject.parseAddresses(): List<String> {
+        val element = this["addresses"] ?: return emptyList()
+        if (element is JsonNull) return emptyList()
+        val array = element as? JsonArray ?: return emptyList()
+        val raw = array.mapNotNull { item ->
+            val primitive = item as? JsonPrimitive ?: return@mapNotNull null
+            if (primitive is JsonNull || !primitive.isString) return@mapNotNull null
+            primitive.content
+        }
+        return normalizeAddresses(raw)
+    }
+
+    private fun JsonObject.parseListenPort(): Int {
+        val element = this["listenPort"] ?: return LAN_PORT
+        if (element is JsonNull) return LAN_PORT
+        val primitive = element as? JsonPrimitive ?: return LAN_PORT
+        if (primitive.isString) return LAN_PORT
+        val value = primitive.content.toIntOrNull() ?: return LAN_PORT
+        return normalizeListenPort(value)
     }
 
     // --- Lamport clocks and deterministic conflict resolution ---

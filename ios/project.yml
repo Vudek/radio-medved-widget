@@ -16,6 +16,7 @@ targets:
       - path: RadioMedved
         excludes:
           - Info.plist
+          - RadioMedved.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ru.radiomedved.app
@@ -24,6 +25,7 @@ targets:
         CURRENT_PROJECT_VERSION: "4"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: RadioMedved/Info.plist
+        CODE_SIGN_ENTITLEMENTS: RadioMedved/RadioMedved.entitlements
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -31,6 +33,21 @@ targets:
         SUPPORTS_MACCATALYST: NO
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         SWIFT_STRICT_CONCURRENCY: minimal
+  RadioMedvedTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: RadioMedvedTests
+    dependencies:
+      - target: RadioMedved
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.radiomedved.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/RadioMedved.app/RadioMedved"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   RadioMedved:
     build:
@@ -38,6 +55,10 @@ schemes:
         RadioMedved: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - RadioMedvedTests
     profile:
       config: Release
     analyze:

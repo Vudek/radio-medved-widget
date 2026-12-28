@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Devices
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
@@ -55,8 +57,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +85,13 @@ import androidx.navigation.NavController
 import ru.radiomedved.app.AppContainer
 import ru.radiomedved.app.BuildConfig
 import ru.radiomedved.app.R
+import ru.radiomedved.app.audio.SystemAudioOutput
+import ru.radiomedved.app.audio.SystemAudioOutputKind
+import ru.radiomedved.app.audio.SystemAudioOutputs
+import ru.radiomedved.app.cast.CastAvailability
+import ru.radiomedved.app.cast.CastDeviceInfo
+import ru.radiomedved.app.cast.CastPolicy
+import ru.radiomedved.app.cast.CastUiState
 import ru.radiomedved.app.data.Channel
 import ru.radiomedved.app.playback.PlaybackKind
 import ru.radiomedved.app.playback.PlayerUiState
@@ -109,6 +120,7 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
     val channels by container.site.channels.collectAsStateWithLifecycle()
     val lanDevices by container.lanSync.devices.collectAsStateWithLifecycle()
     val activeDeviceId by container.lanSync.activeDeviceId.collectAsStateWithLifecycle()
+    val castState by container.cast.state.collectAsStateWithLifecycle()
     val window = LocalRmWindowInfo.current
     val wide = window.isWide
     val isLive = state.kind == PlaybackKind.LIVE
@@ -169,6 +181,8 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
                     activeInfo = activeDeviceInfo,
                     onClick = { showDevicePicker = true },
                     modifier = Modifier.padding(horizontal = if (wide) 24.dp else 16.dp),
+                    castDeviceName = state.castDeviceName,
+                    isCasting = state.isCasting,
                 )
             }
             return@LazyColumn
@@ -241,7 +255,11 @@ fun PlayerScreen(container: AppContainer, navController: NavController) {
             devices = lanDevices,
             activeDeviceId = activeDeviceId,
             activeInfo = activeDeviceInfo,
+            castState = castState,
             onSelect = { id -> container.lanSync.selectActiveDevice(id) },
+            onConnectCast = { id -> container.playback.connectCastDevice(id) },
+            onDisconnectCast = { container.playback.disconnectCastDevice() },
+            onRefreshCast = { container.cast.refresh() },
             onDismiss = { showDevicePicker = false },
         )
     }
@@ -331,6 +349,10 @@ private fun PlayerTitleBlock(
         Spacer(Modifier.height(8.dp))
         DeviceStatusLine(activeDeviceInfo)
     }
+    if (state.isCasting && state.castDeviceName != null) {
+        Spacer(Modifier.height(4.dp))
+        CastStatusLine(deviceName = state.castDeviceName)
+    }
 }
 
 @Composable
@@ -401,8 +423,10 @@ private fun PlayerControlsBlock(
             Icon(
                 imageVector = Icons.Rounded.Cast,
                 contentDescription = "Подключиться к устройству",
-                tint = when (activeDeviceInfo.state) {
-                    LanActiveDeviceState.SELF, LanActiveDeviceState.REMOTE -> RmGreen
+                tint = when {
+                    state.isCasting -> RmGreen
+                    activeDeviceInfo.state == LanActiveDeviceState.SELF ||
+                        activeDeviceInfo.state == LanActiveDeviceState.REMOTE -> RmGreen
                     else -> RmTextSub
                 },
                 modifier = Modifier.size(26.dp),
@@ -475,6 +499,8 @@ private fun PlayerControlsBlock(
     DeviceSelectorCard(
         activeInfo = activeDeviceInfo,
         onClick = onOpenDevicePicker,
+        castDeviceName = state.castDeviceName,
+        isCasting = state.isCasting,
     )
     if (isLive && state.channelId != null) {
         Spacer(Modifier.height(14.dp))
@@ -530,21 +556,57 @@ private fun DeviceStatusLine(
 }
 
 @Composable
+private fun CastStatusLine(deviceName: String?, modifier: Modifier = Modifier) {
+    val label = CastPolicy.statusLabel(deviceName) ?: return
+    Row(
+        modifier = modifier.semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Cast,
+            contentDescription = null,
+            tint = RmGreen,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = label,
+            color = RmGreen,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun DeviceSelectorCard(
     activeInfo: LanActiveDeviceInfo,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    castDeviceName: String? = null,
+    isCasting: Boolean = false,
 ) {
     val tint = when (activeInfo.state) {
         LanActiveDeviceState.SELF, LanActiveDeviceState.REMOTE -> RmGreen
         LanActiveDeviceState.UNAVAILABLE -> RmTextLive
         LanActiveDeviceState.NONE -> RmTextSub
     }
+    val castLabel = if (isCasting) CastPolicy.statusLabel(castDeviceName) ?: "Трансляция" else null
     RmCard(
         modifier = modifier
             .fillMaxWidth()
             .semantics {
-                contentDescription = "Устройство воспроизведения. ${activeInfo.label}. Подключиться к устройству"
+                contentDescription = buildString {
+                    append("Устройство воспроизведения. ")
+                    append(activeInfo.label)
+                    if (castLabel != null) {
+                        append(". ")
+                        append(castLabel)
+                    }
+                    append(". Подключиться к устройству")
+                }
             },
         onClick = onClick,
         contentPadding = 14.dp,
@@ -581,6 +643,17 @@ private fun DeviceSelectorCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (castLabel != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = castLabel,
+                        color = RmGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Icon(
@@ -600,9 +673,19 @@ private fun DevicePickerDialog(
     devices: List<LanPeer>,
     activeDeviceId: String?,
     activeInfo: LanActiveDeviceInfo,
+    castState: CastUiState,
     onSelect: (String) -> Unit,
+    onConnectCast: (String) -> Unit,
+    onDisconnectCast: () -> Unit,
+    onRefreshCast: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var systemOutputs by remember { mutableStateOf<List<SystemAudioOutput>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        onRefreshCast()
+        systemOutputs = SystemAudioOutputs.query(context)
+    }
     val selfPeer = devices.firstOrNull { it.isSelf } ?: LanPeer(
         deviceId = selfId,
         deviceName = selfName,
@@ -704,6 +787,27 @@ private fun DevicePickerDialog(
                     color = RmTextMuted,
                     fontSize = 11.sp,
                 )
+                Spacer(Modifier.height(16.dp))
+                ChromecastPickerSection(
+                    castState = castState,
+                    onConnect = onConnectCast,
+                    onDisconnect = onDisconnectCast,
+                )
+                Spacer(Modifier.height(16.dp))
+                SystemOutputPickerSection(
+                    outputs = systemOutputs,
+                    castDeviceName = castState.connectedDevice?.name,
+                    onOpenBluetoothSettings = {
+                        if (!SystemAudioOutputs.openBluetoothSettings(context)) {
+                            Toast.makeText(context, "Не удалось открыть настройки Bluetooth", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onOpenSoundSettings = {
+                        if (!SystemAudioOutputs.openSoundSettings(context)) {
+                            Toast.makeText(context, "Не удалось открыть настройки звука", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
             }
         },
         confirmButton = {
@@ -715,6 +819,320 @@ private fun DevicePickerDialog(
             }
         },
     )
+}
+
+@Composable
+private fun ChromecastPickerSection(
+    castState: CastUiState,
+    onConnect: (String) -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Chromecast",
+            color = RmText,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        when {
+            castState.isUnavailable -> {
+                Text(
+                    text = castState.error
+                        ?: "Сервисы Google Play недоступны — трансляция на Chromecast не поддерживается на этом устройстве.",
+                    color = RmTextSub,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+            castState.availability == CastAvailability.UNINITIALIZED -> {
+                Text(
+                    text = "Поиск устройств Chromecast…",
+                    color = RmTextSub,
+                    fontSize = 12.sp,
+                )
+            }
+            else -> {
+                val connected = castState.connectedDevice
+                castState.error?.let { message ->
+                    Text(
+                        text = message,
+                        color = RmTextLive,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 17.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (connected != null) {
+                    CastDeviceRow(
+                        device = connected,
+                        subtitle = "Трансляция активна",
+                        active = true,
+                        connecting = false,
+                        onClick = null,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryPillButton(
+                        text = "Отключить Chromecast",
+                        icon = Icons.Rounded.Cast,
+                        onClick = onDisconnect,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                val otherDevices = castState.devices.filterNot { device ->
+                    connected != null &&
+                        (connected.id == device.id || connected.name == device.name)
+                }
+                if (otherDevices.isEmpty() && connected == null) {
+                    Text(
+                        text = "Устройства Chromecast не найдены. Убедитесь, что телефон и Chromecast подключены к одной сети Wi‑Fi.",
+                        color = RmTextSub,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                } else if (otherDevices.isNotEmpty()) {
+                    if (connected != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Другие устройства",
+                            color = RmTextSub,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    otherDevices.forEachIndexed { index, device ->
+                        if (index > 0) Spacer(Modifier.height(8.dp))
+                        val isConnecting = castState.connectingDeviceId == device.id
+                        CastDeviceRow(
+                            device = device,
+                            subtitle = if (isConnecting) "Подключение…" else device.description,
+                            active = isConnecting,
+                            connecting = isConnecting,
+                            onClick = if (isConnecting) null else ({ onConnect(device.id) }),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Эфир транслируется через Google Cast (CC1AD845). Подкасты и превью играют только на этом устройстве.",
+                    color = RmTextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastDeviceRow(
+    device: CastDeviceInfo,
+    subtitle: String,
+    active: Boolean,
+    connecting: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val accent = if (active) RmGreen else RmOrange
+    val description = buildString {
+        append(device.name)
+        append(", ")
+        append(subtitle)
+        if (active) append(", выбрано")
+        if (connecting) append(", подключение")
+    }
+    val base = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 56.dp)
+        .clip(shape)
+        .background(if (active) RmGreen.copy(alpha = 0.13f) else RmFillSubtle)
+        .border(1.dp, if (active) RmGreen else RmBorder, shape)
+    val interactive = if (onClick != null) {
+        base
+            .rmFocusRing(shape, color = if (active) RmGreen else RmOrange)
+            .selectable(selected = active, role = Role.RadioButton, onClick = onClick)
+    } else {
+        base
+    }
+    Row(
+        modifier = interactive
+            .semantics { contentDescription = description }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Cast,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = device.name,
+                color = RmText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = if (active) RmGreen else RmTextSub,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (active) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Speaker,
+                contentDescription = "Активное устройство",
+                tint = RmGreen,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SystemOutputPickerSection(
+    outputs: List<SystemAudioOutput>,
+    castDeviceName: String?,
+    onOpenBluetoothSettings: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Bluetooth и системный вывод",
+            color = RmText,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Маршрут звука выбирает Android. Подключите Bluetooth-наушники или колонку в системных настройках или через переключатель медиа-вывода — после подключения звук приложения пойдёт туда автоматически. Переключить Bluetooth из приложения нельзя.",
+            color = RmTextSub,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+        if (castDeviceName != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Сейчас активна трансляция на Chromecast «$castDeviceName»: для прямого эфира она имеет приоритет над системным выводом.",
+                color = RmTextSub,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (outputs.isEmpty()) {
+            Text(
+                text = "Подключённые устройства вывода не найдены.",
+                color = RmTextSub,
+                fontSize = 12.sp,
+            )
+        } else {
+            outputs.forEachIndexed { index, output ->
+                if (index > 0) Spacer(Modifier.height(6.dp))
+                SystemOutputRow(output)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        SecondaryPillButton(
+            text = "Настройки Bluetooth",
+            icon = Icons.Rounded.Bluetooth,
+            onClick = onOpenBluetoothSettings,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        SecondaryPillButton(
+            text = "Настройки звука",
+            icon = Icons.Rounded.Settings,
+            onClick = onOpenSoundSettings,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun SystemOutputRow(output: SystemAudioOutput) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(RmFillSubtle)
+            .border(1.dp, RmBorder, shape)
+            .semantics {
+                contentDescription = "${output.name}, ${output.typeLabel}, системный вывод Android"
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(RmOrange.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = systemOutputIcon(output.kind),
+                contentDescription = null,
+                tint = if (output.isBluetooth) RmGreen else RmOrange,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = output.name,
+                color = RmText,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                text = output.typeLabel,
+                color = RmTextSub,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun systemOutputIcon(kind: SystemAudioOutputKind): ImageVector = when (kind) {
+    SystemAudioOutputKind.BLUETOOTH_A2DP,
+    SystemAudioOutputKind.BLUETOOTH_SCO,
+    SystemAudioOutputKind.BLUETOOTH_LE,
+    -> Icons.Rounded.Bluetooth
+    SystemAudioOutputKind.USB -> Icons.Rounded.Devices
+    SystemAudioOutputKind.WIRED -> Icons.Rounded.Headphones
+    SystemAudioOutputKind.HDMI -> Icons.Rounded.Speaker
+    SystemAudioOutputKind.BUILTIN -> Icons.Rounded.PhoneAndroid
+    SystemAudioOutputKind.OTHER -> Icons.Rounded.Speaker
 }
 
 @Composable

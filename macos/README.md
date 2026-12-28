@@ -45,9 +45,14 @@ Medved в локальной сети и выбор активного устр�
 - **Горячий эфир и звук.** `AVPlayer` + `AVFoundation`; Now Playing и пульт
   (`MPNowPlayingInfoCenter`, `MPRemoteCommandCenter`: play/pause/toggle/stop/
   next/previous/seek) — настолько, насколько их поддерживает конкретная
-  версия macOS (интеграция с «Пунктом управления» — best effort). Системная
-  громкость и выбор аудиовыхода остаются в «Пункте управления macOS»: как и
-  на iPhone, ползунок «Уровень радио» — отдельный уровень приложения.
+  версия macOS (интеграция с «Пунктом управления» — best effort). В плеере и
+  в листе «Подключиться к устройству» есть системная кнопка
+  `AVRoutePickerView` («AirPlay и Bluetooth») для выбора аудиовыхода этого
+  Mac (AirPlay/Bluetooth); она не связана с выбором устройства LAN Sync.
+  Системная громкость и остальные параметры вывода остаются в «Пункте
+  управления macOS»: как и на iPhone, ползунок «Уровень радио» — отдельный
+  уровень приложения. Нативных Chromecast и CarPlay на macOS нет — системный
+  `AVRoutePickerView` их не предоставляет.
 - **Доступность.** Светлая/тёмная тема и Increase Contrast (динамические
   `NSColor` + `NSWorkspace.accessibilityDisplayShouldIncreaseContrast`),
   подписи/значения/подсказки VoiceOver, adjustable-ползунки эквалайзера,
@@ -69,12 +74,34 @@ macOS-реализация следует ему без собственных �
     endpoint'ы и на адреса входящих соединений.
   - Multicast/broadcast: отдельный POSIX UDP-сокет на `0.0.0.0:47820`
     (`SO_REUSEADDR`/`SO_REUSEPORT`) шлёт и принимает датаграммы в
-    `239.255.77.77:47820` (TTL = 1, loopback включён) и
-    `255.255.255.255:47820`, вступая в группу на всех активных IPv4-интерфейсах.
+    `239.255.77.77:47820` (TTL = 1, loopback включён),
+    `255.255.255.255:47820` и directed broadcast физических подсетей.
+  - **VPN-hardening.** Список интерфейсов берётся из `getifaddrs`: только
+    физические IPv4-интерфейсы (loopback и VPN/виртуальные `utun`, `ppp`,
+    `ipsec`, `tun`, `tap`, `wg`, `tailscale`, `zerotier`, `bridge`, `awdl`,
+    `llw`, `anpi`, `ap`, `gif`, `stf`, `pktap`, `feth`, `vmnet`, `vboxnet`,
+    `veth`, `docker` и т.п. игнорируются; `en*` приоритетнее остальных).
+    Сокет привязывается к физическому интерфейсу через `IP_BOUND_IF` (по
+    индексу `if_nametoindex`) и `IP_MULTICAST_IF` (IPv4 интерфейса), а
+    вступление в multicast-группу идёт с `imr_interface` = IPv4 этого
+    интерфейса. Поэтому VPN-маршрут по умолчанию не уводит LAN-трафик в
+    туннель; если физических интерфейсов нет, используется прежний fallback
+    `INADDR_ANY`. Ошибка `IP_BOUND_IF` не фатальна — остаются
+    `IP_MULTICAST_IF`/Bonjour/unicast.
+  - **Прямой UDP unicast.** В state-пакете передаются транспортные поля
+    `addresses` (IPv4 физических интерфейсов) и `listenPort` (47820); при
+    приёме `recvfrom` запоминает адрес/порт отправителя, а также адреса/порт
+    из state-пакета peer'а. Известные endpoint'ы (до 16, старше 7 дней
+    отбрасываются) сохраняются в `UserDefaults` (`rm_lan_known_peers`) и
+    получают немедленный unicast-hello при старте; `bye` удаляет endpoint'ы
+    peer'а. State/bye отправляются в multicast, глобальный и directed
+    broadcast, а также unicast на сохранённые/изученные/рекламируемые
+    endpoint'ы — прямой unicast работает и под VPN.
   - Каналы независимы: если multicast/broadcast недоступны (сеть, VPN,
-    песочница), остаётся Bonjour/unicast; если Bonjour не поднялся, работает
-    multicast. Ошибки сокетов и `NWListener`/`NWBrowser` не роняют
-    приложение, listener перезапускается через 4 с.
+    песочница), остаются Bonjour/`NWConnection` и прямой UDP unicast; если
+    Bonjour не поднялся, работает multicast/unicast. Ошибки сокетов и
+    `NWListener`/`NWBrowser` не роняют приложение, listener перезапускается
+    через 4 с.
 - **Идентификация.** `deviceId` — UUID v4 (в нижнем регистре), один раз
   сохраняется в `UserDefaults` (`rm_lan_device_id`). `deviceName` —
   `macOS · <hostname>` (без домена `.local`, дефисы → пробелы), санитизация
@@ -116,6 +143,15 @@ macOS-реализация следует ему без собственных �
     `preampDb` (−12…+6 дБ), `preset` (неизвестный нормализуется в `Custom`).
   - `nowPlaying` — только информационный (для списка устройств), на
     синхронизацию не влияет.
+  - `addresses`: `[String]` IPv4-адреса физических интерфейсов (опционально,
+    по умолчанию `[]`); нормализация: trim/строгая проверка IPv4, отбрасывание
+    loopback (`127/8`), unspecified (`0.0.0.0`), multicast (`224/4`),
+    broadcast (`255.255.255.255`) и невалидных строк, дедупликация, максимум 8.
+    `listenPort`: `Int` 1…65535 (опционально, по умолчанию и при невалидном
+    значении 47820). Поля явно кодируются в JSON (camelCase), старые v2-пакеты
+    без них декодируются со значениями по умолчанию; версия протокола остаётся
+    `v = 2`. Это чисто транспортные метаданные: они не входят в
+    `LanSyncPayload`, не создают dirty-эхо и не участвуют в Lamport-конфликтах.
 - **Активное устройство и владение эфиром.**
   - Только устройство с `activeDeviceId == self` запускает/держит AVPlayer
     эфира. Если активен онлайн-peer (или active указывает на оффлайн-peer),
@@ -178,8 +214,12 @@ macOS-реализация следует ему без собственных �
   «Устройство недоступно» и кнопкой `hifispeaker.2`, открывающей лист
   «Подключиться к устройству»: «Это устройство» всегда первым + онлайн-peer'ы
   (иконка платформы, имя, подпись; активное отмечено галочкой/динамиком и
-  подсветкой). В меню строки состояния — подменю «Устройство воспроизведения»
-  с теми же вариантами и галочкой активного. Отдельных настроек нет —
+  подсветкой). В листе также есть отдельная секция «Вывод звука этого
+  устройства» с системной кнопкой `AVRoutePickerView` «AirPlay и Bluetooth»
+  (системный аудиовыход этого Mac, отдельно от LAN Sync); компактная строка
+  «AirPlay и Bluetooth» с той же кнопкой добавлена в карточку плеера. В меню
+  строки состояния — подменю «Устройство воспроизведения» с теми же
+  LAN-вариантами и галочкой активного. Отдельных настроек LAN Sync нет —
   синхронизация запускается автоматически.
 
 ## Структура
@@ -203,14 +243,19 @@ macos/
                                   releaseLiveAudioForMirror
     Equalizer.swift               biquad DSP + MTAudioProcessingTap + пресеты
     LanSyncProtocol.swift         чистый протокол v2: типы, нормализация (включая
-                                  activeDeviceId), JSON-кодек, LamportClock,
-                                  LanSyncOwnership, LanSyncReducer (playback/владение),
-                                  LanSyncPeerRegistry (bye/таймаут), TXT Bonjour
-    LanSync.swift                 LanUDPTransport (multicast/broadcast) +
-                                  LanSyncService (Bonjour, unicast, таймеры, sync,
+                                  activeDeviceId, addresses, listenPort), JSON-кодек,
+                                  LamportClock, LanSyncOwnership, LanSyncReducer
+                                  (playback/владение), LanSyncPeerRegistry
+                                  (bye/таймаут), TXT Bonjour
+    LanSync.swift                 LanUDPTransport (физический интерфейс
+                                  IP_BOUND_IF/IP_MULTICAST_IF, multicast/broadcast/
+                                  directed/unicast, recvfrom) + LanSyncService
+                                  (Bonjour, unicast, persisted peers, таймеры, sync,
                                   activeDeviceId, selectActiveDevice)
+    AirPlayRoutePickerView.swift  NSViewRepresentable-обёртка AVRoutePickerView
+                                  (AirPlay/Bluetooth — системный вывод звука)
     LanSyncViews.swift            карточка «Локальная сеть» и лист
-                                  «Подключиться к устройству»
+                                  «Подключиться к устройству» (LAN Sync + AirPlay)
     Theme.swift                   токены, типографика, кнопки, карточки, поля
     RootView.swift                компактный каркас: шапка, стек маршрутов,
                                   вкладки, мини-плеер
@@ -231,8 +276,9 @@ macos/
                                   ChannelZoomer, LoadingCat, NewYearLogo,
                                   RadioLogo, Telegram, VK
   RadioMedvedMacTests/
-    LanSyncProtocolTests.swift    XCTest: кодек/activeDeviceId, нормализация,
-                                  Lamport, владение/выбор устройства, TXT v2
+    LanSyncProtocolTests.swift    XCTest: кодек/activeDeviceId/addresses/listenPort,
+                                  нормализация, старые v2-пакеты, Lamport,
+                                  владение/выбор устройства, TXT v2
 ```
 
 ## Сборка
@@ -311,9 +357,12 @@ xcodebuild test \
   -derivedDataPath build/DerivedData
 ```
 
-Покрыты (26 тест-кейсов): сериализация/десериализация state и `bye` с
+Покрыты (32 тест-кейса): сериализация/десериализация state и `bye` с
 `activeDeviceId` (строка/`null`/отсутствие/нормализация), отклонение `v: 1`,
-сравнение payload с учётом `activeDeviceId`, зажатие
+транспортные метаданные `addresses`/`listenPort` (roundtrip, фильтр
+loopback/unspecified/multicast/broadcast/невалидных, trim/дедупликация/лимит 8,
+валидация порта и дефолт 47820, старый v2-пакет без новых полей, независимость
+payload от метаданных), сравнение payload с учётом `activeDeviceId`, зажатие
 `volume`/`gains`/`preampDb`, нормализация неизвестных station/quality/preset,
 `playback: null`, отбрасывание битых/чужих пакетов, Lamport-конфликты
 (больший `rev`, tie-break по `deviceId`, игнор своего id, отсутствие эха,
@@ -350,7 +399,7 @@ GitHub Release. Триггеры по `paths`: `macos/**`, `docs/LAN_SYNC.md`,
   и `Models.swift` ранее компилировались Swift 5.10.1 (Linux,
   `-swift-version 5`); обновлённые v2-тесты `LanSyncProtocolTests` нужно
   собрать и выполнить на macOS/в CI (`xcodebuild test`). Компиляция
-  SwiftUI/AppKit/Network/AVFoundation-частей, запуск и приёмка
+  SwiftUI/AppKit/Network/AVFoundation/AVKit-частей, запуск и приёмка
   UI/VoiceOver/LAN Sync выполняются только на macOS (CI или локально).
 - **Подпись.** В CI артефакт не подписан: при первом запуске Gatekeeper может
   попросить подтверждение (ПКМ → «Открыть») или ad-hoc подпись/нотаризацию.
@@ -368,6 +417,12 @@ GitHub Release. Триггеры по `paths`: `macos/**`, `docs/LAN_SYNC.md`,
   и/или Bonjour — тогда устройства не найдутся. Шифрования и авторизации в
   LAN Sync v2 нет: протокол рассчитан на доверенную домашнюю сеть. Все
   устройства должны быть обновлены до v2 — пакеты v1 игнорируются.
+  **VPN:** сокет привязан к физическому интерфейсу (`IP_BOUND_IF` /
+  `IP_MULTICAST_IF`), VPN-интерфейсы (`utun`/`ppp`/`ipsec` и т.п.)
+  игнорируются, а прямой UDP unicast на рекламируемые адреса, изученный
+  `recvfrom`-источник и сохранённые peer-endpoint'ы работает даже при VPN,
+  уводящем маршрут по умолчанию. Если физический интерфейс не найден или
+  `IP_BOUND_IF` не поддерживается, остаются Bonjour/`NWConnection` и unicast.
 - **LAN Sync: детали.** `bye` при завершении — best effort (при аварийном
   выходе peer исчезает по таймауту 6 с). `nowPlaying` в списке устройств
   обновляется с heartbeat (задержка до ~2 с). Применённая с LAN громкость
@@ -377,10 +432,14 @@ GitHub Release. Триггеры по `paths`: `macos/**`, `docs/LAN_SYNC.md`,
   аудиодорожки у `AVPlayerItem`; если поток её не отдаёт, воспроизведение
   продолжается без обработки. Для живого эфира пауза разрывает соединение,
   продолжение переподключается к актуальному потоку; перемотки нет.
-- **Now Playing и пульт.** `MediaPlayer` на macOS не даёт того же уровня
-  интеграции, что на iPhone (нет экрана блокировки и `AVRoutePickerView`);
-  поддержка «Пункта управления» и аппаратных медиа-клавиш зависит от версии
-  macOS. Системная громкость и выбор аудиовыхода — в «Пункте управления».
+- **Now Playing, пульт и вывод звука.** `MediaPlayer` на macOS не даёт того
+  же уровня интеграции, что на iPhone (нет экрана блокировки); поддержка
+  «Пункта управления» и аппаратных медиа-клавиш зависит от версии macOS.
+  Системный выбор аудиовыхода AirPlay/Bluetooth доступен через
+  `AVRoutePickerView` в плеере и листе выбора устройства (он управляет
+  системным выводом этого Mac, а не LAN Sync); остальные параметры вывода и
+  системная громкость — в «Пункте управления». Нативных Chromecast и CarPlay
+  на macOS нет: система не предоставляет для них публичного route picker API.
 - **VK-вход.** Открывается во встроенном `WKWebView`; если VK ограничивает
   встроенные браузеры, войдите по коду на почту или паролю. Cookie хранятся в
   `HTTPCookieStorage` и дублируются в `UserDefaults`.

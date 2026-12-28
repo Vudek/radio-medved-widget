@@ -134,19 +134,38 @@ Apple Human Interface Guidelines как кросс-платформенная о
   добавляет плитку быстрых настроек «Радио»: она показывает активное
   состояние, подзаголовок текущего трека/паузы и переключает эфир одним
   нажатием из трея Android (meta-data `ACTIVE_TILE` и `TOGGLEABLE_TILE`).
-- **Локальная сеть (LAN Sync v2, активное устройство).** `sync/LanProtocol.kt`
-  и `sync/LanSyncCore.kt` — чистые Kotlin-модели, кодек JSON в формате `v: 2`
-  (пакеты `v: 1` отклоняются), нормализация значений и `activeDeviceId`
-  (trim, пустой/>128/управляющие символы → `null`, регистр сохраняется),
-  Lamport-часы с tie-break по `deviceId`, таблица peer'ов (таймаут 6 с,
-  `bye`) и правила `playback: null`. `sync/LanOwnership.kt` содержит чистые
-  правила владельца: автовыбор `self` при пустом/оффлайн-активном для
-  непустой команды эфира, валидация выбора self/онлайн-peer'а, тихий перенос
-  владения и недоступность после `bye`/таймаута. `sync/LanSyncManager.kt`
-  владеет `activeDeviceId`/`devices`, поднимает `MulticastSocket` на
-  `0.0.0.0:47820` с `SO_REUSEADDR`, `multicast` `239.255.77.77` (TTL 1) и
-  broadcast `255.255.255.255`, держит `WifiManager.MulticastLock`
-  (разрешение `CHANGE_WIFI_MULTICAST_STATE`), рассылает/принимает unicast и
+- **Локальная сеть (LAN Sync v2, активное устройство, VPN-hardening).**
+  `sync/LanProtocol.kt` и `sync/LanSyncCore.kt` — чистые Kotlin-модели, кодек
+  JSON в формате `v: 2` (пакеты `v: 1` отклоняются), нормализация значений и
+  `activeDeviceId` (trim, пустой/>128/управляющие символы → `null`, регистр
+  сохраняется), Lamport-часы с tie-break по `deviceId`, таблица peer'ов
+  (таймаут 6 с, `bye`) и правила `playback: null`. State-пакет `v: 2`
+  дополнен необязательными transport-полями `addresses` (до 8 IPv4:
+  валидные, без loopback/unspecified/multicast/broadcast, dedupe) и
+  `listenPort` (1…65535, иначе/по умолчанию 47820); старые v2-пакеты без них
+  декодируются в `[]`/47820, а поля исключены из `LanSyncPayload` и логики
+  dirty/Lamport-конфликтов. `sync/LanOwnership.kt` содержит чистые правила
+  владельца: автовыбор `self` при пустом/оффлайн-активном для непустой
+  команды эфира, валидация выбора self/онлайн-peer'а, тихий перенос владения и
+  недоступность после `bye`/таймаута. `sync/LanEnvironment.kt` —
+  JVM-тестируемые чистые helper'ы IPv4/endpoint'ов, выбора физической сети и
+  multicast-интерфейсов (исключая VPN-интерфейсы), directed broadcast,
+  объединения unicast-целей и `KnownLanPeersStore`/JSON-кодек (до 16 peer'ов,
+  до 4 endpoint'ов на peer, pruning по возрасту/лимиту, удаление при `bye`).
+  `sync/AndroidLanEnvironment.kt` через `ConnectivityManager` выбирает
+  физическую сеть `TRANSPORT_WIFI`/`TRANSPORT_ETHERNET` без `TRANSPORT_VPN`,
+  привязывает сокет `Network.bindSocket` (с graceful fallback), собирает
+  локальные IPv4 и directed broadcast из `LinkProperties`/`NetworkInterface`
+  и имена физических интерфейсов. `sync/LanSyncManager.kt` владеет
+  `activeDeviceId`/`devices`, поднимает `MulticastSocket` на `0.0.0.0:47820`
+  с `SO_REUSEADDR`, `multicast` `239.255.77.77` (TTL 1), broadcast
+  `255.255.255.255` и направленные broadcast-адреса, держит
+  `WifiManager.MulticastLock` (разрешение `CHANGE_WIFI_MULTICAST_STATE`),
+  вступает в multicast на физических интерфейсах, рассылает state на
+  multicast/broadcast/directed broadcast + unicast по advertised-адресам и
+  `listenPort` peer'ов + выученному из `DatagramPacket` source endpoint'у +
+  сохранённым peer'ам (с немедленным unicast hello при старте), запоминает и
+  персистит peer'ы (SharedPreferences/JSON, удаление при `bye`) и
   регистрирует/ищет сервис `_radiomedved._udp` через `NsdManager` (TXT
   `v=2`, `id`, `name`, `platform`). Heartbeat 2 с, отправка изменений с
   троттлингом 40 мс (trailing edge), при первом пакете нового peer —
@@ -164,18 +183,64 @@ Apple Human Interface Guidelines как кросс-платформенная о
   воспроизведение и `activeDeviceId`, локальный подкаст/превью игнорирует
   входящий playback, но громкость, mute и эквалайзер синхронизируются всегда.
   `PlayerUiState.muted` хранится отдельно от громкости, чтобы слайдер и иконка
-  mute совпадали с другими платформами. В `PlayerScreen` (и в пустом
+  mute совпадали с другими платформами. В «О проекте» карточка **«Локальная
+  сеть · без шифрования»** показывает активное устройство и список найденных
+  устройств. Протокол и тесты описаны в [`../docs/LAN_SYNC.md`](../docs/LAN_SYNC.md);
+  JVM-тесты покрывают кодек v2, `activeDeviceId`, конфликты,
+  владение/автовыбор/перенос, `playback: null`, `bye`/таймаут, 2–3-узловой
+  loopback UDP, новые transport-поля/старые v2-пакеты, metadata вне payload,
+  endpoint'ы/persisted peers, выбор физической сети без VPN, directed
+  broadcast и loopback direct unicast.
+- **Chromecast (Google Cast SDK 21.5.0, receiver `CC1AD845`).**
+  `cast/CastOptionsProvider.kt` зарегистрирован в манифесте meta-data
+  `com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME` и
+  возвращает `CastOptions` с `CastMediaOptions` и
+  `CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID`.
+  `cast/CastOutputManager.kt` лениво/безопасно создаёт `CastContext`
+  (`GoogleApiAvailability` + `runCatching`; при отсутствии Google Play
+  Services или ошибке инициализации состояние `UNAVAILABLE`/`ERROR` с
+  понятным текстом, без падения), ищет маршруты через `MediaRouter` +
+  `MediaRouteSelector(CastMediaControlIntent.categoryForCast(...))` и слушает
+  `SessionManagerListener<CastSession>` (старт/конец/ошибки/resume). Наружу
+  отдаются `StateFlow` `state` (доступность, устройства `id/name/description`,
+  подключённое устройство, connecting/error), `devices` и `connectedDevice`;
+  при подключении прямой эфир загружается в `RemoteMediaClient.load` с
+  `MediaInfo.STREAM_TYPE_LIVE`, `contentType = "audio/aac"`, метаданными
+  станции/трека и только http(s)-обложкой; play/pause/stop/станция/качество
+  отправляются в Cast, громкость/mute — в `CastSession.setVolume`/`setMute`
+  (насколько поддерживает приёмник). `PlaybackController` при Cast-сессии
+  тихо останавливает/очищает локальный ExoPlayer-поток эфира, держит
+  зеркальный `PlayerUiState` (`isCasting`/`castDeviceName`, listener/ticker
+  не перетирают cast-состояние), не запускает Cast при активном удалённом
+  LAN-владельце, завершает Cast-сессию при переходе LAN-владения от self и
+  перед локальными подкастами/превью, а при обрыве Cast восстанавливает
+  локальный эфир, если self всё ещё владелец и эфир играл (иначе
+  зеркало/стоп). В `PlayerTitleBlock`/`DeviceSelectorCard` показывается
+  **«Трансляция: <имя>»**, иконка Cast у транспорта подсвечивается зелёным.
+- **Bluetooth и системный вывод.** `audio/SystemAudioOutputs.kt` —
+  read-only опрос `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` (Bluetooth
+  A2DP/SCO/LE, USB, проводные/гарнитуры, HDMI, встроенные выводы) с чистыми
+  JVM-тестируемыми `kindForType`/`labelForType`/`displayName`/`sortOutputs`;
+  приложение не пытается программно переключать A2DP-маршрут (Android такого
+  API не даёт) и не имитирует переключение. В диалоге выбора устройства
+  секция **«Bluetooth и системный вывод»** при открытии обновляет список
+  подключённых выводов (имя + тип), показывает пояснение о системной
+  маршрутизации и приоритете Chromecast для эфира, а кнопки **«Настройки
+  Bluetooth»** / **«Настройки звука»** безопасно (try/catch, Toast при
+  ошибке) открывают `Settings.ACTION_BLUETOOTH_SETTINGS` /
+  `Settings.ACTION_SOUND_SETTINGS`.
+- **Единый диалог выбора устройства.** В `PlayerScreen` (и в пустом
   состоянии) — иконка Cast у транспорта и карточка **«Устройство
   воспроизведения»**, открывающая диалог «Подключиться к устройству»:
   «Это устройство» первым, онлайн-peer'ы с платформенными иконками, активная
   строка выделена зелёным спикером, подписи «Играет здесь» / «Играет на: …» /
-  «Устройство недоступно»; строки используют `selectable`, TalkBack
-  contentDescription и `rmFocusRing` для D-pad/TV. В «О проекте» карточка
-  **«Локальная сеть · без шифрования»** показывает активное устройство и
-  список найденных устройств. Протокол и тесты описаны в
-  [`../docs/LAN_SYNC.md`](../docs/LAN_SYNC.md); JVM-тесты покрывают кодек v2,
-  `activeDeviceId`, конфликты, владение/автовыбор/перенос, `playback: null`,
-  `bye`/таймаут и 2–3-узловой loopback UDP.
+  «Устройство недоступно»; ниже секции **«Chromecast»** (устройства,
+  подключение/отключение, статус, объяснение при недоступности Play Services
+  или отсутствии устройств) и **«Bluetooth и системный вывод»** (подключённые
+  выводы, пояснение, кнопки системных настроек). Строки устройств используют
+  `selectable`, TalkBack contentDescription и `rmFocusRing` для D-pad/TV;
+  системные выводы — информационные строки с contentDescription; кнопки
+  фокусируемы на TV.
 - **Спокойное движение.** Декоративных анимаций нет: остаются стандартные
   ripple/state-layer Compose, индикаторы загрузки/буферизации и переключатели.
   Это не ломает системные настройки уменьшения движения.
@@ -342,7 +407,19 @@ Android TV: боковое меню 236 dp (5 вкладок + «Эквалай�
   на: …» / «Устройство недоступно», отсутствие автозапуска после
   `bye`/таймаута 6 с, синхронизация громкости/mute/эквалайзера в обе стороны,
   отсутствие эха/лишних перезапусков, `playback: null` при подкасте/превью,
-  проверка D-pad/TalkBack на строках выбора устройства.
+  проверка D-pad/TalkBack на строках выбора устройства, активный VPN +
+  физическая сеть/unicast по advertised- и сохранённым peer'ам.
+- Chromecast: отсутствие Google Play Services (секция показывает объяснение,
+  приложение не падает), поиск устройств в той же Wi-Fi сети, подключение,
+  трансляция AAC-эфира, пауза/возобновление/стоп/смена станции/качества,
+  громкость/mute, отключение и восстановление локального звука, блокировка при
+  активном удалённом LAN-владельце, завершение Cast при переходе владения и
+  при запуске подкаста/превью, статус «Трансляция: <имя>» в карточке.
+- Bluetooth и системный вывод: обновление списка при открытии диалога,
+  отображение имён/типов подключённых Bluetooth/USB/проводных/HDMI/встроенных
+  выводов, пояснение о системной маршрутизации и приоритете Chromecast,
+  безопасное открытие системных настроек Bluetooth/звука, TalkBack/D-pad на
+  кнопках; фактическое переключение Bluetooth-маршрута выполняется системой.
 - Системная светлая/тёмная тема, edge-to-edge статус- и навигационная панели,
   контраст выбранных чипов, баннеров, ошибок и бейджа «В ЭФИРЕ».
 - Портрет и ландшафт на маленьком и большом экране; планшет: `NavigationRail`,
@@ -364,8 +441,9 @@ Android TV: боковое меню 236 dp (5 вкладок + «Эквалай�
   каждом 10-м экране загрузки, иконки VK/Telegram и переход на
   `https://t.me/vudekosu` из «О проекте».
 - Сборка и JVM-тесты: `cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug`
-  (проверяются форматирование/склонения, сезонные даты, пасхалка и DSP
-  эквалайзера; APK также собирается в GitHub Actions).
+  (проверяются форматирование/склонения, сезонные даты, пасхалка, DSP
+  эквалайзера, LAN Sync v2 + transport-поля/endpoint'ы/loopback, CastPolicy и
+  системные выводы; APK также собирается в GitHub Actions).
 
 ## Ограничения и честные замечания
 
@@ -383,6 +461,14 @@ Android TV: боковое меню 236 dp (5 вкладок + «Эквалай�
 - В тесте пять реакций размещены в один ряд с равными весами; на очень узких
   экранах или при максимальном шрифте подписи могут усекаться многоточием —
   это стоит проверить на реальном устройстве.
+- Chromecast и Bluetooth/системный вывод проверены сборкой, lint,
+  манифестом и JVM-тестами чистых helper'ов, но не на реальном Chromecast и
+  Bluetooth-устройстве в этом окружении; остаются ручные проверки сценариев
+  из списка выше. Приложение не может программно переключать Bluetooth/A2DP-
+  маршрут (это системная настройка/переключатель медиа-вывода), поэтому UI
+  только показывает подключённые выводы и открывает системные настройки; при
+  активном Chromecast громкость/mute эфира передаются в `CastSession` в
+  пределах поддержки приёмника.
 
 ## Использованные принципы
 
